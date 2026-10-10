@@ -181,6 +181,23 @@ test('the startup config answers, and only our build passes the version check', 
 	assert.equal((await (await fetch(GAME + '/svc/api/api/config/v1/amplitude')).json()).AmplitudeKey, '')
 })
 
+test('the avatar calls made during login answer, and a saved avatar comes back', async () => {
+	const authed = { headers: { authorization: 'Bearer ' + accessToken, 'content-type': 'application/json' } }
+	const unlocked = await fetch(GAME + '/svc/econ/api/avatar/v1/defaultunlocked')
+	assert.equal(unlocked.headers.get('cache-control'), 'no-store, no-cache, max-age=0')
+	assert.ok((await unlocked.json()).length > 50)
+	const items = await (await fetch(GAME + '/svc/econ/api/avatar/v4/items', authed)).json()
+	assert.ok('avatarItemDesc' in items[0] && 'isBaseAvatarItem' in items[0])
+	const mine = await (await fetch(GAME + '/svc/econ/api/avatar/v2', authed)).json()
+	assert.ok(typeof mine.OutfitSelections === 'string')
+	const changed = { ...mine, SkinColor: 'test-skin' }
+	assert.equal((await fetch(GAME + '/svc/econ/api/avatar/v2/set', { ...authed, method: 'POST', body: JSON.stringify(changed) })).status, 200)
+	assert.equal((await (await fetch(GAME + '/svc/econ/api/avatar/v2', authed)).json()).SkinColor, 'test-skin')
+	assert.equal((await (await fetch(GAME + '/svc/econ/api/avatar/v2/3')).json()).SkinColor, 'test-skin')
+	assert.equal((await fetch(GAME + '/svc/econ/api/avatar/v2')).status, 401)
+	assert.equal((await fetch(GAME + '/svc/api/api/gamesight/event', { method: 'POST' })).status, 200)
+})
+
 test('a request nothing answers is a 404 and lands in the unanswered list', async () => {
 	assert.equal((await fetch(GAME + '/svc/api/api/not/built/yet?x=1')).status, 404)
 	const state = (await panel('GET', '/state')).body

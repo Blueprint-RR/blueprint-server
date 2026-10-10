@@ -71,6 +71,16 @@ const MIGRATIONS = [
 		expires_at TEXT NOT NULL
 	);
 	`,
+	`
+	-- Things the game stores per account as one opaque blob it reads back whole: the avatar, and so on.
+	CREATE TABLE account_blobs (
+		account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+		kind       TEXT NOT NULL,
+		data       TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (account_id, kind)
+	);
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
@@ -127,6 +137,25 @@ export function setSetting(key, value) {
 	if (!(key in DEFAULTS)) throw new Error(`unknown setting ${key}`)
 	db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
 		.run(key, JSON.stringify(value))
+}
+
+// ---- per-account blobs ----
+
+export function getBlob(accountId, kind) {
+	const row = db.prepare('SELECT data FROM account_blobs WHERE account_id = ? AND kind = ?').get(accountId, kind)
+	if (!row) return null
+	try {
+		return JSON.parse(row.data)
+	} catch {
+		return null
+	}
+}
+
+export function setBlob(accountId, kind, value) {
+	db.prepare(
+		'INSERT INTO account_blobs (account_id, kind, data, updated_at) VALUES (?, ?, ?, ?) ' +
+			'ON CONFLICT(account_id, kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at'
+	).run(accountId, kind, JSON.stringify(value), now())
 }
 
 export const allSettings = () => Object.fromEntries(Object.keys(DEFAULTS).map((key) => [key, getSetting(key)]))

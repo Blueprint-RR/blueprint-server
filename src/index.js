@@ -17,6 +17,7 @@ import { touchPresence } from './presence.js'
 import { accounts } from './recnet/accounts.js'
 import { api } from './recnet/api.js'
 import { auth } from './recnet/auth.js'
+import { econ } from './recnet/econ.js'
 import { nameServer } from './recnet/ns.js'
 import { certificate } from './tls.js'
 
@@ -51,6 +52,13 @@ app.use('/admin', express.static(join(ROOT, 'admin'), { etag: false, lastModifie
 
 // ---- RecNet ----
 
+// The game keeps a cache of replies on disk, in a folder every Rec Room install on the PC shares.
+// Nothing from here may land in it: a cached reply would be replayed to a different server's client.
+app.use((req, res, next) => {
+	if (!req.path.startsWith('/admin')) res.setHeader('Cache-Control', 'no-store, no-cache, max-age=0')
+	next()
+})
+
 // Anyone holding a valid game token counts as online for the next couple of minutes.
 app.use('/svc', (req, _res, next) => {
 	const id = accountIdFromRequest(req)
@@ -62,6 +70,7 @@ app.get('/', nameServer)
 app.use('/svc/auth', auth)
 app.use('/svc/accounts', accounts)
 app.use('/svc/api', api)
+app.use('/svc/econ', econ)
 
 // Nothing above answered. Say so in the log (and in the panel's list of unanswered requests): that
 // list is how the next endpoint to build gets chosen.

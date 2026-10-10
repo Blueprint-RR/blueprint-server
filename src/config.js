@@ -44,6 +44,11 @@ export const config = {
 	},
 }
 
+/** A catalog from static/, parsed. Some of them start with a byte-order mark, which JSON.parse rejects. */
+export function staticJson(name) {
+	return JSON.parse(readFileSync(join(ROOT, 'static', name), 'utf8').replace(/^\uFEFF/, ''))
+}
+
 /** The key every game token is signed with. Made once, kept in data/. */
 export function signingKey() {
 	const path = join(DATA_DIR, 'signing.key')

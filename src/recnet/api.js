@@ -1,15 +1,12 @@
 // The API service: the game's catch-all for configuration, social, avatar, inventory and more.
 // This is the first slice of it: what the game reads at startup before it will even log in.
 // Shapes and the static catalogs in ../../static come from RecFlare's api worker (MIT, djdevin).
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { Router } from 'express'
-import { GAME_VERSION, ROOT, config } from '../config.js'
+import { GAME_VERSION, config, staticJson } from '../config.js'
 import { baseUrl } from './common.js'
 
 export const api = Router()
 
-const staticJson = (name) => JSON.parse(readFileSync(join(ROOT, 'static', name), 'utf8'))
 const apiConfigV2 = staticJson('api-config-v2.json')
 const gameConfigs = staticJson('gameconfigs-v1-all.json')
 
@@ -56,6 +53,9 @@ api.get('/api/versioncheck/v4', (req, res) => {
 })
 
 api.get('/api/versioncheck/islandedversions', (_req, res) => res.json([]))
+
+// Marketing telemetry. It wants an empty 200 and nothing else; nothing is kept.
+api.post('/api/gamesight/event', (_req, res) => res.status(200).end())
 
 // Per-game feature switches, served as RecFlare's 2023 catalog.
 api.get('/api/gameconfigs/v1/all', (_req, res) => res.json(gameConfigs))
