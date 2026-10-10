@@ -192,7 +192,7 @@ test('the calls made around login answer with their expected shapes', async () =
 	assert.equal(prog[1].Level, 99)
 	assert.equal((await a.call('GET', '/svc/api/api/progressionEvents/active')).status, 204)
 	assert.equal((await (await a.call('GET', '/svc/econ/api/storefronts/v4/balance/2')).json())[0].CurrencyType, 2)
-	assert.equal((await (await a.call('GET', '/svc/api/api/PlayerReporting/v1/moderationBlockDetails')).json()).IsBan, false)
+	assert.equal((await (await a.call('GET', '/svc/api/api/PlayerReporting/v1/moderationBlockDetails')).json()).ReportCategory, 0)
 	assert.ok(Array.isArray((await (await fetch(GAME + '/svc/api/api/rooms/v1/filters')).json()).PinnedFilters))
 	assert.ok((await (await fetch(GAME + '/svc/cdn/config/LoadingScreenTipData')).json()).length > 0)
 	assert.equal((await fetch(GAME + '/svc/cdn/config/RRPlusConfig_v3')).status, 200)
