@@ -164,6 +164,20 @@ const MIGRATIONS = [
 	);
 	CREATE INDEX messages_to ON messages(to_player_id, id);
 	`,
+	`
+	-- Which Steam accounts can log in as which game accounts. Many to many: one person can have several
+	-- accounts, and one account (Coach) can be shared by several people. accounts.steam_id is no longer
+	-- read; what it held moves here.
+	CREATE TABLE steam_links (
+		steam_id   TEXT NOT NULL,
+		account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+		linked_at  TEXT NOT NULL,
+		PRIMARY KEY (steam_id, account_id)
+	);
+	CREATE INDEX steam_links_account ON steam_links(account_id);
+	INSERT INTO steam_links (steam_id, account_id, linked_at) SELECT steam_id, id, created_at FROM accounts WHERE steam_id IS NOT NULL;
+	UPDATE accounts SET steam_id = NULL;
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')

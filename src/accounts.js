@@ -34,7 +34,30 @@ if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(COACH_ID)) {
 }
 
 export const getAccount = (id) => db.prepare('SELECT * FROM accounts WHERE id = ?').get(id) ?? null
-export const getAccountBySteamId = (steamId) => db.prepare('SELECT * FROM accounts WHERE steam_id = ?').get(steamId) ?? null
+
+// ---- Steam links ----
+
+/** Every account a Steam account can log in as, the most recently used first. */
+export const accountsForSteam = (steamId) =>
+	db.prepare(
+		'SELECT a.* FROM steam_links l JOIN accounts a ON a.id = l.account_id WHERE l.steam_id = ? ' +
+			'ORDER BY COALESCE(a.last_login_at, a.created_at) DESC, a.id'
+	).all(steamId)
+
+/** The Steam accounts that can log in as this account, in the order they were linked. */
+export const steamIdsOf = (accountId) =>
+	db.prepare('SELECT steam_id FROM steam_links WHERE account_id = ? ORDER BY linked_at, steam_id').all(accountId).map((row) => row.steam_id)
+
+export const isLinked = (accountId, steamId) =>
+	!!db.prepare('SELECT 1 FROM steam_links WHERE account_id = ? AND steam_id = ?').get(accountId, steamId)
+
+export function linkSteam(accountId, steamId) {
+	db.prepare('INSERT OR IGNORE INTO steam_links (steam_id, account_id, linked_at) VALUES (?, ?, ?)').run(steamId, accountId, now())
+}
+
+export function unlinkSteam(accountId, steamId) {
+	return db.prepare('DELETE FROM steam_links WHERE account_id = ? AND steam_id = ?').run(accountId, steamId).changes > 0
+}
 export const listAccounts = () => db.prepare('SELECT * FROM accounts ORDER BY id').all()
 
 export function searchAccounts(name, limit = 20) {
@@ -48,16 +71,29 @@ export function searchAccounts(name, limit = 20) {
 
 export const getWhitelistEntry = (steamId) => db.prepare('SELECT * FROM whitelist WHERE steam_id = ?').get(steamId) ?? null
 
-/** May this Steam account play? `reason` says why not, in words the audit log can show. */
+/** May this Steam account play? `reason` says why not, in words the audit log can show. Bans are on
+ * accounts, not Steam accounts: see accountAllowed. */
 export function checkAccess(steamId) {
-	const account = getAccountBySteamId(steamId)
-	if (account?.banned) return { allowed: false, reason: 'banned' }
 	if (!getSetting('whitelistOn')) return { allowed: true }
 	const entry = getWhitelistEntry(steamId)
 	if (!entry) return { allowed: false, reason: 'not on the whitelist' }
 	if (!entry.allowed) return { allowed: false, reason: 'paused on the whitelist' }
 	return { allowed: true }
 }
+
+/** May this account be logged in to, by token refresh or password? Banned no; otherwise, with the
+ * whitelist on, at least one of its Steam accounts has to be on it. An account with no Steam account
+ * at all (made in the panel for password logins) is only gated by its ban. */
+export function accountAllowed(account) {
+	if (account.banned) return { allowed: false, reason: 'banned' }
+	const links = steamIdsOf(account.id)
+	if (links.length === 0) return { allowed: true }
+	const checks = links.map(checkAccess)
+	return checks.find((c) => c.allowed) ?? checks[0]
+}
+
+/** A Steam account with a banned account can't make more: a ban would mean nothing otherwise. */
+export const hasBannedAccount = (steamId) => accountsForSteam(steamId).some((account) => account.banned)
 
 // ---- creating accounts ----
 
@@ -70,22 +106,20 @@ function freeUsername(wanted) {
 	return base + Date.now()
 }
 
-/** The account for a Steam id, made on the spot the first time that Steam account is let in. */
-export function ensureAccountForSteam(steamId) {
-	const existing = getAccountBySteamId(steamId)
-	if (existing) return existing
+/** A new account linked to a Steam account. A Steam account can make as many as it likes; the first one
+ * takes the whitelist name if an admin gave one, the rest get a Rec Room style name like SwiftKoala4821. */
+export function newAccountForSteam(steamId) {
 	return transaction(() => {
-		const again = getAccountBySteamId(steamId)
-		if (again) return again
 		const entry = getWhitelistEntry(steamId)
+		const first = accountsForSteam(steamId).length === 0
 		const id = nextAccountId()
 		const owner = getSetting('ownerSteamId')
 		const isOwner = owner ? owner === steamId : id === OWNER_ID
-		// a whitelist name if an admin gave one, otherwise a Rec Room style name like SwiftKoala4821
-		const username = entry?.name?.trim() ? freeUsername(entry.name) : juniorName((name) => !!db.prepare('SELECT 1 FROM accounts WHERE username = ?').get(name))
-		db.prepare(
-			'INSERT INTO accounts (id, username, display_name, steam_id, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-		).run(id, username, entry?.name?.trim() || username, steamId, isOwner ? 'Developer' : 'Player', now())
+		const named = first && entry?.name?.trim()
+		const username = named ? freeUsername(entry.name) : juniorName((name) => !!db.prepare('SELECT 1 FROM accounts WHERE username = ?').get(name))
+		db.prepare('INSERT INTO accounts (id, username, display_name, role, created_at) VALUES (?, ?, ?, ?, ?)')
+			.run(id, username, named ? entry.name.trim() : username, isOwner ? 'Developer' : 'Player', now())
+		linkSteam(id, steamId)
 		return getAccount(id)
 	})
 }
@@ -103,13 +137,13 @@ function nextAccountId() {
 	return id
 }
 
-/** An account made by hand from the admin panel. With no Steam id it is a built-in style account nobody logs in to. */
+/** An account made by hand from the admin panel. With no Steam id only a password gets into it. */
 export function createAccount({ username, displayName, steamId, role }) {
 	return transaction(() => {
 		const id = nextAccountId()
-		db.prepare(
-			'INSERT INTO accounts (id, username, display_name, steam_id, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-		).run(id, username, displayName || username, steamId || null, role || 'Player', now())
+		db.prepare('INSERT INTO accounts (id, username, display_name, role, created_at) VALUES (?, ?, ?, ?, ?)')
+			.run(id, username, displayName || username, role || 'Player', now())
+		if (steamId) linkSteam(id, steamId)
 		return getAccount(id)
 	})
 }
@@ -159,7 +193,7 @@ export function toAccountDto(account) {
 		bannerImage: more.bannerImage ?? '',
 		displayEmoji: more.displayEmoji ?? '',
 		isJunior: false,
-		platforms: account.steam_id ? 1 : 0, // bitmask; bit 0 is Steam
+		platforms: steamIdsOf(account.id).length ? 1 : 0, // bitmask; bit 0 is Steam
 		personalPronouns: more.personalPronouns ?? 0,
 		identityFlags: more.identityFlags ?? 0,
 		createdAt: account.created_at,
@@ -194,7 +228,7 @@ export function placeholderAccount(id) {
 export function updateAccount(id, fields) {
 	const columns = {
 		username: 'username', displayName: 'display_name', bio: 'bio', profileImage: 'profile_image',
-		role: 'role', banned: 'banned', level: 'level', xp: 'xp', steamId: 'steam_id',
+		role: 'role', banned: 'banned', level: 'level', xp: 'xp',
 	}
 	const sets = []
 	const args = []

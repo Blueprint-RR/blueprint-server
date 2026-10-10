@@ -391,7 +391,7 @@ function uptime(seconds) {
 
 function overviewPage() {
   const online = state.players.filter((p) => p.online);
-  const people = state.players.filter((p) => p.steamId).length;
+  const people = state.players.filter((p) => p.steamIds.length).length;
   const rooms = [...new Set(online.map((p) => p.room).filter(Boolean))];
   const allowedCount = state.whitelist.filter((w) => w.allowed).length;
   const latest = state.audit.slice(0, 6);
@@ -444,7 +444,7 @@ function whitelistPage() {
             </form>` : `
             <span class="person">${avatar(w.name)}<span class="person-name">${esc(w.name)}</span>
               <button class="link rename-link" type="button" data-action="rename" data-id="${w.id}">Rename</button></span>`}</td>
-          <td data-label="Steam ID"><span class="steamid">${w.id}</span><button class="link copy" type="button" data-action="copy" data-id="${w.id}">Copy</button></td>
+          <td data-label="Steam ID"><span class="steamid">${w.id}</span><button class="link copy" type="button" data-action="copy" data-id="${w.id}">Copy</button>${w.accounts.length > 1 ? `<span class="secondary">${w.accounts.length} accounts: ${w.accounts.map((a) => "@" + esc(a.username)).join(", ")}</span>` : ""}</td>
           <td data-label="Added">${ago(t(w.addedAt))}<span class="secondary">by ${esc(w.addedBy)}</span></td>
           <td data-label="Last login">${ago(t(w.lastLogin))}</td>
           <td data-label="Access"><span class="state">
@@ -537,14 +537,14 @@ function playersPage() {
           <tr class="${p.banned ? "is-paused" : ""}">
             <td><span class="person">${avatar(p.name, p.online)}
               <span>${editable ? `<a class="person-name person-link" href="#/players/${p.account}">${esc(p.name)}</a>` : `<span class="person-name">${esc(p.name)}</span>`}${p.banned ? ' <span class="pill">Banned</span>' : ""}<span class="secondary">@${esc(p.username)}, account ${p.account}</span></span></span></td>
-            <td data-label="Steam ID">${p.steamId ? `<span class="steamid">${p.steamId}</span>` : `<span class="secondary">None</span>`}</td>
+            <td data-label="Steam ID">${p.steamIds.length ? `<span class="steamid">${p.steamIds[0]}</span>${p.steamIds.length > 1 ? `<span class="secondary">and ${p.steamIds.length - 1} more</span>` : ""}` : `<span class="secondary">None</span>`}</td>
             <td data-label="Level">${p.level}</td>
             <td data-label="Last seen">${p.online ? `<span class="dot on"></span>${p.room ? "In " + esc(p.room) : "Online"}` : ago(t(p.lastSeen))}</td>
-            <td data-label="Role in game">${p.steamId ? `
+            <td data-label="Role in game">${p.role !== "Built in" ? `
               <select class="select" aria-label="Role for ${esc(p.name)}" data-input="role" data-account="${p.account}" ${editable ? "" : "disabled"}>
                 ${GAME_ROLES.map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}
               </select>` : `<span class="secondary">${esc(p.role)}</span>`}</td>
-            <td>${editable ? `<a class="btn btn-quiet" href="#/players/${p.account}">Edit</a>` : ""}${p.steamId && editable ? `<button class="btn ${p.banned ? "btn-quiet" : "btn-danger"}" type="button" data-action="ban" data-id="${p.account}">${p.banned ? "Unban" : "Ban"}</button>` : ""}</td>
+            <td>${editable ? `<a class="btn btn-quiet" href="#/players/${p.account}">Edit</a>` : ""}${p.role !== "Built in" && editable ? `<button class="btn ${p.banned ? "btn-quiet" : "btn-danger"}" type="button" data-action="ban" data-id="${p.account}">${p.banned ? "Unban" : "Ban"}</button>` : ""}</td>
           </tr>`).join("")}</tbody>
       </table></div>
     </section>`;
@@ -612,9 +612,6 @@ function playerPage(p) {
             <div class="field"><label for="p-xp">XP</label>
               <input class="input" id="p-xp" name="xp" type="number" min="0" step="1" value="${p.xp}" ${off}></div>
           </div>
-          <div class="field"><label for="p-steam">Steam ID</label>
-            <input class="input" id="p-steam" name="steamId" autocomplete="off" spellcheck="false" placeholder="${p.builtIn ? "None" : "7656119..."}" value="${esc(p.steamId)}" ${fixed}>
-            <span class="hint">The Steam account that logs in as this player. Changing it hands the account to a different person.</span></div>
           ${p.builtIn ? "" : `
           <div class="field"><label for="p-password">Game password: ${p.hasPassword ? "one is set" : "none set"}</label>
             <input class="input" id="p-password" name="password" type="password" autocomplete="new-password" placeholder="${p.hasPassword ? "Type a new one to replace it" : "Type one to set it"}" ${off}>
@@ -644,6 +641,24 @@ function playerPage(p) {
         <button class="btn btn-quiet" type="button" data-action="player-discard" data-id="${p.account}">Discard changes</button>
       </div>` : ""}
     </form>
+
+    <section class="section">
+      <div class="section-head"><div><h2>Linked Steam accounts</h2>
+        <p>${p.builtIn ? "Everyone listed here can log in as Coach: it shows up in their account picker when the game starts." : "Each one can log in as this player: it shows up in their account picker when the game starts. A Steam account can have several players, and a player can be shared."}</p></div></div>
+      <div class="panel">
+        ${p.steam.length ? `<ul class="steam-links">${p.steam.map((s) => `
+          <li>
+            <span><span class="steamid">${s.id}</span>${s.name ? ` <span class="secondary inline">${esc(s.name)}</span>` : ""}
+              <span class="secondary">${s.whitelisted === null ? (state.settings.whitelistOn ? "Not on the whitelist, so it can't log in" : "Not on the whitelist") : s.whitelisted ? "On the whitelist" : "Paused on the whitelist"}${s.accounts > 1 ? ", " + s.accounts + " accounts in all" : ""}</span></span>
+            ${editable ? `<button class="btn btn-quiet" type="button" data-action="player-steam-unlink" data-id="${p.account}" data-steam="${s.id}">Unlink</button>` : ""}
+          </li>`).join("")}</ul>` : `<div class="empty"><strong>No Steam accounts</strong>${p.builtIn ? "Nobody can log in as Coach until you link someone." : "Only a password gets into this player."}</div>`}
+      </div>
+      ${editable ? `
+      <form class="add-form" data-form="player-steam" data-id="${p.account}" novalidate>
+        <div class="field"><label for="ps-steam">Steam ID or profile link</label><input class="input" id="ps-steam" name="steam" autocomplete="off" spellcheck="false" placeholder="7656119..."></div>
+        <button class="btn btn-primary" type="submit">Link</button>
+      </form>` : ""}
+    </section>
 
     ${editable && !p.builtIn ? `
     <section class="section">
@@ -1083,7 +1098,7 @@ document.addEventListener("submit", (event) => {
   }
   if (kind === "player") {
     const id = form.dataset.id, body = {};
-    for (const name of ["displayName", "username", "bio", "profileImage", "role", "steamId"]) {
+    for (const name of ["displayName", "username", "bio", "profileImage", "role"]) {
       if (form[name] && !form[name].disabled) body[name] = form[name].value;
     }
     for (const name of ["level", "xp"]) if (form[name] && !form[name].disabled) body[name] = Number(form[name].value);
@@ -1134,6 +1149,15 @@ document.addEventListener("submit", (event) => {
     ui.busy = true;
     return call("DELETE", "/players/" + id, { confirm: form.confirm.value })
       .then(async () => { ui.player = null; await refresh(); location.hash = "#/players"; render(); toast(`Deleted ${name}'s account`); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "player-steam") {
+    const steam = form.steam.value.trim();
+    if (!steam) return toast("Paste a Steam ID first.");
+    ui.busy = true;
+    return call("POST", "/players/" + form.dataset.id + "/steam", { steam })
+      .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); toast("Linked. It shows in their account picker next time the game starts."); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
@@ -1247,6 +1271,13 @@ document.addEventListener("click", (event) => {
     ui.busy = true;
     return call("DELETE", "/players/" + id + "/picture")
       .then(async () => { ui.player = null; await loadRoute(); render(); toast("Profile picture is the Blueprint logo again"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (action === "player-steam-unlink") {
+    ui.busy = true;
+    return call("DELETE", "/players/" + id + "/steam/" + el.dataset.steam)
+      .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); toast("Unlinked"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }

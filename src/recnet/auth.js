@@ -7,7 +7,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { Router } from 'express'
 import { audit } from '../audit.js'
 import {
-	checkAccess, ensureAccountForSteam, getAccount, getAccountBySteamId, getAccountByUsername, hasPassword,
+	accountAllowed, accountsForSteam, checkAccess, getAccount, getAccountByUsername, hasBannedAccount, hasPassword, isLinked,
+	newAccountForSteam, steamIdsOf,
 	passwordMatches, setPassword, touchLogin,
 } from '../accounts.js'
 import { db, getSetting } from '../db.js'
@@ -56,11 +57,11 @@ function redeemRefreshToken(token) {
 
 const refused = (res, description) => res.status(400).json({ error: 'invalid_grant', error_description: description })
 
-function tokenReply(req, res, account, version) {
+function tokenReply(req, res, account, version, steamId = steamIdsOf(account.id)[0] ?? null) {
 	res.json({
 		access_token: issueAccessToken({
 			accountId: account.id,
-			steamId: account.steam_id,
+			steamId,
 			role: account.role,
 			issuer: baseUrl(req),
 			version,
@@ -76,9 +77,17 @@ function tokenReply(req, res, account, version) {
 // The anticheat handshake. The client only needs well-formed base64 back; the patch answers the rest.
 auth.get('/eac/challenge', (_req, res) => res.type('text/plain').send('"AA=="'))
 
-// The login screen asks which accounts belong to this Steam id. An empty list is what sends the
-// game to its "create account" screen, where the player picks a password; the account itself is made
-// by the create_account grant below.
+const cachedLogin = (steamId, account) => ({
+	platform: STEAM,
+	platformId: steamId,
+	accountId: account.id,
+	lastLoginTime: account.last_login_at ?? account.created_at,
+	requirePassword: false,
+})
+
+// The login screen asks which accounts this Steam id can log in as, and shows them as a picker. An
+// empty list is what sends the game to its "create account" screen, where the player picks a password;
+// the account itself is made by the create_account grant below.
 auth.get('/cachedlogin/forplatformid/:platform/:id', (req, res) => {
 	const steamId = req.params.id
 	if (Number(req.params.platform) !== STEAM || !STEAM_ID.test(steamId)) return res.json([])
@@ -87,17 +96,7 @@ auth.get('/cachedlogin/forplatformid/:platform/:id', (req, res) => {
 		deny(steamId, access.reason)
 		return res.json([])
 	}
-	const account = getAccountBySteamId(steamId)
-	if (!account) return res.json([])
-	res.json([
-		{
-			platform: STEAM,
-			platformId: steamId,
-			accountId: account.id,
-			lastLoginTime: account.last_login_at ?? account.created_at,
-			requirePassword: false,
-		},
-	])
+	res.json(accountsForSteam(steamId).map((account) => cachedLogin(steamId, account)))
 })
 
 // Friends resolution: many platform ids at once, flattened. Only people who already have accounts.
@@ -105,18 +104,7 @@ auth.post('/cachedlogin/forplatformids', (req, res) => {
 	const raw = req.body?.id
 	const ids = (Array.isArray(raw) ? raw : raw != null ? [raw] : []).map(String).filter((id) => STEAM_ID.test(id))
 	const out = []
-	for (const steamId of ids) {
-		const account = db.prepare('SELECT * FROM accounts WHERE steam_id = ?').get(steamId)
-		if (account) {
-			out.push({
-				platform: STEAM,
-				platformId: steamId,
-				accountId: account.id,
-				lastLoginTime: account.last_login_at ?? account.created_at,
-				requirePassword: false,
-			})
-		}
-	}
+	for (const steamId of ids) for (const account of accountsForSteam(steamId)) out.push(cachedLogin(steamId, account))
 	res.json(out)
 })
 
@@ -127,10 +115,10 @@ auth.post('/connect/token', (req, res) => {
 	if (grant === 'refresh_token') {
 		const accountId = redeemRefreshToken(field(req, 'refresh_token'))
 		const account = accountId ? getAccount(accountId) : null
-		if (!account || !account.steam_id) return refused(res, 'Your session has expired. Restart the game.')
-		const access = checkAccess(account.steam_id)
+		if (!account) return refused(res, 'Your session has expired. Restart the game.')
+		const access = accountAllowed(account)
 		if (!access.allowed) {
-			deny(account.steam_id, access.reason)
+			deny(steamIdsOf(account.id)[0] ?? '', access.reason)
 			return refused(res, NOT_ALLOWED[access.reason])
 		}
 		return tokenReply(req, res, account, version)
@@ -145,16 +133,13 @@ auth.post('/connect/token', (req, res) => {
 		if (!account || !passwordMatches(account, field(req, 'password'))) {
 			return refused(res, "That username and password don't match.")
 		}
-		if (account.banned) return refused(res, NOT_ALLOWED.banned)
-		if (account.steam_id) {
-			const access = checkAccess(account.steam_id)
-			if (!access.allowed) {
-				deny(account.steam_id, access.reason)
-				return refused(res, NOT_ALLOWED[access.reason])
-			}
+		const access = accountAllowed(account)
+		if (!access.allowed) {
+			if (access.reason !== 'banned') deny(steamIdsOf(account.id)[0] ?? '', access.reason)
+			return refused(res, NOT_ALLOWED[access.reason])
 		}
 		touchLogin(account.id)
-		audit('login', 'logged in with their password', { actor: account.username, steamId: account.steam_id, accountId: account.id, data: { version, grant } })
+		audit('login', 'logged in with their password', { actor: account.username, accountId: account.id, data: { version, grant } })
 		return tokenReply(req, res, getAccount(account.id), version)
 	}
 
@@ -180,14 +165,39 @@ auth.post('/connect/token', (req, res) => {
 		return refused(res, NOT_ALLOWED[access.reason])
 	}
 
-	const isNew = !getAccountBySteamId(steamId)
-	const account = ensureAccountForSteam(steamId)
-	// The password typed on the game's create-account screen. Only ever set here for an account that
-	// has none: this grant must not be a way to overwrite somebody's password.
+	// create_account always makes a new account linked to this Steam account. cached_login logs in to
+	// the account the picker offered (account_id), which has to be linked to this Steam account: that
+	// link is the whole credential. With no account_id it takes the one used last, and a Steam account
+	// with none yet gets its first.
 	const password = field(req, 'password')
-	if (grant === 'create_account' && password !== '' && !hasPassword(account)) {
-		if (password.length > 200) return refused(res, 'That password is too long.')
-		setPassword(account.id, password)
+	if (password.length > 200) return refused(res, 'That password is too long.')
+	let account
+	let isNew = false
+	if (grant === 'create_account') {
+		if (hasBannedAccount(steamId)) {
+			deny(steamId, 'banned')
+			return refused(res, NOT_ALLOWED.banned)
+		}
+		account = newAccountForSteam(steamId)
+		isNew = true
+		// The password typed on the game's create-account screen, for the account just made.
+		if (password !== '') setPassword(account.id, password)
+	} else {
+		const postedId = field(req, 'account_id').trim()
+		if (postedId !== '') {
+			account = /^\d+$/.test(postedId) ? getAccount(Number(postedId)) : null
+			if (!account || !isLinked(account.id, steamId)) return refused(res, "That account isn't linked to your Steam account.")
+		} else {
+			account = accountsForSteam(steamId)[0]
+			if (!account) {
+				account = newAccountForSteam(steamId)
+				isNew = true
+			}
+		}
+		if (account.banned) {
+			deny(steamId, 'banned')
+			return refused(res, NOT_ALLOWED.banned)
+		}
 	}
 	if (isNew) {
 		audit('account', 'account ' + account.username + ' (account ' + account.id + ') was created by the game' + (password !== '' ? ', with a password' : ''), {
@@ -201,7 +211,7 @@ auth.post('/connect/token', (req, res) => {
 		accountId: account.id,
 		data: { verified: ticket.ok, version, grant, device: field(req, 'device_class') },
 	})
-	tokenReply(req, res, getAccount(account.id), version)
+	tokenReply(req, res, getAccount(account.id), version, steamId)
 })
 
 // Setting or changing your own password from inside the game. The first time, there is no old one.

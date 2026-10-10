@@ -433,6 +433,10 @@ input[type="number"].input { appearance: textfield; -moz-appearance: textfield; 
 .pfp { flex: none; width: 56px; height: 56px; border-radius: 14px; object-fit: cover; background: var(--ink-0); border: 1px solid var(--line); }
 .pfp-row .input { flex: 1; min-width: 0; }
 .pfp-big { width: 96px; height: 96px; border-radius: 50%; }
+.steam-links { list-style: none; margin: 0; padding: 0; }
+.steam-links li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; }
+.steam-links li + li { border-top: 1px solid var(--line); }
+.secondary.inline { display: inline; margin-left: 8px; }
 .pfp-actions { display: grid; gap: 8px; justify-items: start; }
 .file-btn { cursor: pointer; }
 .file-btn:focus-within { outline: 2px solid var(--cyan); outline-offset: 2px; }

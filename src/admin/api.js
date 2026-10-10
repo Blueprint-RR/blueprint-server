@@ -10,7 +10,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { Router } from 'express'
 import { audit, readAudit, turnedAway } from '../audit.js'
 import {
-	COACH_ID, accountData, clearPassword, createAccount, deleteAccount, getAccount, getAccountBySteamId, getWhitelistEntry,
+	COACH_ID, accountData, accountsForSteam, clearPassword, createAccount, deleteAccount, getAccount, getWhitelistEntry, linkSteam, steamIdsOf, unlinkSteam,
 	hasPassword, listAccounts, mergeAccountData, setAccountData, setPassword, updateAccount,
 } from '../accounts.js'
 import { GAME_VERSION, config, savePhoton } from '../config.js'
@@ -186,20 +186,21 @@ adminApi.put('/password', (req, res) => {
 
 function whitelistRows() {
 	return db
-		.prepare(
-			'SELECT w.steam_id, w.name, w.allowed, w.added_by, w.added_at, a.id AS account_id, a.username, a.last_login_at ' +
-				'FROM whitelist w LEFT JOIN accounts a ON a.steam_id = w.steam_id ORDER BY w.added_at DESC'
-		)
+		.prepare('SELECT * FROM whitelist ORDER BY added_at DESC')
 		.all()
-		.map((row) => ({
-			id: row.steam_id,
-			name: row.name || row.username || 'No name yet',
-			allowed: !!row.allowed,
-			addedBy: row.added_by,
-			addedAt: row.added_at,
-			lastLogin: row.last_login_at,
-			accountId: row.account_id,
-		}))
+		.map((row) => {
+			const accounts = accountsForSteam(row.steam_id) // most recently used first
+			return {
+				id: row.steam_id,
+				name: row.name || accounts[0]?.username || 'No name yet',
+				allowed: !!row.allowed,
+				addedBy: row.added_by,
+				addedAt: row.added_at,
+				lastLogin: accounts[0]?.last_login_at ?? null,
+				accountId: accounts[0]?.id ?? null,
+				accounts: accounts.map((a) => ({ account: a.id, username: a.username })),
+			}
+		})
 }
 
 function playerRows() {
@@ -209,7 +210,7 @@ function playerRows() {
 			account: account.id,
 			name: account.display_name,
 			username: account.username,
-			steamId: account.steam_id,
+			steamIds: steamIdsOf(account.id),
 			role: account.id === COACH_ID ? 'Built in' : account.role,
 			level: account.level,
 			banned: !!account.banned,
@@ -349,9 +350,7 @@ adminApi.post('/players', need('players'), (req, res) => {
 	let steamId = null
 	if (String(req.body?.steamId ?? '').trim()) {
 		steamId = parseSteamId(req.body.steamId)
-		if (!steamId) return fail(res, 400, "That isn't a Steam ID. Leave it empty for an account nobody logs in to.")
-		const other = getAccountBySteamId(steamId)
-		if (other) return fail(res, 409, 'That Steam account already belongs to ' + other.username + '.')
+		if (!steamId) return fail(res, 400, "That isn't a Steam ID. Leave it empty for an account only a password gets into.")
 	}
 	const role = String(req.body?.role ?? 'Player')
 	if (!(role in GAME_ROLES)) return fail(res, 400, 'Unknown role.')
@@ -365,7 +364,6 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	const presence = presenceOf(account.id)
-	const entry = account.steam_id ? getWhitelistEntry(account.steam_id) : null
 	res.json({
 		account: account.id,
 		builtIn: account.id === COACH_ID,
@@ -373,7 +371,10 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		displayName: account.display_name,
 		bio: account.bio,
 		profileImage: account.profile_image,
-		steamId: account.steam_id ?? '',
+		steam: steamIdsOf(account.id).map((id) => {
+			const entry = getWhitelistEntry(id)
+			return { id, whitelisted: entry ? !!entry.allowed : null, name: entry?.name ?? '', accounts: accountsForSteam(id).length }
+		}),
 		role: account.role,
 		banned: !!account.banned,
 		level: account.level,
@@ -382,7 +383,6 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		lastLogin: account.last_login_at,
 		online: !!presence,
 		room: presence?.room ?? null,
-		whitelist: entry ? { allowed: !!entry.allowed, name: entry.name } : null,
 		hasPassword: hasPassword(account), // whether one is set; the hash itself never leaves the server
 		data: accountData(account),
 		avatar: getBlob(account.id, 'avatar'),
@@ -441,15 +441,6 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 		if (builtIn) return fail(res, 400, "The built-in account can't be banned.")
 		fields.banned = body.banned
 		changed.push(body.banned ? 'banned' : 'unbanned')
-	}
-	if (typeof body.steamId === 'string' && body.steamId.trim() !== (account.steam_id ?? '')) {
-		if (builtIn) return fail(res, 400, 'The built-in account has no Steam account.')
-		const steamId = parseSteamId(body.steamId)
-		if (!steamId) return fail(res, 400, "That isn't a Steam ID. A player account has to belong to one.")
-		const other = getAccountBySteamId(steamId)
-		if (other && other.id !== account.id) return fail(res, 409, 'That Steam account already belongs to ' + other.username + '.')
-		fields.steamId = steamId
-		changed.push('Steam account')
 	}
 	let data
 	if (body.data !== undefined) {
@@ -532,6 +523,28 @@ adminApi.delete('/players/:id/picture', need('players'), (req, res) => {
 	res.json({ profileImage: 'DefaultProfileImage.jpg' })
 })
 
+// Lets another Steam account log in as this one. Any account can have several, Coach included: that is
+// how an account is shared. The Steam account still has to get past the whitelist when it's on.
+adminApi.post('/players/:id/steam', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account) return fail(res, 404, 'No such player.')
+	const steamId = parseSteamId(req.body?.steam)
+	if (!steamId) return fail(res, 400, "That isn't a Steam ID or a Steam profile link.")
+	if (steamIdsOf(account.id).includes(steamId)) return fail(res, 409, 'That Steam account is already linked.')
+	linkSteam(account.id, steamId)
+	audit('admin', 'linked a Steam account to ' + account.username, { actor: req.login.username, accountId: account.id, steamId })
+	res.json({ steam: steamIdsOf(account.id) })
+})
+
+// Stops a Steam account logging in as this one. It keeps any other accounts it has.
+adminApi.delete('/players/:id/steam/:steamId', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account) return fail(res, 404, 'No such player.')
+	if (!unlinkSteam(account.id, req.params.steamId)) return fail(res, 404, "That Steam account isn't linked.")
+	audit('admin', 'unlinked a Steam account from ' + account.username, { actor: req.login.username, accountId: account.id, steamId: req.params.steamId })
+	res.json({ steam: steamIdsOf(account.id) })
+})
+
 // Ends every session the player has. Their game stops being accepted at once and they log in again.
 adminApi.post('/players/:id/signout', need('players'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
@@ -549,12 +562,13 @@ adminApi.delete('/players/:id', need('players'), (req, res) => {
 	if (!account) return fail(res, 404, 'No such player.')
 	if (account.id === COACH_ID) return fail(res, 400, "The built-in account can't be deleted.")
 	if (String(req.body?.confirm ?? '') !== account.username) return fail(res, 400, 'Type the username exactly to delete the account.')
+	const steamId = steamIdsOf(account.id)[0] ?? null // its links go with it
 	deleteAccount(account.id)
 	clearPresence(account.id)
 	audit('admin', 'deleted the account ' + account.username + ' (account ' + account.id + ')', {
 		actor: req.login.username,
 		accountId: account.id,
-		steamId: account.steam_id,
+		steamId,
 	})
 	res.json({ ok: true })
 })

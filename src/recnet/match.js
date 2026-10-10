@@ -6,7 +6,7 @@
 //     change off a changing roomInstanceId and hangs otherwise
 //   - an empty `location` (the scene id) makes the client reject the session
 import { Router } from 'express'
-import { getAccount } from '../accounts.js'
+import { getAccount, steamIdsOf } from '../accounts.js'
 import { GAME_VERSION, config } from '../config.js'
 import { signClaims, verify } from '../jwt.js'
 import { notifyPlayers } from './notify.js'
@@ -308,11 +308,10 @@ match.post('/matchmake/:room', requireAccount, matchmakeRoom)
 match.get('/player/connection-info', requireAccount, (req, res) => {
 	let instance = presenceOf(req.accountId)?.roomInstance ?? null
 	if (!instance && req.query.roomInstanceId) instance = getInstance(req.query.roomInstanceId)
-	const account = getAccount(req.accountId)
 	const presence = presenceOf(req.accountId)
 	const photonAuthToken = signClaims({
 		sub: String(req.accountId),
-		'rn.platid': account?.steam_id ?? '',
+		'rn.platid': steamIdsOf(req.accountId)[0] ?? '',
 		'rn.plat': String(presence?.platform ?? 0),
 		'rn.deviceclass': String(presence?.deviceClass ?? 0),
 		'rn.env': 'prod',

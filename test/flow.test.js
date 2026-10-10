@@ -101,14 +101,12 @@ test('with the whitelist off, any Steam account gets an account made for it, and
 	const detail = (await panel('GET', '/players/3')).body
 	assert.equal(detail.hasPassword, true)
 	assert.ok(!JSON.stringify(detail).includes('hunter2') && !('password_hash' in detail) && !('passwordHash' in detail))
-	// that password logs in by username, a wrong one does not, and creating again cannot overwrite it
+	// that password logs in by username, and a wrong one does not
 	assert.match(detail.username, /^[A-Z][a-z]+[A-Z][a-z]+\d{4}$/) // a generated name like SwiftKoala4821
 	const byPassword = (password) => fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'password', username: detail.username, password }))
 	assert.equal((await byPassword('hunter2 at creation')).status, 200)
 	assert.equal((await byPassword('wrong')).status, 400)
 	assert.equal((await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'password', username: (await panel('GET', '/players/2')).body.username, password: '' }))).status, 400)
-	await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000091', password: 'overwrite attempt' }))
-	assert.equal((await byPassword('overwrite attempt')).status, 400)
 	// changing it in game needs the old one; the panel can set one outright or remove it
 	const token = (await (await byPassword('hunter2 at creation')).json()).access_token
 	const change = (fields) => fetch(GAME + '/svc/auth/account/me/changepassword', { ...form(fields), headers: { ...form(fields).headers, authorization: 'Bearer ' + token } })
@@ -354,4 +352,50 @@ test('a request nothing answers is a 404 and lands in the unanswered list', asyn
 	assert.equal((await fetch(GAME + '/svc/api/api/not/built/yet?x=1')).status, 404)
 	const state = (await panel('GET', '/state')).body
 	assert.ok(state.server.unanswered.some((u) => u.path === '/svc/api/api/not/built/yet'))
+})
+
+test('one Steam account can have several accounts, and Coach can be shared by linking Steam accounts to it', async () => {
+	const ALT = '76561190000000123', FRIEND = '76561190000000124'
+	await panel('POST', '/whitelist', { steam: ALT })
+	await panel('POST', '/whitelist', { steam: FRIEND })
+	const token = (fields) => fetch(GAME + '/svc/auth/connect/token', form({ platform: '0', ...fields }))
+	const sub = async (reply) => JSON.parse(Buffer.from((await reply.json()).access_token.split('.')[1], 'base64url').toString()).sub
+	const picker = async (steam) => (await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/' + steam)).json()).map((c) => c.accountId)
+
+	// "create an account" twice from one Steam account: two accounts, both in its picker
+	const first = Number(await sub(await token({ grant_type: 'create_account', platform_id: ALT })))
+	const second = Number(await sub(await token({ grant_type: 'create_account', platform_id: ALT, password: 'alt pass' })))
+	assert.ok(second > first)
+	assert.deepEqual((await picker(ALT)).sort(), [first, second])
+	// the picker's choice comes back as account_id, and only a linked account is let in
+	assert.equal(await sub(await token({ grant_type: 'cached_login', platform_id: ALT, account_id: String(first) })), String(first))
+	assert.equal((await token({ grant_type: 'cached_login', platform_id: FRIEND, account_id: String(first) })).status, 400)
+	assert.equal((await token({ grant_type: 'cached_login', platform_id: ALT, account_id: '1' })).status, 400)
+
+	// linking a Steam account to Coach puts Coach in its picker, alongside its own accounts
+	assert.equal((await panel('POST', '/players/1/steam', { steam: 'not one' })).status, 400)
+	assert.equal((await panel('POST', '/players/1/steam', { steam: 'https://steamcommunity.com/profiles/' + ALT })).status, 200)
+	assert.equal((await panel('POST', '/players/1/steam', { steam: FRIEND })).status, 200)
+	assert.equal((await panel('POST', '/players/1/steam', { steam: FRIEND })).status, 409)
+	assert.ok((await picker(ALT)).includes(1) && (await picker(FRIEND)).includes(1))
+	const coach = await token({ grant_type: 'cached_login', platform_id: FRIEND, account_id: '1' })
+	assert.equal(coach.status, 200)
+	const coachToken = (await coach.json()).access_token
+	const claims = JSON.parse(Buffer.from(coachToken.split('.')[1], 'base64url').toString())
+	assert.ok(claims.role.includes('developer'))
+	assert.equal((await (await fetch(GAME + '/svc/accounts/account/me', { headers: { authorization: 'Bearer ' + coachToken } })).json()).username, 'Coach')
+	const detail = (await panel('GET', '/players/1')).body
+	assert.deepEqual(detail.steam.map((s) => s.id), [ALT, FRIEND])
+	assert.ok((await panel('GET', '/state')).body.players.find((p) => p.account === 1).steamIds.includes(FRIEND))
+	// unlinking takes it back out of the picker
+	assert.equal((await panel('DELETE', '/players/1/steam/' + FRIEND)).status, 200)
+	assert.equal((await token({ grant_type: 'cached_login', platform_id: FRIEND, account_id: '1' })).status, 400)
+	assert.ok(!(await picker(FRIEND)).includes(1))
+
+	// a ban is on the account: the other one still logs in, but no more can be made
+	await panel('PATCH', '/players/' + second, { banned: true })
+	assert.equal((await token({ grant_type: 'cached_login', platform_id: ALT, account_id: String(second) })).status, 400)
+	assert.equal((await token({ grant_type: 'cached_login', platform_id: ALT, account_id: String(first) })).status, 200)
+	assert.equal((await token({ grant_type: 'create_account', platform_id: ALT })).status, 400)
+	await panel('PATCH', '/players/' + second, { banned: false })
 })
