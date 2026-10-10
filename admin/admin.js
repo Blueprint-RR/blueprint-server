@@ -204,6 +204,12 @@ const dayLabel = (at) => {
 const clock = (at) => new Date(at).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" });
 
 const initials = (name) => esc(name.trim().slice(0, 2).toLowerCase());
+function avatar(name, online) {
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  return `<span class="avatar a${hash % 4}${online ? " is-on" : ""}">${initials(name)}</span>`;
+}
+const rolePill = (role) => `<span class="pill ${role === "Owner" ? "owner" : role === "Admin" ? "admin" : ""}">${esc(role)}</span>`;
 
 // The logo's waves: the same four blues, as thick parallel strokes.
 const bandArt = `
@@ -219,14 +225,15 @@ const bandArt = `
 // The sign-in backdrop: the logo's bands in its order of blues, as two soft layers that cross each other.
 // Both are blurred until the bands melt into one another, and they breathe: as one swells and brightens the
 // other settles back. Only each layer's size and opacity animate, which keeps it cheap to draw.
-const WAVE_BLUES = ["#0066ff", "#0099ff", "#00ccff", "#00ffff", "#00ccff", "#0099ff"];
+// a deep navy sits between the blues so the waves keep a dark trough to rise out of
+const WAVE_BLUES = ["#020733", "#0047d6", "#0099ff", "#00e0ff", "#0099ff", "#0047d6"];
 const signinWaves = (() => {
   const line = [[-300, 40], [200, 400], [480, 60], [780, 380], [1080, 700], [1340, 600], [1800, 1000]];
-  const at = (k) => line.map(([x, y]) => `${x + 60 * k} ${y - 140 * k}`);
+  const at = (k) => line.map(([x, y]) => `${x + 80 * k} ${y - 190 * k}`);
   const bands = (shift) => {
     let out = "";
-    for (let i = 0; i < 15; i++) {
-      const p = at(i - 8), q = at(i - 7);
+    for (let i = 0; i < 12; i++) {
+      const p = at(i - 6), q = at(i - 5);
       out += `<path d="M${p[0]} C${p[1]} ${p[2]} ${p[3]} C${p[4]} ${p[5]} ${p[6]} L${q[6]} C${q[5]} ${q[4]} ${q[3]} C${q[2]} ${q[1]} ${q[0]} Z" fill="${WAVE_BLUES[(i + shift) % 6]}"/>`;
     }
     return out;
@@ -292,7 +299,7 @@ function shell(pageKey, body, entering) {
         <div class="sidebar-foot">
           <p class="preview-note">Preview. The people and numbers are samples, and changes are only saved in this browser.</p>
           <div class="me">
-            <span class="avatar">${initials(me.name)}</span>
+            ${avatar(me.name)}
             <span><span class="me-name">${esc(me.name)}</span><br><span class="me-role">${esc(me.role)}</span></span>
             <button class="link" type="button" data-action="sign-out">Sign out</button>
           </div>
@@ -350,16 +357,16 @@ function overviewPage() {
     <div class="two-col section">
       <section>
         <div class="section-head"><h2>Online now</h2><a class="link" href="#/players">All players</a></div>
-        ${online.length ? `<ul class="log">${online.map((p) => `
+        ${online.length ? `<ul class="log panel">${online.map((p) => `
           <li>
-            <span class="person"><span class="avatar is-on">${initials(p.name)}</span><span class="person-name">${esc(p.name)}</span></span>
+            <span class="person">${avatar(p.name, true)}<span class="person-name">${esc(p.name)}</span></span>
             <span class="secondary" style="color:var(--muted)">${esc(p.room)}</span><span></span>
           </li>`).join("")}</ul>`
         : `<div class="empty"><strong>Nobody's on right now</strong>People show up here the moment they log in.</div>`}
       </section>
       <section>
         <div class="section-head"><h2>Latest in the audit log</h2><a class="link" href="#/audit">Open audit log</a></div>
-        <ul class="log">${state.activity.slice(0, 5).map(activityRow).join("")}</ul>
+        <ul class="log panel">${state.activity.slice(0, 5).map(activityRow).join("")}</ul>
       </section>
     </div>`;
 }
@@ -371,7 +378,7 @@ function whitelistPage() {
   const uniqueDenied = denied.filter((a, i) => denied.findIndex((b) => b.steamId === a.steamId) === i);
 
   const table = rows.length ? `
-    <table class="table">
+    <div class="panel"><table class="table">
       <thead><tr><th>Person</th><th>Steam ID</th><th>Added</th><th>Last login</th><th>Access</th><th><span class="visually-hidden">Remove</span></th></tr></thead>
       <tbody>${rows.map((w) => `
         <tr class="${w.allowed ? "" : "is-paused"} ${ui.flash === w.id ? "is-new" : ""}">
@@ -380,17 +387,17 @@ function whitelistPage() {
               <input class="input" name="name" maxlength="32" autocomplete="off" aria-label="Name for ${w.id}" value="${esc(w.name)}">
               <button class="btn btn-quiet" type="submit">Save</button>
             </form>` : `
-            <span class="person"><span class="avatar">${initials(w.name)}</span><span class="person-name">${esc(w.name)}</span>
+            <span class="person">${avatar(w.name)}<span class="person-name">${esc(w.name)}</span>
               <button class="link rename-link" type="button" data-action="rename" data-id="${w.id}">Rename</button></span>`}</td>
           <td data-label="Steam ID"><span class="steamid">${w.id}</span><button class="link copy" type="button" data-action="copy" data-id="${w.id}">Copy</button></td>
           <td data-label="Added">${ago(w.addedAt)}<span class="secondary">by ${esc(w.addedBy)}</span></td>
           <td data-label="Last login">${ago(w.lastLogin)}</td>
           <td data-label="Access"><span class="state">
             <button class="switch" type="button" role="switch" aria-checked="${w.allowed}" aria-label="Let ${esc(w.name)} log in" data-action="toggle" data-id="${w.id}"></button>
-            <span class="state-word">${w.allowed ? "Allowed" : "Paused"}</span></span></td>
+            <span class="pill ${w.allowed ? "ok" : ""}">${w.allowed ? "Allowed" : "Paused"}</span></span></td>
           <td><button class="btn btn-danger" type="button" data-action="remove" data-id="${w.id}">Remove</button></td>
         </tr>`).join("")}</tbody>
-    </table>`
+    </table></div>`
     : state.whitelist.length
       ? `<div class="empty"><strong>No match for "${esc(ui.search)}"</strong>Search looks at names and Steam IDs.</div>`
       : `<div class="empty"><strong>Nobody's on the whitelist yet</strong>Add your own Steam ID first so you don't lock yourself out.</div>`;
@@ -433,7 +440,7 @@ function whitelistPage() {
     ${uniqueDenied.length ? `
     <section class="section">
       <div class="section-head"><div><h2>Turned away</h2><p>Steam accounts that tried to log in and aren't on the list.</p></div></div>
-      <ul class="log">${uniqueDenied.map((a) => `
+      <ul class="log panel">${uniqueDenied.map((a) => `
         <li>
           <span><span class="dot denied"></span><span class="steamid">${a.steamId}</span></span>
           <time>${ago(a.at)}</time>
@@ -451,11 +458,11 @@ function playersPage() {
       <p class="lede">Everyone with a Blueprint account, and the role they have in game.${api.can("players") ? "" : " Your login can look but not change roles."}</p>
     </header>
     <section class="section">
-      <table class="table">
+      <div class="panel"><table class="table">
         <thead><tr><th>Player</th><th>Steam ID</th><th>Level</th><th>Last seen</th><th>Role</th></tr></thead>
         <tbody>${state.players.map((p) => `
           <tr>
-            <td><span class="person"><span class="avatar ${p.online ? "is-on" : ""}">${initials(p.name)}</span>
+            <td><span class="person">${avatar(p.name, p.online)}
               <span><span class="person-name">${esc(p.name)}</span><span class="secondary">Account ${p.account}</span></span></span></td>
             <td data-label="Steam ID">${p.steamId ? `<span class="steamid">${p.steamId}</span>` : `<span class="secondary">None</span>`}</td>
             <td data-label="Level">${p.level}</td>
@@ -465,7 +472,7 @@ function playersPage() {
                 ${["Developer", "Moderator", "Player"].map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}
               </select>` : `<span class="secondary">${esc(p.role)}</span>`}</td>
           </tr>`).join("")}</tbody>
-      </table>
+      </table></div>
     </section>`;
 }
 
@@ -494,18 +501,18 @@ function loginsPage() {
       ${form}
     </header>
     <section class="section">
-      <table class="table">
+      <div class="panel"><table class="table">
         <thead><tr><th>Login</th><th>Role</th><th>Created</th><th>Last signed in</th><th><span class="visually-hidden">Remove</span></th></tr></thead>
         <tbody>${state.logins.map((l) => `
           <tr>
-            <td><span class="person"><span class="avatar">${initials(l.username)}</span><span class="person-name">${esc(l.username)}</span>
+            <td><span class="person">${avatar(l.username)}<span class="person-name">${esc(l.username)}</span>
               ${l.username === me.name ? '<span class="secondary">This is you</span>' : ""}</span></td>
-            <td data-label="Role">${esc(l.role)}</td>
+            <td data-label="Role">${rolePill(l.role)}</td>
             <td data-label="Created">${ago(l.createdAt)}</td>
             <td data-label="Last signed in">${ago(l.lastSignIn)}</td>
             <td>${owner && l.role !== "Owner" ? `<button class="btn btn-danger" type="button" data-action="remove-login" data-id="${esc(l.username)}">Remove</button>` : ""}</td>
           </tr>`).join("")}</tbody>
-      </table>
+      </table></div>
     </section>
     <section class="section">
       <div class="section-head"><div><h2>What each role can do</h2></div></div>
@@ -527,7 +534,7 @@ function auditPage() {
   let lastDay = "", list = "";
   for (const a of rows) {
     const day = dayLabel(a.at);
-    if (day !== lastDay) { list += `${lastDay ? "</ul>" : ""}<h3 class="log-day">${day}</h3><ul class="log">`; lastDay = day; }
+    if (day !== lastDay) { list += `${lastDay ? "</ul>" : ""}<h3 class="log-day">${day}</h3><ul class="log panel">`; lastDay = day; }
     const who = a.who ? `<strong>${esc(a.who)}</strong>` : `<span class="steamid">${a.steamId}</span>`;
     const dot = a.kind === "login" ? "on" : a.kind === "denied" ? "denied" : "admin";
     const canAllow = a.kind === "denied" && !state.whitelist.some((w) => w.id === a.steamId);
