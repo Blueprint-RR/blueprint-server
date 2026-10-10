@@ -150,6 +150,47 @@ test('pausing, banning and switching the whitelist off all take effect at the ne
 	assert.equal((await login()).status, 200)
 })
 
+test('a player can be edited in full from the panel, signed out, and deleted', async () => {
+	const authed = () => ({ headers: { authorization: 'Bearer ' + accessToken } })
+	const before = (await panel('GET', '/players/3')).body
+	assert.equal(before.username, 'faith')
+	assert.equal((await panel('PATCH', '/players/3', { username: 'Coach' })).status, 409)
+	assert.equal((await panel('PATCH', '/players/3', { level: -1 })).status, 400)
+	assert.equal((await panel('PATCH', '/players/3', { data: [] })).status, 400)
+	const edit = await panel('PATCH', '/players/3', {
+		displayName: 'Faith!', username: 'faith2', bio: 'hello', level: 30, xp: 1234, role: 'Moderator',
+		data: { ...before.data, identityFlags: 4 },
+		avatar: { OutfitSelections: 'x', FaceFeatures: '{}', SkinColor: 's', HairColor: 'h' },
+	})
+	assert.equal(edit.status, 200)
+	assert.ok(edit.body.changed.includes('level') && edit.body.changed.includes('avatar'))
+	const after = (await panel('GET', '/players/3')).body
+	assert.deepEqual([after.displayName, after.username, after.bio, after.level, after.xp, after.role], ['Faith!', 'faith2', 'hello', 30, 1234, 'Moderator'])
+	assert.equal(after.data.identityFlags, 4)
+	const me = await (await fetch(GAME + '/svc/accounts/account/me', authed())).json()
+	assert.equal(me.displayName, 'Faith!')
+	assert.equal(me.identityFlags, 4)
+	assert.equal((await panel('PATCH', '/players/3', { displayName: 'Faith!' })).body.changed.length, 0)
+
+	assert.equal((await panel('POST', '/players/3/signout')).status, 200)
+	assert.equal((await fetch(GAME + '/svc/accounts/account/me', authed())).status, 401)
+	await new Promise((r) => setTimeout(r, 2100)) // a token issued after the sign-out second is good again
+	const reply = await (await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'cached_login', platform: '0', platform_id: STEAM_A }))).json()
+	accessToken = reply.access_token
+	assert.equal((await fetch(GAME + '/svc/accounts/account/me', authed())).status, 200)
+
+	assert.equal((await panel('DELETE', '/players/1', { confirm: 'Coach' })).status, 400)
+	assert.equal((await panel('DELETE', '/players/2', { confirm: 'wrong' })).status, 400)
+	assert.equal((await panel('PATCH', '/players/1', { role: 'Player' })).status, 400)
+
+	// a throwaway account, to delete
+	await panel('POST', '/whitelist', { steam: '76561190000000044', name: 'temp' })
+	const cached = await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/76561190000000044')).json()
+	const id = cached[0].accountId
+	assert.equal((await panel('DELETE', '/players/' + id, { confirm: 'temp' })).status, 200)
+	assert.equal((await panel('GET', '/players/' + id)).status, 404)
+})
+
 test('only the owner can create panel logins, and a new login has to change its one-time password', async () => {
 	const made = await panel('POST', '/logins', { username: 'faith', role: 'Admin' })
 	assert.equal(made.status, 200)

@@ -237,6 +237,7 @@ const ui = {
   formError: "", draftId: "", draftName: "",       // whitelist add form
   signInError: "", loginError: "", passwordError: "", settingsError: "",
   newLogin: null,                                   // { username, password }: a one-time password to hand over
+  player: null, playerError: "",                    // the player open for editing (GET /players/:id)
   busy: false,
 };
 
@@ -250,10 +251,32 @@ const pages = {
 };
 const allowed = (key) => !pages[key].needs || can(pages[key].needs);
 
+const route = () => location.hash.replace(/^#\/?/, "").split("/");
+
 function currentPage() {
-  const key = location.hash.replace(/^#\/?/, "");
+  const key = route()[0];
   if (pages[key] && allowed(key)) return key;
   return allowed("whitelist") ? "whitelist" : "overview";
+}
+
+// The player being looked at (#/players/3), or null on the list.
+function currentPlayerId() {
+  const [key, id] = route();
+  return key === "players" && /^\d+$/.test(id ?? "") && can("players") ? Number(id) : null;
+}
+
+// Loads whatever the current address needs beyond the shared state.
+async function loadRoute() {
+  const id = currentPlayerId();
+  if (id === null) { ui.player = null; return; }
+  if (ui.player?.account === id) return;
+  try {
+    ui.player = await call("GET", "/players/" + id);
+  } catch (err) {
+    ui.player = null;
+    location.hash = "#/players";
+    toast(err.message);
+  }
 }
 
 function shell(pageKey, body, entering) {
@@ -478,7 +501,7 @@ function playersPage() {
       ${markPattern}
       ${bandArt}
       <h1>Players</h1>
-      <p class="lede">Everyone with a Blueprint account. A role or a ban takes effect the next time they log in to the game.${editable ? "" : " Your login can look but not change anything here."}</p>
+      <p class="lede">Everyone with a Blueprint account. ${editable ? "Open a player to change anything about them." : "Your login can look but not change anything here."}</p>
     </header>
     <section class="section">
       <div class="panel"><table class="table">
@@ -486,7 +509,7 @@ function playersPage() {
         <tbody>${state.players.map((p) => `
           <tr class="${p.banned ? "is-paused" : ""}">
             <td><span class="person">${avatar(p.name, p.online)}
-              <span><span class="person-name">${esc(p.name)}</span>${p.banned ? ' <span class="pill">Banned</span>' : ""}<span class="secondary">@${esc(p.username)}, account ${p.account}</span></span></span></td>
+              <span>${editable ? `<a class="person-name person-link" href="#/players/${p.account}">${esc(p.name)}</a>` : `<span class="person-name">${esc(p.name)}</span>`}${p.banned ? ' <span class="pill">Banned</span>' : ""}<span class="secondary">@${esc(p.username)}, account ${p.account}</span></span></span></td>
             <td data-label="Steam ID">${p.steamId ? `<span class="steamid">${p.steamId}</span>` : `<span class="secondary">None</span>`}</td>
             <td data-label="Level">${p.level}</td>
             <td data-label="Last seen">${p.online ? `<span class="dot on"></span>${p.room ? "In " + esc(p.room) : "Online"}` : ago(t(p.lastSeen))}</td>
@@ -494,10 +517,115 @@ function playersPage() {
               <select class="select" aria-label="Role for ${esc(p.name)}" data-input="role" data-account="${p.account}" ${editable ? "" : "disabled"}>
                 ${GAME_ROLES.map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}
               </select>` : `<span class="secondary">${esc(p.role)}</span>`}</td>
-            <td>${p.steamId && editable ? `<button class="btn ${p.banned ? "btn-quiet" : "btn-danger"}" type="button" data-action="ban" data-id="${p.account}">${p.banned ? "Unban" : "Ban"}</button>` : ""}</td>
+            <td>${editable ? `<a class="btn btn-quiet" href="#/players/${p.account}">Edit</a>` : ""}${p.steamId && editable ? `<button class="btn ${p.banned ? "btn-quiet" : "btn-danger"}" type="button" data-action="ban" data-id="${p.account}">${p.banned ? "Unban" : "Ban"}</button>` : ""}</td>
           </tr>`).join("")}</tbody>
       </table></div>
     </section>`;
+}
+
+// One player, with everything about them editable. `p` is GET /admin/api/players/:id.
+function playerPage(p) {
+  const editable = can("players");
+  const off = editable ? "" : "disabled";
+  const fixed = p.builtIn ? "disabled" : off;   // the built-in account keeps its username, role and (lack of) Steam account
+  const json = (value) => esc(JSON.stringify(value ?? {}, null, 2));
+  const status = p.online ? `<span class="dot on"></span>${p.room ? "In " + esc(p.room) : "Online"}` : "Offline";
+  const access = p.builtIn ? "Built in"
+    : p.banned ? "Banned"
+    : !state.settings.whitelistOn ? "Allowed (whitelist is off)"
+    : !p.whitelist ? "Not on the whitelist"
+    : p.whitelist.allowed ? "On the whitelist" : "Paused on the whitelist";
+  return `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <a class="link back" href="#/players">All players</a>
+      <h1>${esc(p.displayName)}</h1>
+      <p class="lede">@${esc(p.username)}, account ${p.account}.${editable ? " Changes are saved when you press Save." : " Your login can look but not change anything here."}</p>
+      <dl class="facts">
+        <div><dt>Right now</dt><dd>${status}</dd></div>
+        <div><dt>Can log in</dt><dd>${access}</dd></div>
+        <div><dt>Last login</dt><dd>${ago(t(p.lastLogin))}</dd></div>
+        <div><dt>Created</dt><dd>${ago(t(p.createdAt))}</dd></div>
+      </dl>
+    </header>
+
+    <form class="section" data-form="player" data-id="${p.account}" novalidate>
+      <p class="form-msg form-msg-top" role="alert">${esc(ui.playerError)}</p>
+      <div class="edit-grid">
+        <fieldset class="panel edit">
+          <legend>Profile</legend>
+          <div class="field"><label for="p-display">Display name</label>
+            <input class="input" id="p-display" name="displayName" maxlength="50" autocomplete="off" value="${esc(p.displayName)}" ${off}></div>
+          <div class="field"><label for="p-username">Username</label>
+            <input class="input" id="p-username" name="username" maxlength="25" autocomplete="off" spellcheck="false" value="${esc(p.username)}" ${fixed}></div>
+          <div class="field"><label for="p-bio">Bio</label>
+            <textarea class="input area" id="p-bio" name="bio" maxlength="1000" rows="4" ${off}>${esc(p.bio)}</textarea></div>
+          <div class="field"><label for="p-image">Profile image name</label>
+            <input class="input" id="p-image" name="profileImage" autocomplete="off" spellcheck="false" value="${esc(p.profileImage)}" ${off}></div>
+        </fieldset>
+
+        <fieldset class="panel edit">
+          <legend>In the game</legend>
+          <div class="field"><label for="p-role">Role</label>
+            ${p.builtIn ? `<input class="input" id="p-role" value="Built in" disabled>` : `
+            <select class="select select-tall" id="p-role" name="role" ${off}>${GAME_ROLES.map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}</select>`}
+            <span class="hint">Developer unlocks the dev-only settings in game. It applies at their next login.</span></div>
+          <div class="pair">
+            <div class="field"><label for="p-level">Level</label>
+              <input class="input" id="p-level" name="level" type="number" min="0" max="9999" step="1" value="${p.level}" ${off}></div>
+            <div class="field"><label for="p-xp">XP</label>
+              <input class="input" id="p-xp" name="xp" type="number" min="0" step="1" value="${p.xp}" ${off}></div>
+          </div>
+          <div class="field"><label for="p-steam">Steam ID</label>
+            <input class="input" id="p-steam" name="steamId" autocomplete="off" spellcheck="false" placeholder="${p.builtIn ? "None" : "7656119..."}" value="${esc(p.steamId)}" ${fixed}>
+            <span class="hint">The Steam account that logs in as this player. Changing it hands the account to a different person.</span></div>
+          ${p.builtIn ? "" : `
+          <div class="switch-row">
+            <button class="switch" type="button" role="switch" aria-checked="${p.banned}" aria-labelledby="p-ban-label" data-action="player-ban-toggle" ${off}></button>
+            <span id="p-ban-label">Banned</span>
+            <span class="hint">A banned player is refused at login and thrown out of the game at once.</span>
+          </div>`}
+        </fieldset>
+
+        <fieldset class="panel edit edit-wide">
+          <legend>Advanced</legend>
+          <div class="pair">
+            <div class="field"><label for="p-data">Extra account data (JSON)</label>
+              <textarea class="input area code" id="p-data" name="data" rows="10" spellcheck="false" ${off}>${json(p.data)}</textarea>
+              <span class="hint">Everything else the game stores on the account: pronouns, identity flags, email and so on.</span></div>
+            <div class="field"><label for="p-avatar">Avatar (JSON)</label>
+              <textarea class="input area code" id="p-avatar" name="avatar" rows="10" spellcheck="false" placeholder="Empty: the default avatar" ${off}>${p.avatar ? json(p.avatar) : ""}</textarea>
+              <span class="hint">What they're wearing, exactly as the game saved it. Clear the box to put them back in the default avatar.</span></div>
+          </div>
+        </fieldset>
+      </div>
+      ${editable ? `
+      <div class="edit-actions">
+        <button class="btn btn-primary" type="submit">Save changes</button>
+        <button class="btn btn-quiet" type="button" data-action="player-discard" data-id="${p.account}">Discard changes</button>
+      </div>` : ""}
+    </form>
+
+    ${editable && !p.builtIn ? `
+    <section class="section">
+      <div class="section-head"><div><h2>Remove access</h2></div></div>
+      <div class="panel settings">
+        <div class="setting">
+          <div><strong>Sign out of the game</strong>
+            <p>Ends their session right away. They can log straight back in if they're still allowed to.</p></div>
+          <button class="btn btn-quiet" type="button" data-action="player-signout" data-id="${p.account}">Sign out</button>
+        </div>
+        <form class="setting" data-form="player-delete" data-id="${p.account}" novalidate>
+          <div><strong>Delete this account</strong>
+            <p>Removes the account and everything saved under it. This can't be undone. Their whitelist entry stays, so logging in again would give them a brand new account. Type <code>${esc(p.username)}</code> to confirm.</p></div>
+          <span class="setting-field">
+            <input class="input" name="confirm" autocomplete="off" spellcheck="false" aria-label="Type the username to confirm" placeholder="${esc(p.username)}">
+            <button class="btn btn-danger" type="submit">Delete account</button>
+          </span>
+        </form>
+      </div>
+    </section>` : ""}`;
 }
 
 function loginsPage() {
@@ -690,8 +818,10 @@ function render(focusSelector) {
     return;
   }
   const key = currentPage();
-  $app.innerHTML = shell(key, pages[key].render(), key !== shownPage);
-  shownPage = key;
+  const player = key === "players" && ui.player && currentPlayerId() === ui.player.account ? ui.player : null;
+  const showing = player ? "player-" + player.account : key;
+  $app.innerHTML = shell(key, player ? playerPage(player) : pages[key].render(), showing !== shownPage);
+  shownPage = showing;
   ui.flash = null;
   document.title = `${pages[key].title} | Blueprint admin`;
   if (focusSelector) {
@@ -702,6 +832,13 @@ function render(focusSelector) {
       else if (el.setSelectionRange && el.type !== "password") el.setSelectionRange(el.value.length, el.value.length);
     }
   }
+}
+
+// Shows a problem with the player form without redrawing it, so nothing typed is lost.
+function showPlayerError(form) {
+  const box = form.querySelector(".form-msg-top");
+  box.textContent = ui.playerError;
+  box.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
 // Run a change on the server, then show the result. Anything that goes wrong is said out loud.
@@ -729,6 +866,7 @@ async function enter(work, focus) {
     await work();
     ui.signInError = "";
     await refresh();
+    await loadRoute();
     render();
   } catch (err) {
     ui.signInError = err.message;
@@ -793,6 +931,44 @@ document.addEventListener("submit", (event) => {
     return call("PUT", "/password", { current: form.current.value, next: form.next.value })
       .then(() => { ui.passwordError = ""; render(); toast("Password changed"); })
       .catch((err) => { ui.passwordError = err.message; render("#pw-current"); })
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "player") {
+    const id = form.dataset.id, body = {};
+    for (const name of ["displayName", "username", "bio", "profileImage", "role", "steamId"]) {
+      if (form[name] && !form[name].disabled) body[name] = form[name].value;
+    }
+    for (const name of ["level", "xp"]) if (form[name] && !form[name].disabled) body[name] = Number(form[name].value);
+    body.banned = form.querySelector('[data-action="player-ban-toggle"]')?.getAttribute("aria-checked") === "true";
+    if (!form.querySelector('[data-action="player-ban-toggle"]')) delete body.banned;
+    try {
+      if (!form.data.disabled) body.data = JSON.parse(form.data.value.trim() || "{}");
+    } catch (err) {
+      ui.playerError = "The extra account data isn't valid JSON: " + err.message;
+      return showPlayerError(form);
+    }
+    try {
+      if (!form.avatar.disabled) body.avatar = form.avatar.value.trim() ? JSON.parse(form.avatar.value) : null;
+    } catch (err) {
+      ui.playerError = "The avatar isn't valid JSON: " + err.message;
+      return showPlayerError(form);
+    }
+    ui.busy = true;
+    return call("PATCH", "/players/" + id, body)
+      .then(async (result) => {
+        ui.playerError = ""; ui.player = null;
+        await refresh(); await loadRoute(); render();
+        toast(result.changed.length ? "Saved: " + result.changed.join(", ") : "Nothing was changed");
+      })
+      .catch((err) => { ui.playerError = err.message; showPlayerError(form); })
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "player-delete") {
+    const id = form.dataset.id, name = ui.player?.username;
+    ui.busy = true;
+    return call("DELETE", "/players/" + id, { confirm: form.confirm.value })
+      .then(async () => { ui.player = null; await refresh(); location.hash = "#/players"; render(); toast(`Deleted ${name}'s account`); })
+      .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
   if (kind === "owner-steam") {
@@ -862,6 +1038,18 @@ document.addEventListener("click", (event) => {
       done: player.banned ? `Unbanned ${player.name}` : `Banned ${player.name}. They can't log in any more.`,
     });
   }
+  if (action === "player-ban-toggle") {   // part of the form: saved with everything else
+    return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
+  }
+  if (action === "player-discard") { ui.player = null; ui.playerError = ""; return loadRoute().then(() => render()); }
+  if (action === "player-signout") {
+    const name = ui.player?.displayName ?? "them";
+    ui.busy = true;
+    return call("POST", "/players/" + id + "/signout")
+      .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); toast(`Signed ${name} out of the game`); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
   if (action === "reset-login") {
     return act(() => call("POST", "/logins/" + encodeURIComponent(id) + "/reset")).then((made) => {
       if (made) { ui.newLogin = made; render(); }
@@ -900,15 +1088,17 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && ui.renaming) { const id = ui.renaming; ui.renaming = null; render(`[data-action="rename"][data-id="${id}"]`); }
 });
 
-window.addEventListener("hashchange", () => {
-  ui.formError = ""; ui.loginError = ""; ui.passwordError = ""; ui.settingsError = "";
-  if (screen === "app") render(ui.renaming ? ".rename .input" : undefined);
+window.addEventListener("hashchange", async () => {
+  ui.formError = ""; ui.loginError = ""; ui.passwordError = ""; ui.settingsError = ""; ui.playerError = "";
+  if (screen !== "app") return;
+  await loadRoute();
+  render(ui.renaming ? ".rename .input" : undefined);
 });
 
 // Keep the page current (who's online, new logins, what the game asked for) without getting in the
 // way: never redraw while someone is typing, choosing or holding a one-time password on screen.
 setInterval(async () => {
-  if (screen !== "app" || ui.busy || document.hidden || ui.renaming || ui.newLogin) return;
+  if (screen !== "app" || ui.busy || document.hidden || ui.renaming || ui.newLogin || ui.player) return;
   const active = document.activeElement;
   if (active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) return;
   try { await refresh(); render(); } catch { /* the next tick will try again */ }
@@ -917,7 +1107,7 @@ setInterval(async () => {
 (async function start() {
   try {
     if ((await call("GET", "/setup")).needed) { screen = "setup"; return render(); }
-    try { await refresh(); } catch { screen = "sign-in"; }
+    try { await refresh(); await loadRoute(); } catch { screen = "sign-in"; }
     render();
   } catch (err) {
     $app.innerHTML = `<div class="signin"><div class="signin-card"><h1>Can't reach the server</h1><p>${esc(err.message)}</p></div></div>`;

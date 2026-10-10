@@ -130,7 +130,10 @@ export function placeholderAccount(id) {
 }
 
 export function updateAccount(id, fields) {
-	const columns = { username: 'username', displayName: 'display_name', bio: 'bio', profileImage: 'profile_image', role: 'role', banned: 'banned' }
+	const columns = {
+		username: 'username', displayName: 'display_name', bio: 'bio', profileImage: 'profile_image',
+		role: 'role', banned: 'banned', level: 'level', xp: 'xp', steamId: 'steam_id',
+	}
 	const sets = []
 	const args = []
 	for (const [key, value] of Object.entries(fields)) {
@@ -140,6 +143,30 @@ export function updateAccount(id, fields) {
 	}
 	if (sets.length) db.prepare('UPDATE accounts SET ' + sets.join(', ') + ' WHERE id = ?').run(...args, id)
 	return getAccount(id)
+}
+
+/** Replaces everything in the account's free-form data, as the admin panel's editor does. */
+export function setAccountData(id, data) {
+	db.prepare('UPDATE accounts SET data = ? WHERE id = ?').run(JSON.stringify(data), id)
+	return getAccount(id)
+}
+
+export const accountData = (account) => extra(account)
+
+/** Removes an account and everything stored under it. Its whitelist entry, if any, is left alone. */
+export function deleteAccount(id) {
+	db.prepare('DELETE FROM accounts WHERE id = ?').run(id)
+}
+
+/**
+ * Is a token issued at `issuedAt` (seconds) still good for this account? Not if the account is gone or
+ * banned, and not if it was issued before the account was last signed out from the panel.
+ */
+export function tokenStillGood(id, issuedAt) {
+	const account = getAccount(id)
+	if (!account || account.banned) return false
+	const after = extra(account).tokensValidAfter
+	return !(typeof after === 'number' && typeof issuedAt === 'number' && issuedAt < after)
 }
 
 export function mergeAccountData(id, patch) {

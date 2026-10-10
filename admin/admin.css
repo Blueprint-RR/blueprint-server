@@ -144,7 +144,6 @@ a { color: inherit; }
   min-width: 0;
   padding: 26px clamp(18px, 3.4vw, 44px) 64px;
 }
-.main > * { max-width: 1120px; }
 
 /* The header band: the one place the logo's waves show up. They sit on the right and fade out
    before they reach the words. */
@@ -408,6 +407,33 @@ ul.panel { padding: 4px 18px; }
 .roles dt { font-weight: 600; }
 .roles dd { margin: 0; color: var(--muted); }
 
+/* ---------- editing one player ---------- */
+
+.back { display: inline-block; margin-bottom: 10px; font-size: 14px; }
+.person-link { color: inherit; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
+.person-link:hover { text-decoration-color: currentColor; color: #fff; }
+a.btn { text-decoration: none; }
+
+.edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.edit { display: grid; align-content: start; gap: 16px; min-width: 0; margin: 0; padding: 20px 22px 22px; }
+.edit legend { float: left; width: 100%; padding: 0; margin: 0 0 2px; font: 600 17px/1.3 var(--body); }
+.edit legend + * { clear: both; }
+.edit-wide { grid-column: 1 / -1; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.hint { font-size: 13px; color: var(--muted); }
+.edit .switch-row { flex-wrap: wrap; }
+.edit .switch-row .hint { flex: 1 1 100%; }
+
+.area { height: auto; min-height: 96px; padding: 10px 13px; line-height: 1.45; resize: vertical; }
+.area.code { font: 13px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; min-height: 220px; white-space: pre; overflow: auto; }
+input[type="number"].input { appearance: textfield; -moz-appearance: textfield; }
+
+.edit-actions { display: flex; gap: 10px; margin-top: 18px; }
+.edit-actions .btn-quiet { height: 42px; }
+.form-msg-top { margin: 0 0 10px; }
+.form-msg-top:empty { display: none; }
+.setting-field .btn { flex: none; }
+
 /* a one-time password, shown once so it can be handed over */
 .handover {
   margin-top: 6px; padding: 16px 18px; max-width: 560px;
@@ -610,6 +636,7 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 
 @media (max-width: 720px) {
   .setting { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .edit-grid, .pair { grid-template-columns: minmax(0, 1fr); }
   .setting-field { width: 100%; }
   .setting-field .input { flex: 1; width: auto; }
   .band { padding: 22px 18px; }

@@ -9,12 +9,15 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { Router } from 'express'
 import { audit, readAudit, turnedAway } from '../audit.js'
-import { COACH_ID, getAccount, getWhitelistEntry, listAccounts, updateAccount } from '../accounts.js'
+import {
+	COACH_ID, accountData, deleteAccount, getAccount, getAccountBySteamId, getWhitelistEntry, listAccounts,
+	mergeAccountData, setAccountData, updateAccount,
+} from '../accounts.js'
 import { GAME_VERSION, config } from '../config.js'
-import { allSettings, db, now, setSetting } from '../db.js'
+import { allSettings, db, getBlob, now, setBlob, setSetting } from '../db.js'
 import { GAME_ROLES } from '../jwt.js'
 import { clearUnanswered, recentRequests, unansweredRequests, uptimeSeconds } from '../log.js'
-import { presenceOf } from '../presence.js'
+import { clearPresence, presenceOf } from '../presence.js'
 import { parseSteamId } from '../steam.js'
 
 export const adminApi = Router()
@@ -341,20 +344,150 @@ adminApi.put('/settings', (req, res) => {
 
 // ---- players ----
 
+// Everything the panel can show about one player.
+adminApi.get('/players/:id', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account) return fail(res, 404, 'No such player.')
+	const presence = presenceOf(account.id)
+	const entry = account.steam_id ? getWhitelistEntry(account.steam_id) : null
+	res.json({
+		account: account.id,
+		builtIn: account.id === COACH_ID,
+		username: account.username,
+		displayName: account.display_name,
+		bio: account.bio,
+		profileImage: account.profile_image,
+		steamId: account.steam_id ?? '',
+		role: account.role,
+		banned: !!account.banned,
+		level: account.level,
+		xp: account.xp,
+		createdAt: account.created_at,
+		lastLogin: account.last_login_at,
+		online: !!presence,
+		room: presence?.room ?? null,
+		whitelist: entry ? { allowed: !!entry.allowed, name: entry.name } : null,
+		data: accountData(account),
+		avatar: getBlob(account.id, 'avatar'),
+	})
+})
+
+// Change anything about a player. Only the fields that are sent are touched, and only the ones that
+// actually differ are written and logged.
 adminApi.patch('/players/:id', need('players'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
-	if (!account || account.id === COACH_ID) return fail(res, 404, 'No such player.')
+	if (!account) return fail(res, 404, 'No such player.')
 	const body = req.body ?? {}
+	const builtIn = account.id === COACH_ID
+	const fields = {}
+	const changed = []
+
+	if (typeof body.displayName === 'string' && body.displayName.trim() !== account.display_name) {
+		const displayName = body.displayName.trim()
+		if (!displayName || displayName.length > 50) return fail(res, 400, 'A display name is 1 to 50 characters.')
+		fields.displayName = displayName
+		changed.push('display name')
+	}
+	if (typeof body.username === 'string' && body.username.trim() !== account.username) {
+		const username = body.username.trim()
+		if (builtIn) return fail(res, 400, "The built-in account's username can't change.")
+		if (!/^[A-Za-z0-9._-]{3,25}$/.test(username)) return fail(res, 400, 'Usernames are 3 to 25 letters, numbers, dots, dashes or underscores.')
+		const taken = db.prepare('SELECT id FROM accounts WHERE username = ?').get(username)
+		if (taken && taken.id !== account.id) return fail(res, 409, 'Another player already has that username.')
+		fields.username = username
+		changed.push('username')
+	}
+	if (typeof body.bio === 'string' && body.bio !== account.bio) {
+		if (body.bio.length > 1000) return fail(res, 400, 'A bio is at most 1000 characters.')
+		fields.bio = body.bio
+		changed.push('bio')
+	}
+	if (typeof body.profileImage === 'string' && body.profileImage.trim() !== account.profile_image) {
+		if (!body.profileImage.trim()) return fail(res, 400, 'The profile image needs a name.')
+		fields.profileImage = body.profileImage.trim()
+		changed.push('profile image')
+	}
+	for (const [key, label, max] of [['level', 'level', 9999], ['xp', 'XP', 2_000_000_000]]) {
+		if (body[key] === undefined || Number(body[key]) === account[key]) continue
+		const value = Number(body[key])
+		if (!Number.isInteger(value) || value < 0 || value > max) return fail(res, 400, 'The ' + label + ' has to be a whole number from 0 to ' + max + '.')
+		fields[key] = value
+		changed.push(label)
+	}
 	if (typeof body.role === 'string' && body.role !== account.role) {
+		if (builtIn) return fail(res, 400, "The built-in account's role can't change.")
 		if (!(body.role in GAME_ROLES)) return fail(res, 400, 'Unknown role.')
-		updateAccount(account.id, { role: body.role })
-		audit('admin', 'made ' + account.username + ' a ' + body.role.toLowerCase(), { actor: req.login.username, accountId: account.id })
+		fields.role = body.role
+		changed.push('role (' + body.role + ')')
 	}
 	if (typeof body.banned === 'boolean' && body.banned !== !!account.banned) {
-		updateAccount(account.id, { banned: body.banned })
-		if (body.banned) db.prepare('DELETE FROM refresh_tokens WHERE account_id = ?').run(account.id)
-		audit('admin', (body.banned ? 'banned ' : 'unbanned ') + account.username, { actor: req.login.username, accountId: account.id })
+		if (builtIn) return fail(res, 400, "The built-in account can't be banned.")
+		fields.banned = body.banned
+		changed.push(body.banned ? 'banned' : 'unbanned')
 	}
+	if (typeof body.steamId === 'string' && body.steamId.trim() !== (account.steam_id ?? '')) {
+		if (builtIn) return fail(res, 400, 'The built-in account has no Steam account.')
+		const steamId = parseSteamId(body.steamId)
+		if (!steamId) return fail(res, 400, "That isn't a Steam ID. A player account has to belong to one.")
+		const other = getAccountBySteamId(steamId)
+		if (other && other.id !== account.id) return fail(res, 409, 'That Steam account already belongs to ' + other.username + '.')
+		fields.steamId = steamId
+		changed.push('Steam account')
+	}
+	let data
+	if (body.data !== undefined) {
+		if (body.data === null || typeof body.data !== 'object' || Array.isArray(body.data)) return fail(res, 400, 'The extra account data has to be a JSON object: { ... }')
+		if (JSON.stringify(body.data) !== JSON.stringify(accountData(account))) {
+			data = body.data
+			changed.push('extra data')
+		}
+	}
+	let avatar
+	if (body.avatar !== undefined) {
+		if (body.avatar !== null && (typeof body.avatar !== 'object' || Array.isArray(body.avatar))) return fail(res, 400, 'The avatar has to be a JSON object: { ... }')
+		if (JSON.stringify(body.avatar) !== JSON.stringify(getBlob(account.id, 'avatar'))) {
+			avatar = body.avatar
+			changed.push(body.avatar === null ? 'avatar reset' : 'avatar')
+		}
+	}
+
+	if (changed.length === 0) return res.json({ ok: true, changed })
+	if (Object.keys(fields).length) updateAccount(account.id, fields)
+	if (data !== undefined) setAccountData(account.id, data)
+	if (avatar === null) db.prepare("DELETE FROM account_blobs WHERE account_id = ? AND kind = 'avatar'").run(account.id)
+	else if (avatar !== undefined) setBlob(account.id, 'avatar', avatar)
+	if (fields.banned) {
+		db.prepare('DELETE FROM refresh_tokens WHERE account_id = ?').run(account.id)
+		clearPresence(account.id)
+	}
+	audit('admin', 'edited ' + account.username + ': ' + changed.join(', '), { actor: req.login.username, accountId: account.id, data: { changed } })
+	res.json({ ok: true, changed })
+})
+
+// Ends every session the player has. Their game stops being accepted at once and they log in again.
+adminApi.post('/players/:id/signout', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account || account.id === COACH_ID) return fail(res, 404, 'No such player.')
+	db.prepare('DELETE FROM refresh_tokens WHERE account_id = ?').run(account.id)
+	mergeAccountData(account.id, { tokensValidAfter: Math.floor(Date.now() / 1000) + 1 })
+	clearPresence(account.id)
+	audit('admin', 'signed ' + account.username + ' out of the game', { actor: req.login.username, accountId: account.id })
+	res.json({ ok: true })
+})
+
+// Deletes the account and everything saved under it. The username has to be typed back to do it.
+adminApi.delete('/players/:id', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account) return fail(res, 404, 'No such player.')
+	if (account.id === COACH_ID) return fail(res, 400, "The built-in account can't be deleted.")
+	if (String(req.body?.confirm ?? '') !== account.username) return fail(res, 400, 'Type the username exactly to delete the account.')
+	deleteAccount(account.id)
+	clearPresence(account.id)
+	audit('admin', 'deleted the account ' + account.username + ' (account ' + account.id + ')', {
+		actor: req.login.username,
+		accountId: account.id,
+		steamId: account.steam_id,
+	})
 	res.json({ ok: true })
 })
 

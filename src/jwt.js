@@ -2,6 +2,7 @@
 // (that is where in-game developer and moderator powers come from), so the claims matter, not only
 // the signature. The claim set follows RecFlare's (packages/jwt), which the 2023 client accepts.
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { tokenStillGood } from './accounts.js'
 import { GAME_VERSION, signingKey } from './config.js'
 
 export const TOKEN_TTL_SECONDS = 86400
@@ -79,5 +80,7 @@ export function accountIdFromRequest(req) {
 	// Token subjects are canonical positive ids: "42junk" must not select account 42.
 	if (!payload || typeof payload.sub !== 'string' || !/^[1-9]\d*$/.test(payload.sub)) return null
 	const id = Number(payload.sub)
-	return Number.isSafeInteger(id) ? id : null
+	if (!Number.isSafeInteger(id)) return null
+	// A ban, a deleted account or "sign out" in the panel ends a token before it expires.
+	return tokenStillGood(id, payload.iat) ? id : null
 }
