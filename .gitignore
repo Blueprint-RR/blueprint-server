@@ -1,0 +1,40 @@
+# secrets and local config: never commit these
+.env
+.env.*
+!.env.example
+config.local.*
+secrets/
+*.pem
+*.key
+
+# anything that is Rec Room's, not ours
+game/
+dumps/
+ghidra/
+*.dll
+*.exe
+*.assets
+*.bundle
+global-metadata.dat
+
+# runtime data (accounts, saved rooms, uploaded images)
+data/
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+logs/
+*.log
+
+# dependencies and build output
+node_modules/
+dist/
+bin/
+obj/
+
+# editor and OS noise
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
