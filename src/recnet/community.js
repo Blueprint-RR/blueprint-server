@@ -36,8 +36,18 @@ clubs.get(['/announcements/v2/mine/unread', '/announcements/v2/subscription/mine
 clubs.get('/club/search', (_req, res) => res.json({ Clubs: [], Results: [], TotalResults: 0 }))
 clubs.get('/club/categoryTags', (_req, res) => res.json([]))
 clubs.get('/subscription/subscriberCount/:accountId', (_req, res) => res.json(0))
+// An account's subscription club and its size; nobody has one yet. A named subscription (rrplus) is {}.
+clubs.get('/subscription/details/:id', (req, res) => {
+	if (!/^\d+$/.test(req.params.id)) return res.json({})
+	res.json({ accountId: Number(req.params.id), clubId: 0, subscriberCount: 0 })
+})
 // A 404 is the real answer for "you have no home club".
 clubs.get('/club/home/me', (_req, res) => res.status(404).end())
+
+// ---- link: page-view counters for shared links, thrown away ----
+
+export const link = Router()
+link.post('/pageview/consume', (_req, res) => res.json({}))
 
 // ---- telemetry: accepted and thrown away ----
 
