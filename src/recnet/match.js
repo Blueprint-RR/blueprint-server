@@ -336,6 +336,15 @@ match.get('/player/connection-info', requireAccount, (req, res) => {
 	})
 })
 
+// The Blueprint patch reads the Photon apps from here when its own config has none, so they only have
+// to be set once, on the panel's Server page. Not secret: every game is handed them anyway.
+match.get('/blueprint/photon-apps', (_req, res) => res.json({
+	realtimeAppId: config.photon.realtimeAppId,
+	voiceAppId: config.photon.voiceAppId,
+	chatAppId: config.photon.chatAppId,
+	region: config.photon.region,
+}))
+
 match.get('/player/qos', (_req, res) => res.json(QOS_REGIONS))
 match.put(['/player/photonregionpings', '/player/gameserverregionpings'], (_req, res) => res.status(200).end())
 

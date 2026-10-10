@@ -432,6 +432,10 @@ input[type="number"].input { appearance: textfield; -moz-appearance: textfield; 
 .pfp-row { display: flex; align-items: center; gap: 12px; }
 .pfp { flex: none; width: 56px; height: 56px; border-radius: 14px; object-fit: cover; background: var(--ink-0); border: 1px solid var(--line); }
 .pfp-row .input { flex: 1; min-width: 0; }
+.pfp-big { width: 96px; height: 96px; border-radius: 50%; }
+.pfp-actions { display: grid; gap: 8px; justify-items: start; }
+.file-btn { cursor: pointer; }
+.file-btn:focus-within { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
 .edit-actions { display: flex; gap: 10px; margin-top: 18px; }
 .edit-actions .btn-quiet { height: 42px; }

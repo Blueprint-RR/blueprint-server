@@ -13,6 +13,38 @@ const defaultAvatarItems = staticJson('default-avatar-items.json')
 const defaultBaseAvatarItems = staticJson('default-base-avatar-items.json')
 const defaultAvatar = staticJson('default-avatar.json')
 const myProgress = staticJson('my-progress.json')
+const starting = staticJson('starting-avatar.json')
+
+const pick = (list) => list[Math.floor(Math.random() * list.length)]
+
+/**
+ * A new player's look: a random default hair style, natural hair colour and skin colour, in the
+ * plain Rec Room crew-neck tee. The face (eyes, mouth, face and body shape) comes from the default
+ * avatar. An outfit entry is "<item id>,,<slot>": slot 0 is hair, slot 1 the shirt.
+ */
+function randomAvatar() {
+	const hairColor = pick(starting.naturalHairColors)
+	const face = JSON.parse(defaultAvatar.FaceFeatures)
+	face.hairSecondaryColorId = hairColor
+	face.beardColorId = hairColor
+	face.beardSecondaryColorId = hairColor
+	return {
+		OutfitSelections: pick(starting.hairItems) + ',,0;' + starting.shirt + ',,1',
+		FaceFeatures: JSON.stringify(face),
+		SkinColor: pick(starting.skinColors),
+		HairColor: hairColor,
+	}
+}
+
+/** The player's avatar. The first time it is asked for, a random one is made and kept, so it stays theirs. */
+export function avatarOf(accountId) {
+	const saved = getBlob(accountId, 'avatar')
+	if (saved) return saved
+	if (!getAccount(accountId)) return randomAvatar()
+	const made = randomAvatar()
+	setBlob(accountId, 'avatar', made)
+	return made
+}
 
 const str = (v) => (typeof v === 'string' ? v : '')
 const num = (v) => (typeof v === 'number' ? v : 0)
@@ -41,7 +73,7 @@ econ.get('/econ/customAvatarItems/v1/owned', requireAccount, (_req, res) => res.
 
 // ---- the avatar itself ----
 
-econ.get('/api/avatar/v2', requireAccount, (req, res) => res.json(getBlob(req.accountId, 'avatar') ?? defaultAvatar))
+econ.get('/api/avatar/v2', requireAccount, (req, res) => res.json(avatarOf(req.accountId)))
 
 econ.post('/api/avatar/v2/set', requireAccount, (req, res) => {
 	const avatar = req.body
@@ -55,7 +87,7 @@ econ.post('/api/avatar/v2/set', requireAccount, (req, res) => {
 econ.get('/api/avatar/v2/:id', (req, res, next) => {
 	const id = Number(req.params.id)
 	if (!Number.isSafeInteger(id)) return next()
-	const avatar = getBlob(id, 'avatar') ?? defaultAvatar
+	const avatar = avatarOf(id)
 	res.json({
 		OutfitSelections: avatar.OutfitSelections,
 		FaceFeatures: avatar.FaceFeatures,

@@ -590,10 +590,14 @@ function playerPage(p) {
             <textarea class="input area" id="p-bio" name="bio" maxlength="1000" rows="4" ${off}>${esc(p.bio)}</textarea></div>
           <div class="field"><label for="p-image">Profile picture</label>
             <span class="pfp-row">
-              <img class="pfp" src="../svc/img/${encodeURIComponent(p.profileImage)}" alt="" width="56" height="56">
-              <input class="input" id="p-image" name="profileImage" autocomplete="off" spellcheck="false" value="${esc(p.profileImage)}" ${off}>
+              <img class="pfp pfp-big" src="../svc/img/${encodeURIComponent(p.profileImage)}" alt="" width="96" height="96">
+              <span class="pfp-actions">
+                ${editable ? `<label class="btn btn-quiet file-btn">Upload a picture<input type="file" accept="image/png,image/jpeg" data-action-file="player-picture" data-id="${p.account}" hidden></label>
+                ${p.profileImage !== "DefaultProfileImage.jpg" ? `<button class="link" type="button" data-action="player-picture-reset" data-id="${p.account}">Back to the Blueprint logo</button>` : ""}` : ""}
+                <span class="hint">PNG or JPEG, square works best. It shows in the game straight away.</span>
+              </span>
             </span>
-            <span class="hint">The name of the image the game shows for them. Until they set their own it is the Blueprint logo.</span></div>
+            <input type="hidden" name="profileImage" value="${esc(p.profileImage)}"></div>
         </fieldset>
 
         <fieldset class="panel edit">
@@ -1239,6 +1243,13 @@ document.addEventListener("click", (event) => {
   if (action === "player-ban-toggle") {   // part of the form: saved with everything else
     return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
   }
+  if (action === "player-picture-reset") {
+    ui.busy = true;
+    return call("DELETE", "/players/" + id + "/picture")
+      .then(async () => { ui.player = null; await loadRoute(); render(); toast("Profile picture is the Blueprint logo again"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
   if (action === "player-clear-password") {
     ui.busy = true;
     return call("PATCH", "/players/" + id, { clearPassword: true })
@@ -1285,6 +1296,20 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("change", (event) => {
   const el = event.target;
+  if (el.dataset.actionFile === "player-picture" && el.files?.[0]) {
+    const file = el.files[0];
+    if (!/^image\/(png|jpeg)$/.test(file.type)) return toast("Profile pictures have to be PNG or JPEG.");
+    if (file.size > 8 * 1024 * 1024) return toast("That image is over 8 MB.");
+    ui.busy = true;
+    fetch("api/players/" + el.dataset.id + "/picture", {
+      method: "POST", credentials: "same-origin", headers: { "content-type": file.type, "x-blueprint-panel": "1" }, body: file,
+    })
+      .then(async (r) => { const data = await r.json().catch(() => null); if (!r.ok) throw new Error(data?.error || "The upload failed."); })
+      .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); toast("Profile picture changed"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+    return;
+  }
   if (el.dataset.input === "role") {
     act(() => call("PATCH", "/players/" + el.dataset.account, { role: el.value }), { done: "Role changed. It applies the next time they log in." });
   }

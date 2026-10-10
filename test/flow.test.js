@@ -2,7 +2,7 @@
 // same path the admin panel and the game walk. Run with: npm test
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -278,6 +278,22 @@ test('the avatar calls made during login answer, and a saved avatar comes back',
 	assert.ok('avatarItemDesc' in items[0] && 'isBaseAvatarItem' in items[0])
 	const mine = await (await fetch(GAME + '/svc/econ/api/avatar/v2', authed)).json()
 	assert.ok(typeof mine.OutfitSelections === 'string')
+	// no shared default: a brand-new account gets a random starting look from the game's own unlocked hair
+	// and colours, in the Rec Room tee
+	const starting = JSON.parse(readFileSync(new URL('../static/starting-avatar.json', import.meta.url), 'utf8'))
+	await panel('POST', '/whitelist', { steam: '76561190000000077', name: 'fresh look' })
+	const madeFresh = await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000077' }))
+	const freshText = await madeFresh.text()
+	assert.equal(madeFresh.status, 200, freshText)
+	const fresh = JSON.parse(freshText).access_token
+	const freshAuth = { headers: { authorization: 'Bearer ' + fresh } }
+	const look = await (await fetch(GAME + '/svc/econ/api/avatar/v2', freshAuth)).json()
+	const [hair, shirt] = look.OutfitSelections.split(';')
+	assert.ok(starting.hairItems.includes(hair.split(',')[0]) && hair.endsWith(',,0'))
+	assert.equal(shirt, starting.shirt + ',,1')
+	assert.ok(starting.skinColors.includes(look.SkinColor) && starting.naturalHairColors.includes(look.HairColor))
+	assert.equal(JSON.parse(look.FaceFeatures).hairSecondaryColorId, look.HairColor)
+	assert.deepEqual(await (await fetch(GAME + '/svc/econ/api/avatar/v2', freshAuth)).json(), look) // kept, not re-rolled
 	const changed = { ...mine, SkinColor: 'test-skin' }
 	assert.equal((await fetch(GAME + '/svc/econ/api/avatar/v2/set', { ...authed, method: 'POST', body: JSON.stringify(changed) })).status, 200)
 	assert.equal((await (await fetch(GAME + '/svc/econ/api/avatar/v2', authed)).json()).SkinColor, 'test-skin')
@@ -317,6 +333,21 @@ test('the panel lists rooms, edits them, messages players, announces, and takes 
 	assert.ok(!JSON.stringify(server).includes('00000000-0000-4000-8000-000000000001'))
 	const info = await (await fetch(GAME + '/svc/match/player/connection-info', { headers: { authorization: 'Bearer ' + accessToken } })).json()
 	assert.equal(info.value.photonRealtimeAppId, '00000000-0000-4000-8000-000000000001') // the game does get it
+})
+
+test('a profile picture uploaded from the panel is what the game is served for that player', async () => {
+	const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)])
+	const send = (body, type) => fetch(PANEL + '/players/6/picture', { method: 'POST', headers: { 'content-type': type, 'x-blueprint-panel': '1', cookie }, body })
+	assert.equal((await send(Buffer.from('not an image at all'), 'image/png')).status, 400)
+	const up = await send(png, 'image/png')
+	assert.equal(up.status, 200)
+	const name = (await up.json()).profileImage
+	assert.match(name, /^profile_6_\d+\.png$/)
+	const me = await (await fetch(GAME + '/svc/accounts/account/me', { headers: { authorization: 'Bearer ' + accessToken } })).json()
+	assert.equal(me.profileImage, name)
+	const served = Buffer.from(await (await fetch(GAME + '/svc/img/' + name)).arrayBuffer())
+	assert.ok(served.equals(png))
+	assert.equal((await panel('DELETE', '/players/6/picture')).body.profileImage, 'DefaultProfileImage.jpg')
 })
 
 test('a request nothing answers is a 404 and lands in the unanswered list', async () => {

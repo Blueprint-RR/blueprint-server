@@ -22,6 +22,10 @@ import { allInstances, clearPresence, presenceOf } from '../presence.js'
 import { allRoomSummaries, clearSubRoomSave, getRoomById, publishSave, subRoomSaves, updateRoom } from '../rooms.js'
 import { broadcast, connectedAccountIds, notifyPlayer } from '../recnet/notify.js'
 import { sendMessage } from '../recnet/social.js'
+import { IMAGE_DIR } from '../recnet/img.js'
+import { toAccountDto, toSelfAccountDto } from '../accounts.js'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
 
 export const adminApi = Router()
@@ -487,7 +491,45 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 		clearPresence(account.id)
 	}
 	audit('admin', 'edited ' + account.username + ': ' + changed.join(', '), { actor: req.login.username, accountId: account.id, data: { changed } })
+	pushProfile(account.id)
 	res.json({ ok: true, changed })
+})
+
+// Tells a player's game (and everyone else's) that their profile changed, so it shows without a restart.
+function pushProfile(accountId) {
+	const account = getAccount(accountId)
+	if (!account) return
+	notifyPlayer(account.id, 'SelfAccountUpdate', toSelfAccountDto(account))
+	broadcast('AccountUpdate', toAccountDto(account))
+}
+
+// A new profile picture, sent as the raw image bytes (PNG or JPEG). Each upload gets a new name so the
+// game, which caches pictures by name, fetches the new one.
+const MAX_PICTURE = 8 * 1024 * 1024
+adminApi.post('/players/:id/picture', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account) return fail(res, 404, 'No such player.')
+	const bytes = req.body
+	if (!Buffer.isBuffer(bytes) || bytes.length === 0) return fail(res, 400, 'Choose an image file first.')
+	if (bytes.length > MAX_PICTURE) return fail(res, 400, 'That image is over 8 MB.')
+	const png = bytes.length > 8 && bytes.readUInt32BE(0) === 0x89504e47
+	const jpeg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+	if (!png && !jpeg) return fail(res, 400, 'Profile pictures have to be PNG or JPEG.')
+	const name = 'profile_' + account.id + '_' + Date.now() + (png ? '.png' : '.jpg')
+	writeFileSync(join(IMAGE_DIR, name), bytes)
+	updateAccount(account.id, { profileImage: name })
+	pushProfile(account.id)
+	audit('admin', 'changed the profile picture of ' + account.username, { actor: req.login.username, accountId: account.id })
+	res.json({ profileImage: name })
+})
+
+adminApi.delete('/players/:id/picture', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account) return fail(res, 404, 'No such player.')
+	updateAccount(account.id, { profileImage: 'DefaultProfileImage.jpg' })
+	pushProfile(account.id)
+	audit('admin', 'reset the profile picture of ' + account.username, { actor: req.login.username, accountId: account.id })
+	res.json({ profileImage: 'DefaultProfileImage.jpg' })
 })
 
 // Ends every session the player has. Their game stops being accepted at once and they log in again.
