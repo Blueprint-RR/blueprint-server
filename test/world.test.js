@@ -176,6 +176,16 @@ test('friend requests arrive over the hub as they happen, and friends see where 
 	ws.close()
 })
 
+test('the store catalogs, chat, clubs and telemetry the game reads at login all answer', async () => {
+	const store = await (await a.call('GET', '/svc/econ/api/storefronts/v3/giftdropstore/3')).json()
+	assert.ok(Array.isArray(store.StoreItems) && store.StoreItems.length > 0)
+	assert.equal((await a.call('GET', '/svc/econ/api/storefronts/v3/giftdropstore/99999')).status, 404)
+	assert.deepEqual(await (await a.call('GET', '/svc/chat/thread?maxCount=50&mode=0')).json(), [])
+	assert.deepEqual(await (await a.call('GET', '/svc/clubs/club/mine/member')).json(), [])
+	assert.deepEqual(await (await a.call('GET', '/svc/clubs/announcements/v2/mine/unread')).json(), [])
+	assert.equal((await (await a.call('POST', '/svc/datacollection/data/heartbeat', {})).json()).Success, true)
+})
+
 test('the calls made around login answer with their expected shapes', async () => {
 	const prog = await (await a.call('GET', '/svc/api/api/players/v2/progression/bulk?id=' + a.id + '&id=1')).json()
 	assert.deepEqual(prog.map((p) => p.PlayerId), [a.id, 1])

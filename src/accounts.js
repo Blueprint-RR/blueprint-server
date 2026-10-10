@@ -1,5 +1,6 @@
 // Game accounts and the whitelist that decides which Steam accounts get one.
 import { db, getSetting, now, transaction } from './db.js'
+import { juniorName } from './names.js'
 import { checkPassword, hashPassword } from './passwords.js'
 
 // Account ids simply count up: Coach is 1, and each new account takes the next number. So the first
@@ -12,6 +13,24 @@ if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(COACH_ID)) {
 	db.prepare(
 		"INSERT INTO accounts (id, username, display_name, role, level, created_at) VALUES (?, 'Coach', 'Coach', 'Developer', 99, ?)"
 	).run(COACH_ID, now())
+}
+
+// Accounts made before names were generated were called Player<id>. Give each one a proper name once,
+// and rename the dorm that was named after it. Anyone who already chose a display name keeps it.
+{
+	const taken = (name) => !!db.prepare('SELECT 1 FROM accounts WHERE username = ?').get(name)
+	for (const old of db.prepare("SELECT id, username, display_name FROM accounts WHERE username GLOB 'Player[0-9]*'").all()) {
+		if (!/^Player\d+$/.test(old.username)) continue
+		const name = juniorName(taken)
+		db.prepare('UPDATE accounts SET username = ?, display_name = CASE WHEN display_name = username THEN ? ELSE display_name END WHERE id = ?')
+			.run(name, name, old.id)
+		const dorm = db.prepare('SELECT id, data FROM rooms WHERE creator_id = ? AND is_dorm = 1 AND name = ?').get(old.id, '@' + old.username + "'s Dorm")
+		if (dorm && !db.prepare('SELECT 1 FROM rooms WHERE name = ?').get('@' + name + "'s Dorm")) {
+			const room = JSON.parse(dorm.data)
+			room.Name = '@' + name + "'s Dorm"
+			db.prepare('UPDATE rooms SET name = ?, data = ? WHERE id = ?').run(room.Name, JSON.stringify(room), dorm.id)
+		}
+	}
 }
 
 export const getAccount = (id) => db.prepare('SELECT * FROM accounts WHERE id = ?').get(id) ?? null
@@ -62,7 +81,8 @@ export function ensureAccountForSteam(steamId) {
 		const id = nextAccountId()
 		const owner = getSetting('ownerSteamId')
 		const isOwner = owner ? owner === steamId : id === OWNER_ID
-		const username = freeUsername(entry?.name || 'Player' + id)
+		// a whitelist name if an admin gave one, otherwise a Rec Room style name like SwiftKoala4821
+		const username = entry?.name?.trim() ? freeUsername(entry.name) : juniorName((name) => !!db.prepare('SELECT 1 FROM accounts WHERE username = ?').get(name))
 		db.prepare(
 			'INSERT INTO accounts (id, username, display_name, steam_id, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
 		).run(id, username, entry?.name?.trim() || username, steamId, isOwner ? 'Developer' : 'Player', now())

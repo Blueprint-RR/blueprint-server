@@ -21,6 +21,7 @@ import { econ } from './recnet/econ.js'
 import { img } from './recnet/img.js'
 import { apiExtras, econExtras } from './recnet/extras.js'
 import { cdn, playerSettings, storage } from './recnet/files.js'
+import { chat, clubs, dataCollection, storefronts } from './recnet/community.js'
 import { match } from './recnet/match.js'
 import { attachHub, notify } from './recnet/notify.js'
 import { rooms } from './recnet/rooms.js'
@@ -77,7 +78,10 @@ app.get('/', nameServer)
 app.use('/svc/auth', auth)
 app.use('/svc/accounts', accounts)
 app.use('/svc/api', api, social, apiExtras, playerSettings)
-app.use('/svc/econ', econ, econExtras)
+app.use('/svc/econ', econ, econExtras, storefronts)
+app.use('/svc/chat', chat)
+app.use('/svc/clubs', clubs)
+app.use('/svc/datacollection', dataCollection)
 app.use('/svc/img', img)
 app.use('/svc/playersettings', playerSettings)
 app.use('/svc/match', match)

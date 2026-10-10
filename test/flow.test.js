@@ -102,10 +102,11 @@ test('with the whitelist off, any Steam account gets an account made for it, and
 	assert.equal(detail.hasPassword, true)
 	assert.ok(!JSON.stringify(detail).includes('hunter2') && !('password_hash' in detail) && !('passwordHash' in detail))
 	// that password logs in by username, a wrong one does not, and creating again cannot overwrite it
-	const byPassword = (password) => fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'password', username: 'Player3', password }))
+	assert.match(detail.username, /^[A-Z][a-z]+[A-Z][a-z]+\d{4}$/) // a generated name like SwiftKoala4821
+	const byPassword = (password) => fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'password', username: detail.username, password }))
 	assert.equal((await byPassword('hunter2 at creation')).status, 200)
 	assert.equal((await byPassword('wrong')).status, 400)
-	assert.equal((await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'password', username: 'Player2', password: '' }))).status, 400)
+	assert.equal((await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'password', username: (await panel('GET', '/players/2')).body.username, password: '' }))).status, 400)
 	await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000091', password: 'overwrite attempt' }))
 	assert.equal((await byPassword('overwrite attempt')).status, 400)
 	// changing it in game needs the old one; the panel can set one outright or remove it
