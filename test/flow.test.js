@@ -403,4 +403,8 @@ test('one Steam account can have several accounts, and Coach can be shared by li
 test('not being blocked reads as category 0, since -1 is a moderator block to the 2023 client', async () => {
 	const block = await (await fetch(GAME + '/svc/api/api/PlayerReporting/v1/moderationBlockDetails', { headers: { authorization: 'Bearer ' + accessToken } })).json()
 	assert.deepEqual(block, { ReportCategory: 0, Duration: 0, GameSessionId: 0, Message: '' })
+	// the game itself POSTs it, with its device token as a form field
+	const posted = await fetch(GAME + '/svc/api/api/PlayerReporting/v1/moderationBlockDetails', { method: 'POST', headers: { authorization: 'Bearer ' + accessToken, 'content-type': 'application/x-www-form-urlencoded' }, body: 'deviceToken=' })
+	assert.equal(posted.status, 200)
+	assert.deepEqual(await posted.json(), block)
 })

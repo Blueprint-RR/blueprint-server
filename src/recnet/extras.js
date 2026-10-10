@@ -87,7 +87,8 @@ apiExtras.post('/api/sanitize/v1/isPure', (_req, res) => res.json({ IsPure: true
 // and 0 is "Unknown". Sending -1 as "not blocked" reads as a moderator block, and login fails with
 // "code: block". This is Deluxe's 2023 answer; a ban is a moderator block for as long as it lasts.
 const NOT_BLOCKED = { ReportCategory: 0, Duration: 0, GameSessionId: 0, Message: '' }
-apiExtras.get('/api/PlayerReporting/v1/moderationBlockDetails', optionalAccount, (req, res) => {
+// The 2023 client POSTs this with a deviceToken form field; anything but an answer fails login the same way.
+apiExtras.all('/api/PlayerReporting/v1/moderationBlockDetails', optionalAccount, (req, res) => {
 	const account = req.accountId ? getAccount(req.accountId) : null
 	if (account?.banned) return res.json({ ...NOT_BLOCKED, ReportCategory: -1, Duration: 2_000_000_000, IsBan: true, Message: 'Banned from Blueprint' })
 	res.json(NOT_BLOCKED)
