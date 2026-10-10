@@ -1,0 +1,90 @@
+// The Accounts service: reading profiles and editing your own. Routes and shapes follow RecFlare's
+// accounts worker.
+import { Router } from 'express'
+import {
+	getAccount, mergeAccountData, placeholderAccount, searchAccounts, toAccountDto, toSelfAccountDto, updateAccount,
+} from '../accounts.js'
+import { db } from '../db.js'
+import { field, idList, requireAccount } from './common.js'
+
+export const accounts = Router()
+
+const read = (id) => getAccount(id) ?? placeholderAccount(id)
+
+accounts.get('/', (_req, res) => res.json({ ok: true }))
+
+accounts.get('/account/me', requireAccount, (req, res) => res.json(toSelfAccountDto(read(req.accountId))))
+
+accounts.get('/account/search', (req, res) => {
+	const name = String(req.query.name ?? '').trim()
+	res.json(name ? searchAccounts(name).map(toAccountDto) : [])
+})
+
+// One entry for every id asked about, whether or not the account exists.
+accounts.get('/account/bulk', (req, res) => res.json(idList(req.query.id).map((id) => toAccountDto(read(id)))))
+
+accounts.get('/account/:id/bio', (req, res) => {
+	const accountId = Number(req.params.id)
+	if (!Number.isSafeInteger(accountId)) return res.status(400).end()
+	res.json({ accountId, bio: getAccount(accountId)?.bio ?? '' })
+})
+
+accounts.get('/account/:id', (req, res) => {
+	const id = Number(req.params.id)
+	if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).end()
+	res.json(toAccountDto(read(id)))
+})
+
+accounts.get('/parentalcontrol/me', requireAccount, (req, res) =>
+	res.json({ accountId: req.accountId, disallowInAppPurchases: true })
+)
+
+// Never a bare {}: the client's deserializer treats that as a failure.
+accounts.get('/accountprivacysettings/:id', (req, res) =>
+	res.json({ accountId: Number(req.params.id) || 0, isRecentHistoryVisible: true })
+)
+
+// ---- editing your own profile ----
+
+accounts.put('/account/me/displayname', requireAccount, (req, res) => {
+	const displayName = field(req, 'displayName').trim().slice(0, 50)
+	if (!displayName) return res.status(400).end()
+	updateAccount(req.accountId, { displayName })
+	res.json({ success: true })
+})
+
+accounts.put('/account/me/username', requireAccount, (req, res) => {
+	const username = field(req, 'username').trim()
+	const fail = (error) => res.json({ success: false, error, value: null })
+	if (!/^[A-Za-z0-9._-]{3,25}$/.test(username)) return fail('Usernames are 3 to 25 letters, numbers, dots, dashes or underscores.')
+	const taken = db.prepare('SELECT id FROM accounts WHERE username = ?').get(username)
+	if (taken && taken.id !== req.accountId) return fail('That username is taken.')
+	const account = updateAccount(req.accountId, { username })
+	res.json({ success: true, error: '', value: toSelfAccountDto(account) })
+})
+
+accounts.put('/account/me/bio', requireAccount, (req, res) => {
+	updateAccount(req.accountId, { bio: field(req, 'bio').slice(0, 1000) })
+	res.json({ success: true })
+})
+
+accounts.put('/account/me/profileimage', requireAccount, (req, res) => {
+	const imageName = field(req, 'imageName').trim()
+	if (!imageName) return res.status(400).end()
+	updateAccount(req.accountId, { profileImage: imageName })
+	res.json({ success: true })
+})
+
+accounts.put('/account/me/identityflags', requireAccount, (req, res) => {
+	const identityFlags = Number(field(req, 'identityFlags'))
+	if (Number.isNaN(identityFlags)) return res.status(400).end()
+	mergeAccountData(req.accountId, { identityFlags })
+	res.json({ success: true })
+})
+
+accounts.put('/account/me/personalpronouns', requireAccount, (req, res) => {
+	const personalPronouns = Number(field(req, 'pronounFlags'))
+	if (Number.isNaN(personalPronouns)) return res.status(400).end()
+	mergeAccountData(req.accountId, { personalPronouns })
+	res.json({ success: true })
+})

@@ -1,0 +1,107 @@
+// The Blueprint server: RecNet for Rec Room build 20230616, and the admin panel that runs it.
+//
+// One port does everything. The game speaks https; a browser on the same machine can open the admin
+// panel over plain http without a certificate warning. The listener looks at the first byte of each
+// connection (0x16 starts a TLS handshake) and hands it to the right server.
+import http from 'node:http'
+import https from 'node:https'
+import net from 'node:net'
+import { join } from 'node:path'
+import express from 'express'
+import { adminApi } from './admin/api.js'
+import { ROOT, config, GAME_VERSION } from './config.js'
+import './db.js'
+import { accountIdFromRequest } from './jwt.js'
+import { recordRequest, say } from './log.js'
+import { touchPresence } from './presence.js'
+import { accounts } from './recnet/accounts.js'
+import { api } from './recnet/api.js'
+import { auth } from './recnet/auth.js'
+import { nameServer } from './recnet/ns.js'
+import { certificate } from './tls.js'
+
+const app = express()
+app.disable('x-powered-by')
+app.set('etag', false)
+
+// Browsers ask for this on their own; it is not the game, so it stays out of the request log.
+app.get('/favicon.ico', (_req, res) => res.redirect('/admin/assets/blueprint-logo.png'))
+
+// Log every request once it has been answered, and remember it for the admin panel.
+app.use((req, res, next) => {
+	const started = Date.now()
+	res.on('finish', () => {
+		if (req.originalUrl.startsWith('/admin')) return
+		const stub = res.locals.unanswered === true
+		recordRequest({ method: req.method, path: req.originalUrl, status: res.statusCode, ms: Date.now() - started, stub, account: req.accountId })
+		say(stub ? 'STUB' : String(res.statusCode), req.method + ' ' + req.originalUrl)
+	})
+	next()
+})
+
+// The game is not consistent about how it sends things: JSON, forms, bare text and raw uploads all turn up.
+app.use(express.json({ limit: '10mb' }))
+app.use(express.urlencoded({ extended: true, limit: '10mb' }))
+app.use(express.text({ type: ['text/*'], limit: '2mb' }))
+app.use(express.raw({ type: ['image/*', 'application/octet-stream', 'multipart/*'], limit: '50mb' }))
+
+// ---- the admin panel ----
+app.use('/admin/api', adminApi)
+app.use('/admin', express.static(join(ROOT, 'admin'), { etag: false, lastModified: false, setHeaders: (res) => res.setHeader('Cache-Control', 'no-store') }))
+
+// ---- RecNet ----
+
+// Anyone holding a valid game token counts as online for the next couple of minutes.
+app.use('/svc', (req, _res, next) => {
+	const id = accountIdFromRequest(req)
+	if (id !== null) touchPresence(id)
+	next()
+})
+
+app.get('/', nameServer)
+app.use('/svc/auth', auth)
+app.use('/svc/accounts', accounts)
+app.use('/svc/api', api)
+
+// Nothing above answered. Say so in the log (and in the panel's list of unanswered requests): that
+// list is how the next endpoint to build gets chosen.
+app.use((req, res) => {
+	res.locals.unanswered = true
+	res.status(404).end()
+})
+
+app.use((err, req, res, _next) => {
+	say('ERROR', req.method + ' ' + req.originalUrl + ': ' + (err.stack ?? err))
+	if (!res.headersSent) res.status(500).json({ error: 'The server hit an error handling that.' })
+})
+
+// ---- listening ----
+
+const secure = https.createServer(certificate(), app)
+const plain = http.createServer(app)
+
+const listener = net.createServer((socket) => {
+	socket.once('error', () => socket.destroy())
+	socket.once('data', (first) => {
+		socket.pause()
+		socket.unshift(first)
+		;(first[0] === 0x16 ? secure : plain).emit('connection', socket)
+		process.nextTick(() => socket.resume())
+	})
+})
+
+listener.on('error', (err) => {
+	if (err.code === 'EADDRINUSE') {
+		console.error('Port ' + config.port + ' is already in use. Is the Blueprint server already running?')
+	} else {
+		console.error(err)
+	}
+	process.exit(1)
+})
+
+listener.listen(config.port, config.bind, () => {
+	say('ready', 'Blueprint server for build ' + GAME_VERSION + ' on port ' + config.port)
+	say('ready', 'game address:  https://localhost:' + config.port + (config.publicUrl ? '   (friends: ' + config.publicUrl + ')' : ''))
+	say('ready', 'admin panel:   http://localhost:' + config.port + '/admin/')
+	if (!config.photon.realtimeAppId) say('ready', 'no Photon app ids set yet (data/config.json): rooms will load offline')
+})

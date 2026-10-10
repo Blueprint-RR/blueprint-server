@@ -171,11 +171,14 @@ a { color: inherit; }
           mask-image: linear-gradient(90deg, #000 0%, #000 38%, transparent 72%);
 }
 .band-art {
-  position: absolute; inset: 0 0 0 auto;
-  width: min(62%, 620px); height: 100%;
+  /* spans the whole header so there is no edge where the art starts; the fade leans the same way as the
+     waves and eases in slowly, and the blues are deepened so they sit in the dark panel instead of on it */
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
   pointer-events: none;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.5) 45%, #000 100%);
-          mask-image: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.5) 45%, #000 100%);
+  opacity: .78;
+  -webkit-mask-image: linear-gradient(105deg, transparent 30%, rgba(0,0,0,.05) 44%, rgba(0,0,0,.22) 58%, rgba(0,0,0,.55) 74%, rgba(0,0,0,.85) 88%, #000 100%);
+          mask-image: linear-gradient(105deg, transparent 30%, rgba(0,0,0,.05) 44%, rgba(0,0,0,.22) 58%, rgba(0,0,0,.55) 74%, rgba(0,0,0,.85) 88%, #000 100%);
 }
 .band > :not(.band-art):not(.mark-pattern) { position: relative; }
 
@@ -405,6 +408,34 @@ ul.panel { padding: 4px 18px; }
 .roles dt { font-weight: 600; }
 .roles dd { margin: 0; color: var(--muted); }
 
+/* a one-time password, shown once so it can be handed over */
+.handover {
+  margin-top: 6px; padding: 16px 18px; max-width: 560px;
+  border: 1px solid rgba(0, 204, 255, .4); border-radius: var(--r-control);
+  background: rgba(0, 153, 255, .1);
+}
+.handover p { margin: 0 0 8px; }
+.handover-code { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.handover-code code { padding: 6px 12px; border-radius: 8px; background: var(--ink-0); font-size: 17px; letter-spacing: .04em; user-select: all; }
+.handover .secondary { color: var(--muted); font-size: 14px; }
+
+code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .92em; color: #bfe6ff; }
+
+/* the server page's settings: what it is and what it does on the left, the control on the right */
+.settings { padding: 4px 18px; }
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 28px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.setting:last-child { border-bottom: 0; }
+.setting p { margin: 4px 0 0; max-width: 62ch; color: var(--muted); font-size: 14px; }
+.setting .form-msg { min-height: 0; }
+.setting .form-msg:empty { display: none; }
+.setting-field { display: flex; gap: 8px; flex: none; }
+.setting-field .input { width: 220px; height: 36px; }
+.switch:disabled, .select:disabled, .input:disabled { opacity: .5; cursor: not-allowed; }
+
+.requests li { grid-template-columns: minmax(0, 1fr) auto auto; padding: 8px 4px; }
+.requests .steamid, .table .steamid { overflow-wrap: anywhere; }
+.table td .btn + .btn { margin-left: 6px; }
+
 /* ---------- motion ----------
    Three kinds, nothing else moves:
    1. an entrance when you arrive on a page (not on every redraw),
@@ -416,9 +447,8 @@ ul.panel { padding: 4px 18px; }
 @keyframes card-in { from { opacity: 0; transform: translateY(14px) scale(.98); } }
 @keyframes wave-sway { from { transform: translate(0, 0); } to { transform: translate(-22px, 12px); } }
 @keyframes mark-float { from { transform: translateY(-3px); } to { transform: translateY(4px); } }
-@keyframes tile-drift { to { transform: translate(88px, 70px); } }
-@keyframes breathe-in { from { opacity: .4; transform: scale(1); } to { opacity: .82; transform: scale(1.1); } }
-@keyframes breathe-out { from { opacity: .34; transform: scale(1.1); } to { opacity: .08; transform: scale(1); } }
+@keyframes breathe-in { from { opacity: .3; transform: scale(1); } to { opacity: .6; transform: scale(1.1); } }
+@keyframes breathe-out { from { opacity: .26; transform: scale(1.1); } to { opacity: .06; transform: scale(1); } }
 @keyframes live { from { box-shadow: 0 0 0 0 rgba(0, 229, 255, .6); } to { box-shadow: 0 0 0 7px rgba(0, 229, 255, 0); } }
 @keyframes row-new { from { background-color: rgba(0, 153, 255, .28); } }
 
@@ -435,7 +465,6 @@ ul.panel { padding: 4px 18px; }
 .wave-in { animation: breathe-in 5.2s ease-in-out infinite alternate; animation-delay: var(--phase, 0s); }
 .wave-out { animation: breathe-out 5.2s ease-in-out infinite alternate; animation-delay: var(--phase, 0s); }
 .signin-mark svg { animation: mark-float 5s ease-in-out infinite alternate; animation-delay: var(--phase, 0s); }
-.signin-card .mark-pattern { animation: tile-drift 36s linear infinite; animation-delay: var(--phase, 0s); }
 
 .table tr.is-new td { animation: row-new 1.4s ease-out; }
 .avatar.is-on::after, .dot.on { animation: live 2.2s ease-out infinite; animation-delay: var(--phase, 0s); }
@@ -445,6 +474,44 @@ ul.panel { padding: 4px 18px; }
 .nav a { transition: background-color .12s, color .12s; }
 .input { transition: border-color .12s, box-shadow .12s; }
 .link { transition: text-decoration-color .12s, color .12s; }
+
+/* ---------- the logo's party trick ---------- */
+
+.logo-rain { position: fixed; inset: 0; z-index: 20; overflow: hidden; pointer-events: none; }
+
+.logo-drop { position: absolute; left: 0; top: 0; opacity: 0; will-change: transform, opacity; }
+.logo-burst { position: absolute; inset: 0; }
+
+/* a blue flash and two rings rolling out from where the logo sits */
+.logo-flash {
+  position: absolute; inset: 0;
+  background: radial-gradient(circle at var(--cx) var(--cy), rgba(0, 190, 255, .42), rgba(0, 102, 255, .14) 30%, transparent 60%);
+  animation: logo-flash .9s ease-out forwards;
+}
+@keyframes logo-flash { from { opacity: 1; } to { opacity: 0; } }
+
+.logo-ring {
+  position: absolute; left: var(--cx); top: var(--cy);
+  width: 40px; height: 40px; margin: -20px 0 0 -20px;
+  border-radius: 50%;
+  border: 3px solid var(--cyan);
+  box-shadow: 0 0 24px rgba(0, 200, 255, .8), inset 0 0 18px rgba(0, 120, 255, .6);
+  opacity: 0;
+  animation: logo-ring 1.3s cubic-bezier(.1, .6, .2, 1) forwards;
+}
+.logo-ring.late { animation-delay: .22s; border-color: var(--azure); }
+@keyframes logo-ring {
+  0% { opacity: .95; transform: scale(.4); }
+  100% { opacity: 0; transform: scale(70); border-width: .2px; }
+}
+
+.brand svg.is-popping { animation: logo-pop .8s cubic-bezier(.2, 1.5, .4, 1); }
+@keyframes logo-pop {
+  0% { transform: scale(1) rotate(0deg); }
+  35% { transform: scale(1.45) rotate(-14deg); }
+  70% { transform: scale(.94) rotate(6deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
 
 /* ---------- toast ---------- */
 
@@ -504,8 +571,7 @@ ul.panel { padding: 4px 18px; }
   -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0,0,0,.55) 45%, rgba(0,0,0,.3) 100%);
           mask-image: linear-gradient(180deg, #000 0%, rgba(0,0,0,.55) 45%, rgba(0,0,0,.3) 100%);
 }
-/* one tile bigger than the box on every side, so drifting by exactly one tile loops without a seam */
-.signin-card .mark-pattern { inset: -70px -88px; width: calc(100% + 176px); height: calc(100% + 140px); }
+/* the tiles stay put: only the logo above them and the waves behind the box move */
 .signin-mark { display: grid; place-items: center; }
 .signin-mark svg {
   width: 128px; height: 86px;
@@ -543,8 +609,11 @@ ul.panel { padding: 4px 18px; }
 }
 
 @media (max-width: 720px) {
+  .setting { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .setting-field { width: 100%; }
+  .setting-field .input { flex: 1; width: auto; }
   .band { padding: 22px 18px; }
-  .band-art { width: 80%; opacity: .55; }
+  .band-art { opacity: .5; }
   .add-form { grid-template-columns: minmax(0, 1fr); }
   .section-head .input { width: 100%; }
 

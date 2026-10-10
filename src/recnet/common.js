@@ -1,0 +1,56 @@
+// Things every RecNet service needs: who is asking, and what address they reached us on.
+import { config } from '../config.js'
+import { accountIdFromRequest } from '../jwt.js'
+
+/**
+ * The address the game should keep using for this server. If no public address is configured, that
+ * is whatever address this request came in on, which is right for lunar on localhost and for a
+ * friend coming through the forwarded port alike.
+ */
+export function baseUrl(req) {
+	if (config.publicUrl) return config.publicUrl
+	return 'https://' + (req.headers.host ?? 'localhost:' + config.port)
+}
+
+/** Each RecNet service lives under its own path, so two services can use the same route names. */
+export const serviceUrl = (req, service) => baseUrl(req) + '/svc/' + service
+
+/** Refuses the request with an empty 401 unless it carries a valid game token. */
+export function requireAccount(req, res, next) {
+	const id = accountIdFromRequest(req)
+	if (id === null) return res.status(401).end()
+	req.accountId = id
+	next()
+}
+
+/** Sets req.accountId when there is a valid token, and carries on either way. */
+export function optionalAccount(req, _res, next) {
+	req.accountId = accountIdFromRequest(req)
+	next()
+}
+
+/**
+ * One field of a request, wherever the client put it. The game is not consistent: the same call
+ * arrives form-encoded from one screen, as JSON from another and as bare text from a third.
+ */
+export function field(req, name) {
+	const body = req.body
+	if (body && typeof body === 'object' && !Buffer.isBuffer(body) && body[name] !== undefined) {
+		const value = body[name]
+		return Array.isArray(value) ? String(value[0]) : String(value)
+	}
+	if (typeof body === 'string' && body.length > 0) return body
+	if (req.query?.[name] !== undefined) return String(req.query[name])
+	return ''
+}
+
+/** Every `id` in a query string like ?id=1&id=2,3 as numbers. */
+export function idList(value) {
+	const raw = Array.isArray(value) ? value : value === undefined ? [] : [value]
+	const out = []
+	for (const part of raw.flatMap((v) => String(v).split(','))) {
+		const id = Number(part.trim())
+		if (Number.isSafeInteger(id) && id > 0 && !out.includes(id)) out.push(id)
+	}
+	return out
+}

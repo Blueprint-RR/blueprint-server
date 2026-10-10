@@ -1,0 +1,188 @@
+// End-to-end: starts a real server on a spare port with a throwaway data folder, then walks the
+// same path the admin panel and the game walk. Run with: npm test
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0' // the server's certificate is its own
+
+const PORT = 4700 + Math.floor(Math.random() * 200)
+const GAME = 'https://localhost:' + PORT
+const PANEL = 'http://localhost:' + PORT + '/admin/api'
+const dataDir = mkdtempSync(join(tmpdir(), 'blueprint-test-'))
+let server
+let cookie = ''
+
+const STEAM_A = '76561190000000002' // made-up ids below Steam's first real account number
+const STEAM_B = '76561190000000003'
+
+before(async () => {
+	server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('../src/index.js', import.meta.url))], {
+		env: { ...process.env, BLUEPRINT_PORT: String(PORT), BLUEPRINT_DATA: dataDir, BLUEPRINT_BIND: '127.0.0.1' },
+		stdio: 'ignore',
+	})
+	for (let i = 0; i < 50; i++) {
+		try {
+			await fetch('http://localhost:' + PORT + '/admin/api/setup')
+			return
+		} catch {
+			await new Promise((r) => setTimeout(r, 100))
+		}
+	}
+	throw new Error('server did not start')
+})
+
+after(() => {
+	server?.kill()
+	setTimeout(() => rmSync(dataDir, { recursive: true, force: true }), 300).unref()
+})
+
+async function panel(method, path, body) {
+	const res = await fetch(PANEL + path, {
+		method,
+		headers: { 'content-type': 'application/json', 'x-blueprint-panel': '1', cookie },
+		body: body === undefined ? undefined : JSON.stringify(body),
+	})
+	const set = res.headers.get('set-cookie')
+	if (set) cookie = set.split(';')[0]
+	return { status: res.status, body: await res.json().catch(() => null) }
+}
+
+const form = (fields) => ({
+	method: 'POST',
+	headers: { 'content-type': 'application/x-www-form-urlencoded' },
+	body: new URLSearchParams(fields).toString(),
+})
+
+test('the name server maps every service to a path on this server, over https', async () => {
+	const map = await (await fetch(GAME + '/?v=2')).json()
+	assert.equal(map.Auth, GAME + '/svc/auth')
+	assert.equal(map.Accounts, GAME + '/svc/accounts')
+	assert.ok(Object.keys(map).length > 30)
+})
+
+test('nobody can use the panel until the owner login exists, and then only signed in', async () => {
+	assert.deepEqual((await panel('GET', '/setup')).body, { needed: true })
+	assert.equal((await panel('GET', '/state')).status, 401)
+	assert.equal((await panel('POST', '/setup', { username: 'lunar', password: 'short' })).status, 400)
+	const made = await panel('POST', '/setup', { username: 'lunar', password: 'a long test password' })
+	assert.equal(made.status, 200)
+	assert.equal(made.body.me.role, 'Owner')
+	assert.equal((await panel('POST', '/setup', { username: 'second', password: 'a long test password' })).status, 409)
+	assert.equal((await panel('GET', '/state')).status, 200)
+})
+
+test('a change without the panel header is refused', async () => {
+	const res = await fetch(PANEL + '/whitelist', { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: '{}' })
+	assert.equal(res.status, 400)
+})
+
+test('a Steam account that is not on the whitelist is turned away and shows up for the panel', async () => {
+	const cached = await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/' + STEAM_A)).json()
+	assert.deepEqual(cached, [])
+	const token = await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'cached_login', platform: '0', platform_id: STEAM_A }))
+	assert.equal(token.status, 400)
+	assert.equal((await token.json()).error, 'invalid_grant')
+	const state = (await panel('GET', '/state')).body
+	assert.equal(state.turnedAway[0].steamId, STEAM_A)
+	assert.ok(state.audit.some((row) => row.kind === 'denied' && row.steamId === STEAM_A))
+})
+
+let accessToken = ''
+
+test('once whitelisted, the first login makes the account and a token that works', async () => {
+	assert.equal((await panel('POST', '/whitelist', { steam: 'not a steam id' })).status, 400)
+	assert.equal((await panel('POST', '/whitelist', { steam: 'https://steamcommunity.com/profiles/' + STEAM_A, name: 'faith' })).status, 200)
+	assert.equal((await panel('POST', '/whitelist', { steam: STEAM_A })).status, 409)
+
+	const cached = await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/' + STEAM_A)).json()
+	assert.equal(cached.length, 1)
+	assert.equal(cached[0].accountId, 3) // 1 is Coach, 2 is kept for the owner
+	assert.equal(cached[0].requirePassword, false)
+
+	const reply = await (await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'cached_login', platform: '0', platform_id: STEAM_A, account_id: '3', ver: '20230616' }))).json()
+	assert.ok(reply.access_token && reply.refresh_token)
+	accessToken = reply.access_token
+	const claims = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString())
+	assert.equal(claims.sub, '3')
+	assert.deepEqual(claims.role, ['gameClient'])
+
+	const me = await (await fetch(GAME + '/svc/accounts/account/me', { headers: { authorization: 'Bearer ' + accessToken } })).json()
+	assert.equal(me.accountId, 3)
+	assert.equal(me.username, 'faith')
+	assert.ok(!('juniorState' in me))
+
+	assert.equal((await fetch(GAME + '/svc/accounts/account/me')).status, 401)
+	const bulk = await (await fetch(GAME + '/svc/accounts/account/bulk?id=1&id=3,99')).json()
+	assert.deepEqual(bulk.map((a) => a.accountId), [1, 3, 99])
+	assert.equal(bulk[0].username, 'Coach')
+})
+
+test('the owner Steam account gets account 2', async () => {
+	assert.equal((await panel('PUT', '/settings', { ownerSteamId: STEAM_B })).status, 200)
+	await panel('POST', '/whitelist', { steam: STEAM_B, name: 'lunar' })
+	const cached = await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/' + STEAM_B)).json()
+	assert.equal(cached[0].accountId, 2)
+	const reply = await (await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'cached_login', platform: '0', platform_id: STEAM_B }))).json()
+	const claims = JSON.parse(Buffer.from(reply.access_token.split('.')[1], 'base64url').toString())
+	assert.ok(claims.role.includes('developer') && claims.role.includes('communityteam'))
+})
+
+test('pausing, banning and switching the whitelist off all take effect at the next login', async () => {
+	const login = () => fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'cached_login', platform: '0', platform_id: STEAM_A }))
+	await panel('PATCH', '/whitelist/' + STEAM_A, { allowed: false })
+	assert.equal((await login()).status, 400)
+	await panel('PATCH', '/whitelist/' + STEAM_A, { allowed: true })
+	assert.equal((await login()).status, 200)
+	await panel('PATCH', '/players/3', { banned: true })
+	assert.equal((await login()).status, 400)
+	await panel('PATCH', '/players/3', { banned: false })
+	const removed = await panel('DELETE', '/whitelist/' + STEAM_A)
+	assert.equal((await login()).status, 400)
+	await panel('PUT', '/settings', { whitelistOn: false })
+	assert.equal((await login()).status, 200)
+	await panel('PUT', '/settings', { whitelistOn: true })
+	assert.equal((await panel('POST', '/whitelist/restore', removed.body.removed)).status, 200)
+	assert.equal((await login()).status, 200)
+})
+
+test('only the owner can create panel logins, and a new login has to change its one-time password', async () => {
+	const made = await panel('POST', '/logins', { username: 'faith', role: 'Admin' })
+	assert.equal(made.status, 200)
+	assert.ok(made.body.password.length >= 10)
+	assert.equal((await panel('POST', '/logins', { username: 'boss', role: 'Owner' })).status, 400)
+
+	const ownerCookie = cookie
+	cookie = ''
+	const signedIn = await panel('POST', '/session', { username: 'faith', password: made.body.password })
+	assert.equal(signedIn.status, 200)
+	assert.equal(signedIn.body.me.mustChange, true)
+	assert.equal((await panel('POST', '/logins', { username: 'sneaky', role: 'Admin' })).status, 403)
+	assert.equal((await panel('PUT', '/settings', { requireSteamTicket: true })).status, 403)
+	assert.equal((await panel('POST', '/whitelist', { steam: '76561190000000009', name: 'ok' })).status, 200)
+	assert.equal((await panel('PUT', '/password', { current: made.body.password, next: 'another long password' })).status, 200)
+	cookie = ownerCookie
+	assert.equal((await panel('DELETE', '/logins/lunar')).status, 403)
+	assert.equal((await panel('DELETE', '/logins/faith')).status, 200)
+})
+
+test('the startup config answers, and only our build passes the version check', async () => {
+	const check = (v) => fetch(GAME + '/svc/api/api/versioncheck/v4?v=' + v).then((r) => r.json())
+	assert.equal((await check('20230616')).VersionStatus, 0)
+	assert.equal((await check('20210804')).VersionStatus, 1)
+	const config = await (await fetch(GAME + '/svc/api/api/config/v2')).json()
+	assert.ok(Array.isArray(config.LevelProgressionMaps) && config.ShareBaseUrl.startsWith(GAME))
+	const flags = await (await fetch(GAME + '/svc/api/api/gameconfigs/v1/all')).json()
+	assert.ok(flags.length > 100 && 'Key' in flags[0] && 'Value' in flags[0])
+	assert.equal((await (await fetch(GAME + '/svc/api/api/config/v1/amplitude')).json()).AmplitudeKey, '')
+})
+
+test('a request nothing answers is a 404 and lands in the unanswered list', async () => {
+	assert.equal((await fetch(GAME + '/svc/api/api/not/built/yet?x=1')).status, 404)
+	const state = (await panel('GET', '/state')).body
+	assert.ok(state.server.unanswered.some((u) => u.path === '/svc/api/api/not/built/yet'))
+})

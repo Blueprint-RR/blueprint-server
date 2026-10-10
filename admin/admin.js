@@ -1,189 +1,63 @@
 // Blueprint admin panel.
-// PREVIEW: there is no server yet, so everything in `api` below reads and writes sample data kept in this
-// browser (localStorage). When the server exists, only `api` changes: each function becomes a fetch().
+// A static page: everything it shows comes from the server's /admin/api, and every change goes
+// through it. The server decides what each login may do; this page only hides what it would refuse.
 
-const STORE_KEY = "blueprint-admin-preview-v3";
-const STEAM_BASE = 76561197960265728n;   // SteamID64 of account number 0
 const MIN = 60 * 1000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 
-function seed() {
-  const now = Date.now();
-  return {
-    signedInAs: null,      // the panel login in use (the preview keeps the username only, never a password)
-    whitelistOn: true,
-    // Panel logins are their own thing: a username and password for this panel, nothing to do with Steam
-    // or with Rec Room accounts.
-    logins: [
-      { username: "lunar", role: "Owner", createdAt: now - 9 * DAY, lastSignIn: now - 20 * MIN },
-      { username: "faith", role: "Admin", createdAt: now - 8 * DAY, lastSignIn: now - 3 * DAY },
-    ],
-    // These Steam IDs are made up (they sit below the first real account number) so the sample rows
-    // can't point at anyone's actual profile.
-    whitelist: [
-      { id: "76561190000000002", name: "lunar", addedBy: "lunar", addedAt: now - 9 * DAY, lastLogin: now - 14 * MIN, allowed: true },
-      { id: "76561190000000003", name: "faith", addedBy: "lunar", addedAt: now - 9 * DAY, lastLogin: now - 31 * MIN, allowed: true },
-      { id: "76561190000000004", name: "fedora", addedBy: "lunar", addedAt: now - 8 * DAY, lastLogin: now - 2 * DAY, allowed: true },
-      { id: "76561190000000007", name: "old test account", addedBy: "lunar", addedAt: now - 6 * DAY, lastLogin: null, allowed: false },
-    ],
-    players: [
-      { account: 1, name: "Coach", steamId: null, role: "Built in", level: 50, lastSeen: null, online: false },
-      { account: 2, name: "lunar", steamId: "76561190000000002", role: "Developer", level: 23, lastSeen: now - 14 * MIN, online: true, room: "DormRoom" },
-      { account: 3, name: "faith", steamId: "76561190000000003", role: "Moderator", level: 17, lastSeen: now - 31 * MIN, online: true, room: "RecCenter" },
-      { account: 4, name: "fedora", steamId: "76561190000000004", role: "Player", level: 4, lastSeen: now - 2 * DAY, online: false },
-    ],
-    activity: [
-      { at: now - 14 * MIN, kind: "login", who: "lunar", text: "logged in" },
-      { at: now - 31 * MIN, kind: "login", who: "faith", text: "logged in" },
-      { at: now - 3 * HOUR, kind: "denied", steamId: "76561190000000011", text: "was turned away: not on the whitelist" },
-      { at: now - 26 * HOUR, kind: "admin", who: "lunar", text: "paused old test account" },
-      { at: now - 2 * DAY, kind: "login", who: "fedora", text: "logged in" },
-      { at: now - 2 * DAY - 2 * HOUR, kind: "denied", steamId: "76561190000000015", text: "was turned away: not on the whitelist" },
-      { at: now - 8 * DAY, kind: "admin", who: "lunar", text: "added fedora to the whitelist" },
-    ],
-  };
-}
+// What the server last told us (see GET /admin/api/state). Null until signed in.
+let state = null;
+// "setup" (no owner login exists yet), "sign-in", "password" (a one-time password must be replaced) or "app".
+let screen = "loading";
 
-let state = load();
+const t = (iso) => (iso ? Date.parse(iso) : null);
 
-function load() {
+// ---------------------------------------------------------------- talking to the server
+
+async function call(method, path, body) {
+  let res;
   try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch (e) { /* private window or blocked storage: fall through to sample data */ }
-  return seed();
+    res = await fetch("api" + path, {
+      method,
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", "x-blueprint-panel": "1" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (err) {
+    throw new Error("Can't reach the Blueprint server. Is it still running?");
+  }
+  const data = await res.json().catch(() => null);
+  if (res.status === 401 && path !== "/session" && screen === "app") {
+    // the session ended (expired, or the login was removed)
+    state = null;
+    screen = "sign-in";
+    render();
+    throw new Error("You've been signed out. Sign in again.");
+  }
+  if (!res.ok) throw new Error(data?.error || `The server answered ${res.status}.`);
+  return data;
 }
 
-function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* preview still works unsaved */ }
+async function refresh() {
+  state = await call("GET", "/state");
+  screen = state.me.mustChange ? "password" : "app";
 }
 
-// ---------------------------------------------------------------- api (the part that becomes fetch calls)
+const can = (what) => !!state && state.me.can.includes(what);
 
-const api = {
-  me() {
-    const login = state.logins.find((l) => l.username === state.signedInAs);
-    return { name: state.signedInAs || "", role: login ? login.role : "Admin" };   // preview: an unknown name gets Admin
-  },
-
-  // What the signed-in login may do. The preview only hides things; the server is what really enforces this.
-  can(what) { return ROLES[api.me().role].can.includes(what); },
-
-  signIn(username) {
-    state.signedInAs = username;
-    const login = state.logins.find((l) => l.username === username);
-    if (login) login.lastSignIn = Date.now();
-    save();
-  },
-
-  signOut() { state.signedInAs = null; save(); },
-
-  createLogin(username, role) {
-    const login = { username, role, createdAt: Date.now(), lastSignIn: null };
-    state.logins.push(login);
-    log("admin", `created a panel login for ${username}`);
-    save();
-    return login;
-  },
-
-  removeLogin(username) {
-    const index = state.logins.findIndex((l) => l.username === username);
-    if (index < 0) return null;
-    const [login] = state.logins.splice(index, 1);
-    log("admin", `removed ${username}'s panel login`);
-    save();
-    return { login, index };
-  },
-
-  restoreLogin({ login, index }) { state.logins.splice(index, 0, login); save(); },
-
-  addToWhitelist(id, name) {
-    const entry = { id, name: name || "No name yet", addedBy: api.me().name, addedAt: Date.now(), lastLogin: null, allowed: true };
-    state.whitelist.unshift(entry);
-    ui.flash = id;
-    log("admin", `added ${entry.name} to the whitelist`);
-    save();
-    return entry;
-  },
-
-  setAllowed(id, allowed) {
-    const entry = state.whitelist.find((w) => w.id === id);
-    if (!entry) return;
-    entry.allowed = allowed;
-    log("admin", `${allowed ? "allowed" : "paused"} ${entry.name}`);
-    save();
-  },
-
-  rename(id, name) {
-    const entry = state.whitelist.find((w) => w.id === id);
-    if (!entry || !name || name === entry.name) return;
-    log("admin", `renamed ${entry.name} to ${name}`);
-    entry.name = name;
-    save();
-  },
-
-  removeFromWhitelist(id) {
-    const index = state.whitelist.findIndex((w) => w.id === id);
-    if (index < 0) return null;
-    const [entry] = state.whitelist.splice(index, 1);
-    log("admin", `removed ${entry.name} from the whitelist`);
-    save();
-    return { entry, index };
-  },
-
-  restoreToWhitelist({ entry, index }) {
-    state.whitelist.splice(index, 0, entry);
-    log("admin", `put ${entry.name} back on the whitelist`);
-    save();
-  },
-
-  setWhitelistOn(on) {
-    state.whitelistOn = on;
-    log("admin", `turned the whitelist ${on ? "on" : "off"}`);
-    save();
-  },
-
-  setRole(account, role) {
-    const player = state.players.find((p) => p.account === account);
-    if (!player) return;
-    player.role = role;
-    log("admin", `made ${player.name} a ${role.toLowerCase()}`);
-    save();
-  },
-};
-
-function log(kind, text) {
-  state.activity.unshift({ at: Date.now(), kind, who: api.me().name, text });
-}
-
-// Panel roles. There is one Owner (the person who runs Blueprint) and it can do everything; it is the only
-// role that can create or remove panel logins, and nobody else can be given it from the panel.
+// Panel roles, for the explanation on the logins page. The server's list is the one that counts.
 const ROLES = {
-  Owner: { does: "Everything, including creating and removing panel logins", can: ["whitelist", "players", "audit", "logins"] },
-  Admin: { does: "The whitelist, player roles and the audit log", can: ["whitelist", "players", "audit"] },
-  Moderator: { does: "The whitelist and the audit log", can: ["whitelist", "audit"] },
+  Owner: "Everything, including creating, resetting and removing panel logins. There is one owner, and the role can't be handed out from here.",
+  Admin: "The whitelist, players (roles and bans), the audit log and the server page.",
+  Moderator: "The whitelist and the audit log.",
 };
 const GRANTABLE = ["Admin", "Moderator"];
+const GAME_ROLES = ["Developer", "Moderator", "Player"];
 
 // ---------------------------------------------------------------- helpers
 
 const $app = document.getElementById("app");
 
 const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-
-// Accepts a SteamID64, a /profiles/ link, STEAM_0:X:Y or [U:1:N].
-function parseSteamId(input) {
-  const text = input.trim();
-  let m = text.match(/^(7656119\d{10})$/) || text.match(/steamcommunity\.com\/profiles\/(7656119\d{10})/i);
-  if (m) return { id: m[1] };
-  m = text.match(/^STEAM_[0-5]:([01]):(\d{1,10})$/i);
-  if (m) return { id: (STEAM_BASE + BigInt(m[2]) * 2n + BigInt(m[1])).toString() };
-  m = text.match(/^\[?U:1:(\d{1,10})\]?$/i);
-  if (m) return { id: (STEAM_BASE + BigInt(m[1])).toString() };
-  if (/steamcommunity\.com\/id\//i.test(text)) {
-    return { error: "Custom profile links (steamcommunity.com/id/...) can't be looked up yet. Paste the 17-digit Steam ID instead." };
-  }
-  return { error: "That isn't a Steam ID. Paste the 17-digit number that starts with 7656, or a steamcommunity.com/profiles/ link." };
-}
 
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 function ago(at) {
@@ -214,19 +88,19 @@ const rolePill = (role) => `<span class="pill ${role === "Owner" ? "owner" : rol
 // The logo's waves: the same four blues, as thick parallel strokes.
 const bandArt = `
   <svg class="band-art" viewBox="0 0 600 240" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
-    <rect width="600" height="240" fill="#00ccff"/>
+    <rect width="600" height="240" fill="#0a8fd6"/>
     <g fill="none" stroke-linecap="butt">
-      <path d="M300 -230 C 460 -110, 590 20, 870 130" stroke="#00ffff" stroke-width="170"/>
-      <path d="M40 30 C 200 150, 330 280, 610 390" stroke="#0099ff" stroke-width="330"/>
-      <path d="M40 30 C 200 150, 330 280, 610 390" stroke="#0066ff" stroke-width="170"/>
+      <path d="M300 -230 C 460 -110, 590 20, 870 130" stroke="#22aef2" stroke-width="170"/>
+      <path d="M40 30 C 200 150, 330 280, 610 390" stroke="#0a6ac8" stroke-width="330"/>
+      <path d="M40 30 C 200 150, 330 280, 610 390" stroke="#0a45b8" stroke-width="170"/>
     </g>
   </svg>`;
 
 // The sign-in backdrop: the logo's bands in its order of blues, as two soft layers that cross each other.
 // Both are blurred until the bands melt into one another, and they breathe: as one swells and brightens the
 // other settles back. Only each layer's size and opacity animate, which keeps it cheap to draw.
-// a deep navy sits between the blues so the waves keep a dark trough to rise out of
-const WAVE_BLUES = ["#020733", "#0047d6", "#0099ff", "#00e0ff", "#0099ff", "#0047d6"];
+// the lowest band is a deep blue, not a near-black: a black trough read as a stripe cutting across the page
+const WAVE_BLUES = ["#0a2c9a", "#0047d6", "#0088f0", "#00bfef", "#0088f0", "#0047d6"];
 const signinWaves = (() => {
   const line = [[-300, 40], [200, 400], [480, 60], [780, 380], [1080, 700], [1340, 600], [1800, 1000]];
   const at = (k) => line.map(([x, y]) => `${x + 80 * k} ${y - 190 * k}`);
@@ -252,6 +126,97 @@ const markPattern = `<svg class="mark-pattern" aria-hidden="true"><rect width="1
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const afterMotion = (fn) => (reducedMotion.matches ? fn() : setTimeout(fn, 170));
 
+// Clicking the Blueprint logo in the corner: it pops, a shockwave rolls out from it, and logos rain down.
+// The logos are simulated rather than played back: each one accelerates under gravity, bounces off the bottom
+// of the window a couple of times (squashing as it lands), comes to rest and fades. Every click adds its own
+// burst to the same layer, so clicking again piles a second rain on top of the first. The layer lives on
+// <body>, so redrawing the page doesn't cut anything short.
+const rain = { layer: null, drops: [], frame: 0, last: 0 };
+const GRAVITY = 1900;        // px per second, per second
+const MAX_DROPS = 288;       // six bursts' worth; older logos make way after that
+
+function logoRain(from) {
+  if (reducedMotion.matches) return;
+  if (!rain.layer) {
+    rain.layer = document.createElement("div");
+    rain.layer.className = "logo-rain";
+    rain.layer.setAttribute("aria-hidden", "true");
+    document.body.append(rain.layer);
+  }
+  const box = from.getBoundingClientRect();
+  const rand = (min, max) => min + Math.random() * (max - min);
+
+  // the flash and rings for this click
+  const burst = document.createElement("div");
+  burst.className = "logo-burst";
+  burst.style.setProperty("--cx", `${box.left + box.width / 2}px`);
+  burst.style.setProperty("--cy", `${box.top + box.height / 2}px`);
+  burst.innerHTML = `<div class="logo-flash"></div><div class="logo-ring"></div><div class="logo-ring late"></div>`;
+  rain.layer.append(burst);
+  setTimeout(() => burst.remove(), 1700);
+
+  const now = performance.now();
+  for (let i = 0; i < 48; i++) {
+    const size = rand(22, 70);
+    rain.layer.insertAdjacentHTML("beforeend", `<svg class="logo-drop" viewBox="0 0 889 599" width="${size.toFixed(0)}" height="${(size * 0.674).toFixed(0)}"><use href="#blueprint-mark"/></svg>`);
+    rain.drops.push({
+      el: rain.layer.lastElementChild,
+      size, half: size * 0.337,
+      x: rand(0, innerWidth), y: -size - rand(0, 260),
+      vx: rand(-70, 70), vy: rand(0, 260),
+      rot: rand(0, 360), spin: rand(-260, 260),
+      bounce: rand(0.34, 0.52), bounces: 0, squash: 0,
+      alpha: size > 48 ? rand(0.75, 1) : rand(0.4, 0.75),
+      born: now + rand(0, 1400), restedAt: 0,
+    });
+  }
+  while (rain.drops.length > MAX_DROPS) rain.drops.shift().el.remove();
+  if (!rain.frame) { rain.last = now; rain.frame = requestAnimationFrame(rainStep); }
+
+  // the logo itself: restart its pop even if it was clicked a moment ago
+  const mark = from.querySelector("svg");
+  mark.classList.remove("is-popping");
+  void mark.getBoundingClientRect();
+  mark.classList.add("is-popping");
+}
+
+function rainStep(now) {
+  const dt = Math.min(0.034, (now - rain.last) / 1000);   // a long pause (hidden tab) mustn't fling them
+  rain.last = now;
+  for (let i = rain.drops.length - 1; i >= 0; i--) {
+    const d = rain.drops[i];
+    if (now < d.born) continue;
+    if (!d.restedAt) {
+      d.vy += GRAVITY * dt;
+      d.x += d.vx * dt; d.y += d.vy * dt; d.rot += d.spin * dt;
+      const ground = innerHeight - d.half - 3;
+      if (d.y > ground && d.vy > 0) {
+        d.squash = Math.min(1, d.vy / 1400);          // harder landings squash more
+        d.y = ground;
+        d.vy = -d.vy * d.bounce;
+        d.vx *= 0.72;
+        d.spin = d.spin * 0.45 + d.vx * 1.2;          // it rolls the way it's sliding
+        if (++d.bounces >= 3 || -d.vy < 190) { d.vy = 0; d.restedAt = now; }
+      }
+    } else {
+      d.x += d.vx * dt; d.vx *= 1 - Math.min(1, 4 * dt);
+      d.rot += d.spin * dt; d.spin *= 1 - Math.min(1, 5 * dt);
+    }
+    d.squash *= 1 - Math.min(1, 9 * dt);
+    let alpha = d.alpha * Math.min(1, (now - d.born) / 150);
+    if (d.restedAt) {
+      const gone = (now - d.restedAt - 250) / 650;    // sits for a moment, then fades
+      if (gone >= 1) { d.el.remove(); rain.drops.splice(i, 1); continue; }
+      if (gone > 0) alpha *= 1 - gone;
+    }
+    d.el.style.opacity = alpha.toFixed(3);
+    d.el.style.transform = `translate3d(${(d.x - d.size / 2).toFixed(1)}px, ${(d.y - d.half + d.squash * d.half * 0.5).toFixed(1)}px, 0) rotate(${d.rot.toFixed(1)}deg) scale(${(1 + d.squash * 0.28).toFixed(3)}, ${(1 - d.squash * 0.34).toFixed(3)})`;
+  }
+  if (rain.drops.length) { rain.frame = requestAnimationFrame(rainStep); return; }
+  rain.frame = 0;
+  setTimeout(() => { if (!rain.drops.length && rain.layer) { rain.layer.remove(); rain.layer = null; } }, 1800);
+}
+
 let toastTimer = null;
 function toast(message, undo) {
   document.querySelector(".toast")?.remove();
@@ -260,34 +225,46 @@ function toast(message, undo) {
   el.className = "toast";
   el.setAttribute("role", "status");
   el.innerHTML = `<span>${esc(message)}</span>${undo ? '<button class="link" type="button">Undo</button>' : ""}`;
-  if (undo) el.querySelector("button").addEventListener("click", () => { undo(); el.remove(); render(); });
+  if (undo) el.querySelector("button").addEventListener("click", () => { el.remove(); undo(); });
   document.body.append(el);
   toastTimer = setTimeout(() => el.remove(), undo ? 7000 : 3500);
 }
 
 // ---------------------------------------------------------------- pages
 
-const ui = { search: "", filter: "all", formError: "", draftId: "", draftName: "", renaming: null, signInError: "", loginError: "", flash: null };
+const ui = {
+  search: "", filter: "all", renaming: null, flash: null,
+  formError: "", draftId: "", draftName: "",       // whitelist add form
+  signInError: "", loginError: "", passwordError: "", settingsError: "",
+  newLogin: null,                                   // { username, password }: a one-time password to hand over
+  busy: false,
+};
 
 const pages = {
   overview: { title: "Overview", render: overviewPage },
-  whitelist: { title: "Whitelist", render: whitelistPage, count: () => state.whitelist.length },
+  whitelist: { title: "Whitelist", render: whitelistPage, needs: "whitelist", count: () => state.whitelist.length },
   players: { title: "Players", render: playersPage, count: () => state.players.length },
-  audit: { title: "Audit log", render: auditPage },
+  audit: { title: "Audit log", render: auditPage, needs: "audit" },
+  server: { title: "Server", render: serverPage, needs: "server", count: () => state.server.unanswered.length || null },
   logins: { title: "Panel logins", render: loginsPage, count: () => state.logins.length },
 };
+const allowed = (key) => !pages[key].needs || can(pages[key].needs);
 
 function currentPage() {
   const key = location.hash.replace(/^#\/?/, "");
-  return pages[key] ? key : "whitelist";
+  if (pages[key] && allowed(key)) return key;
+  return allowed("whitelist") ? "whitelist" : "overview";
 }
 
 function shell(pageKey, body, entering) {
-  const me = api.me();
-  const nav = Object.entries(pages).map(([key, page]) => `
+  const me = state.me;
+  const nav = Object.entries(pages).filter(([key]) => allowed(key)).map(([key, page]) => {
+    const count = page.count ? page.count() : null;
+    return `
     <a href="#/${key}" ${key === pageKey ? 'aria-current="page"' : ""}>
-      <span>${page.title}</span>${page.count ? `<span class="count">${page.count()}</span>` : ""}
-    </a>`).join("");
+      <span>${page.title}</span>${count !== null ? `<span class="count">${count}</span>` : ""}
+    </a>`;
+  }).join("");
   return `
     <div class="shell ${entering ? "is-entering" : ""}">
       <aside class="sidebar">
@@ -297,10 +274,9 @@ function shell(pageKey, body, entering) {
         </a>
         <nav class="nav" aria-label="Sections">${nav}</nav>
         <div class="sidebar-foot">
-          <p class="preview-note">Preview. The people and numbers are samples, and changes are only saved in this browser.</p>
           <div class="me">
-            ${avatar(me.name)}
-            <span><span class="me-name">${esc(me.name)}</span><br><span class="me-role">${esc(me.role)}</span></span>
+            ${avatar(me.username)}
+            <span><span class="me-name">${esc(me.username)}</span><br><span class="me-role">${esc(me.role)}</span></span>
             <button class="link" type="button" data-action="sign-out">Sign out</button>
           </div>
         </div>
@@ -309,48 +285,93 @@ function shell(pageKey, body, entering) {
     </div>`;
 }
 
-function signInPage() {
+// The box used before you are in: sign in, first-time setup, and replacing a one-time password.
+function gate(title, lede, form, fine) {
   return `
-    <div class="signin ${shownPage !== "sign-in" ? "is-entering" : ""}">
+    <div class="signin ${shownPage !== screen ? "is-entering" : ""}">
       ${signinWaves}
       <div class="signin-card">
         <div class="pattern-wrap">${markPattern}</div>
         <div class="signin-mark">
           <svg viewBox="0 0 889 599" role="img" aria-label="Blueprint"><use href="#blueprint-mark"/></svg>
         </div>
-        <h1>Blueprint admin</h1>
-        <p>Sign in with your panel login. It's separate from your Rec Room account.</p>
-        <form class="signin-form" data-form="sign-in" novalidate>
-          <div class="field">
-            <label for="username">Username</label>
-            <input class="input" id="username" name="username" autocomplete="username" spellcheck="false" autocapitalize="none" ${ui.signInError ? 'aria-invalid="true" aria-describedby="signin-msg"' : ""}>
-          </div>
-          <div class="field">
-            <label for="password">Password</label>
-            <input class="input" id="password" name="password" type="password" autocomplete="current-password">
-          </div>
-          <p class="form-msg" id="signin-msg" role="alert">${esc(ui.signInError)}</p>
-          <button class="btn btn-primary" type="submit">Sign in</button>
-        </form>
-        <p class="fine">Preview: any password works until the server is built. Sign in as lunar to see the owner's view.</p>
+        <h1>${title}</h1>
+        <p>${lede}</p>
+        ${form}
+        ${fine ? `<p class="fine">${fine}</p>` : ""}
       </div>
     </div>`;
 }
 
+const signInPage = () => gate("Blueprint admin", "Sign in with your panel login. It's separate from your Rec Room account.", `
+  <form class="signin-form" data-form="sign-in" novalidate>
+    <div class="field">
+      <label for="username">Username</label>
+      <input class="input" id="username" name="username" autocomplete="username" spellcheck="false" autocapitalize="none" ${ui.signInError ? 'aria-invalid="true" aria-describedby="signin-msg"' : ""}>
+    </div>
+    <div class="field">
+      <label for="password">Password</label>
+      <input class="input" id="password" name="password" type="password" autocomplete="current-password">
+    </div>
+    <p class="form-msg" id="signin-msg" role="alert">${esc(ui.signInError)}</p>
+    <button class="btn btn-primary" type="submit">Sign in</button>
+  </form>`);
+
+const setupPage = () => gate("Set up Blueprint", "Nobody can sign in yet. Create the owner login: the one login that can do everything, including making logins for other people.", `
+  <form class="signin-form" data-form="setup" novalidate>
+    <div class="field">
+      <label for="username">Owner username</label>
+      <input class="input" id="username" name="username" autocomplete="username" spellcheck="false" autocapitalize="none">
+    </div>
+    <div class="field">
+      <label for="password">Password, at least 8 characters</label>
+      <input class="input" id="password" name="password" type="password" autocomplete="new-password">
+    </div>
+    <div class="field">
+      <label for="again">The same password again</label>
+      <input class="input" id="again" name="again" type="password" autocomplete="new-password">
+    </div>
+    <p class="form-msg" id="signin-msg" role="alert">${esc(ui.signInError)}</p>
+    <button class="btn btn-primary" type="submit">Create owner login</button>
+  </form>`, "This only works from the computer the server is running on.");
+
+const passwordPage = () => gate("Choose your password", `You signed in as ${esc(state.me.username)} with a one-time password. Pick your own before going any further.`, `
+  <form class="signin-form" data-form="first-password" novalidate>
+    <div class="field">
+      <label for="current">The one-time password you were given</label>
+      <input class="input" id="current" name="current" type="password" autocomplete="current-password">
+    </div>
+    <div class="field">
+      <label for="next">Your new password, at least 8 characters</label>
+      <input class="input" id="next" name="next" type="password" autocomplete="new-password">
+    </div>
+    <p class="form-msg" id="signin-msg" role="alert">${esc(ui.signInError)}</p>
+    <button class="btn btn-primary" type="submit">Save password</button>
+  </form>`);
+
+function uptime(seconds) {
+  if (seconds < 90) return "a minute";
+  if (seconds < 90 * 60) return Math.round(seconds / 60) + " minutes";
+  if (seconds < 36 * 3600) return Math.round(seconds / 3600) + " hours";
+  return Math.round(seconds / 86400) + " days";
+}
+
 function overviewPage() {
   const online = state.players.filter((p) => p.online);
-  const allowed = state.whitelist.filter((w) => w.allowed).length;
-  const rooms = [...new Set(online.map((p) => p.room))];
+  const people = state.players.filter((p) => p.steamId).length;
+  const rooms = [...new Set(online.map((p) => p.room).filter(Boolean))];
+  const allowedCount = state.whitelist.filter((w) => w.allowed).length;
+  const latest = state.audit.slice(0, 6);
   return `
     <header class="band">
       ${markPattern}
       ${bandArt}
       <h1>Blueprint is running</h1>
-      <p class="lede">Rec Room build 20230616, the June 16 2023 client.</p>
+      <p class="lede">Rec Room build ${esc(state.build)}, the June 16 2023 client.${state.server ? ` Up for ${uptime(state.server.uptimeSeconds)}.` : ""}</p>
       <dl class="facts">
-        <div><dt>Online now</dt><dd>${online.length} of ${state.players.length - 1} players</dd></div>
+        <div><dt>Online now</dt><dd>${online.length} of ${people} ${people === 1 ? "player" : "players"}</dd></div>
         <div><dt>Rooms open</dt><dd>${rooms.length}</dd></div>
-        <div><dt>Whitelist</dt><dd>${state.whitelistOn ? `${allowed} allowed` : "Off"}</dd></div>
+        ${can("whitelist") ? `<div><dt>Whitelist</dt><dd>${state.settings.whitelistOn ? `${allowedCount} allowed` : "Off"}</dd></div>` : ""}
       </dl>
     </header>
 
@@ -360,22 +381,23 @@ function overviewPage() {
         ${online.length ? `<ul class="log panel">${online.map((p) => `
           <li>
             <span class="person">${avatar(p.name, true)}<span class="person-name">${esc(p.name)}</span></span>
-            <span class="secondary" style="color:var(--muted)">${esc(p.room)}</span><span></span>
+            <span class="secondary" style="color:var(--muted)">${esc(p.room ?? "")}</span><span></span>
           </li>`).join("")}</ul>`
         : `<div class="empty"><strong>Nobody's on right now</strong>People show up here the moment they log in.</div>`}
       </section>
+      ${can("audit") ? `
       <section>
         <div class="section-head"><h2>Latest in the audit log</h2><a class="link" href="#/audit">Open audit log</a></div>
-        <ul class="log panel">${state.activity.slice(0, 5).map(activityRow).join("")}</ul>
-      </section>
+        ${latest.length ? `<ul class="log panel">${latest.map((a) => auditRow(a, ago(t(a.at)), false)).join("")}</ul>`
+        : `<div class="empty"><strong>Nothing has happened yet</strong>Logins and changes will be listed here.</div>`}
+      </section>` : ""}
     </div>`;
 }
 
 function whitelistPage() {
   const query = ui.search.trim().toLowerCase();
   const rows = state.whitelist.filter((w) => !query || w.name.toLowerCase().includes(query) || w.id.includes(query));
-  const denied = state.activity.filter((a) => a.kind === "denied" && !state.whitelist.some((w) => w.id === a.steamId));
-  const uniqueDenied = denied.filter((a, i) => denied.findIndex((b) => b.steamId === a.steamId) === i);
+  const on = state.settings.whitelistOn;
 
   const table = rows.length ? `
     <div class="panel"><table class="table">
@@ -384,14 +406,14 @@ function whitelistPage() {
         <tr class="${w.allowed ? "" : "is-paused"} ${ui.flash === w.id ? "is-new" : ""}">
           <td>${ui.renaming === w.id ? `
             <form class="rename" data-form="rename" data-id="${w.id}">
-              <input class="input" name="name" maxlength="32" autocomplete="off" aria-label="Name for ${w.id}" value="${esc(w.name)}">
+              <input class="input" name="name" maxlength="32" autocomplete="off" aria-label="Name for ${w.id}" value="${esc(w.name === "No name yet" ? "" : w.name)}">
               <button class="btn btn-quiet" type="submit">Save</button>
             </form>` : `
             <span class="person">${avatar(w.name)}<span class="person-name">${esc(w.name)}</span>
               <button class="link rename-link" type="button" data-action="rename" data-id="${w.id}">Rename</button></span>`}</td>
           <td data-label="Steam ID"><span class="steamid">${w.id}</span><button class="link copy" type="button" data-action="copy" data-id="${w.id}">Copy</button></td>
-          <td data-label="Added">${ago(w.addedAt)}<span class="secondary">by ${esc(w.addedBy)}</span></td>
-          <td data-label="Last login">${ago(w.lastLogin)}</td>
+          <td data-label="Added">${ago(t(w.addedAt))}<span class="secondary">by ${esc(w.addedBy)}</span></td>
+          <td data-label="Last login">${ago(t(w.lastLogin))}</td>
           <td data-label="Access"><span class="state">
             <button class="switch" type="button" role="switch" aria-checked="${w.allowed}" aria-label="Let ${esc(w.name)} log in" data-action="toggle" data-id="${w.id}"></button>
             <span class="pill ${w.allowed ? "ok" : ""}">${w.allowed ? "Allowed" : "Paused"}</span></span></td>
@@ -400,14 +422,14 @@ function whitelistPage() {
     </table></div>`
     : state.whitelist.length
       ? `<div class="empty"><strong>No match for "${esc(ui.search)}"</strong>Search looks at names and Steam IDs.</div>`
-      : `<div class="empty"><strong>Nobody's on the whitelist yet</strong>Add your own Steam ID first so you don't lock yourself out.</div>`;
+      : `<div class="empty"><strong>Nobody's on the whitelist yet</strong>Add your own Steam ID first, or you won't be able to log in to the game yourself.</div>`;
 
   return `
     <header class="band">
       ${markPattern}
       ${bandArt}
       <h1>Whitelist</h1>
-      <p class="lede">${state.whitelistOn
+      <p class="lede">${on
         ? "Only the Steam accounts on this list can log in to Blueprint."
         : "The whitelist is off, so anyone with the Blueprint patch can log in."}</p>
       <form class="add-form" data-form="add" novalidate>
@@ -423,8 +445,8 @@ function whitelistPage() {
         <p class="form-msg" id="add-msg" role="alert">${esc(ui.formError)}</p>
       </form>
       <div class="switch-row">
-        <button class="switch" type="button" role="switch" aria-checked="${state.whitelistOn}" aria-labelledby="wl-label" data-action="whitelist-on"></button>
-        <span id="wl-label">${state.whitelistOn ? "Whitelist is on" : "Whitelist is off"}</span>
+        <button class="switch" type="button" role="switch" aria-checked="${on}" aria-labelledby="wl-label" data-action="whitelist-on"></button>
+        <span id="wl-label">${on ? "Whitelist is on" : "Whitelist is off"}</span>
       </div>
     </header>
 
@@ -437,47 +459,57 @@ function whitelistPage() {
       ${table}
     </section>
 
-    ${uniqueDenied.length ? `
+    ${state.turnedAway.length ? `
     <section class="section">
       <div class="section-head"><div><h2>Turned away</h2><p>Steam accounts that tried to log in and aren't on the list.</p></div></div>
-      <ul class="log panel">${uniqueDenied.map((a) => `
+      <ul class="log panel">${state.turnedAway.map((a) => `
         <li>
-          <span><span class="dot denied"></span><span class="steamid">${a.steamId}</span></span>
-          <time>${ago(a.at)}</time>
+          <span><span class="dot denied"></span><span class="steamid">${a.steamId}</span>${a.tries > 1 ? `<span class="secondary" style="display:inline; margin-left:10px">${a.tries} tries</span>` : ""}</span>
+          <time>${ago(t(a.at))}</time>
           <button class="btn btn-quiet" type="button" data-action="allow-denied" data-id="${a.steamId}">Add to whitelist</button>
         </li>`).join("")}</ul>
     </section>` : ""}`;
 }
 
 function playersPage() {
+  const editable = can("players");
   return `
     <header class="band">
       ${markPattern}
       ${bandArt}
       <h1>Players</h1>
-      <p class="lede">Everyone with a Blueprint account, and the role they have in game.${api.can("players") ? "" : " Your login can look but not change roles."}</p>
+      <p class="lede">Everyone with a Blueprint account. A role or a ban takes effect the next time they log in to the game.${editable ? "" : " Your login can look but not change anything here."}</p>
     </header>
     <section class="section">
       <div class="panel"><table class="table">
-        <thead><tr><th>Player</th><th>Steam ID</th><th>Level</th><th>Last seen</th><th>Role</th></tr></thead>
+        <thead><tr><th>Player</th><th>Steam ID</th><th>Level</th><th>Last seen</th><th>Role in game</th><th><span class="visually-hidden">Ban</span></th></tr></thead>
         <tbody>${state.players.map((p) => `
-          <tr>
+          <tr class="${p.banned ? "is-paused" : ""}">
             <td><span class="person">${avatar(p.name, p.online)}
-              <span><span class="person-name">${esc(p.name)}</span><span class="secondary">Account ${p.account}</span></span></span></td>
+              <span><span class="person-name">${esc(p.name)}</span>${p.banned ? ' <span class="pill">Banned</span>' : ""}<span class="secondary">@${esc(p.username)}, account ${p.account}</span></span></span></td>
             <td data-label="Steam ID">${p.steamId ? `<span class="steamid">${p.steamId}</span>` : `<span class="secondary">None</span>`}</td>
             <td data-label="Level">${p.level}</td>
-            <td data-label="Last seen">${p.online ? `<span class="dot on"></span>In ${esc(p.room)}` : ago(p.lastSeen)}</td>
-            <td data-label="Role">${p.steamId ? `
-              <select class="select" aria-label="Role for ${esc(p.name)}" data-input="role" data-account="${p.account}" ${api.can("players") ? "" : "disabled"}>
-                ${["Developer", "Moderator", "Player"].map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}
+            <td data-label="Last seen">${p.online ? `<span class="dot on"></span>${p.room ? "In " + esc(p.room) : "Online"}` : ago(t(p.lastSeen))}</td>
+            <td data-label="Role in game">${p.steamId ? `
+              <select class="select" aria-label="Role for ${esc(p.name)}" data-input="role" data-account="${p.account}" ${editable ? "" : "disabled"}>
+                ${GAME_ROLES.map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}
               </select>` : `<span class="secondary">${esc(p.role)}</span>`}</td>
+            <td>${p.steamId && editable ? `<button class="btn ${p.banned ? "btn-quiet" : "btn-danger"}" type="button" data-action="ban" data-id="${p.account}">${p.banned ? "Unban" : "Ban"}</button>` : ""}</td>
           </tr>`).join("")}</tbody>
       </table></div>
     </section>`;
 }
 
 function loginsPage() {
-  const me = api.me(), owner = api.can("logins");
+  const me = state.me, owner = can("logins");
+  const created = ui.newLogin ? `
+      <div class="handover" role="status">
+        <p><strong>One-time password for ${esc(ui.newLogin.username)}</strong></p>
+        <p class="handover-code"><code>${esc(ui.newLogin.password)}</code>
+          <button class="btn btn-quiet" type="button" data-action="copy" data-id="${esc(ui.newLogin.password)}" data-what="Password">Copy</button></p>
+        <p class="secondary">Send it to them privately. It is shown this once, and they'll be asked to choose their own password when they sign in.</p>
+        <button class="link" type="button" data-action="dismiss-handover">Done</button>
+      </div>` : "";
   const form = owner ? `
       <form class="add-form" data-form="login" novalidate>
         <div class="field">
@@ -490,8 +522,8 @@ function loginsPage() {
         </div>
         <button class="btn btn-primary" type="submit">Create login</button>
         <p class="form-msg" id="login-msg" role="alert">${esc(ui.loginError)}</p>
-      </form>` : `
-      <p class="band-note">Only the owner can create or remove panel logins. You're signed in as ${esc(me.role === "Admin" ? "an admin" : "a moderator")}.</p>`;
+      </form>${created}` : `
+      <p class="band-note">Only the owner can create, reset or remove panel logins. You're signed in as ${me.role === "Admin" ? "an admin" : "a moderator"}.</p>`;
   return `
     <header class="band">
       ${markPattern}
@@ -502,44 +534,128 @@ function loginsPage() {
     </header>
     <section class="section">
       <div class="panel"><table class="table">
-        <thead><tr><th>Login</th><th>Role</th><th>Created</th><th>Last signed in</th><th><span class="visually-hidden">Remove</span></th></tr></thead>
+        <thead><tr><th>Login</th><th>Role</th><th>Created</th><th>Last signed in</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
         <tbody>${state.logins.map((l) => `
           <tr>
             <td><span class="person">${avatar(l.username)}<span class="person-name">${esc(l.username)}</span>
-              ${l.username === me.name ? '<span class="secondary">This is you</span>' : ""}</span></td>
+              ${l.username === me.username ? '<span class="secondary">This is you</span>' : ""}${l.mustChange ? '<span class="pill">One-time password</span>' : ""}</span></td>
             <td data-label="Role">${rolePill(l.role)}</td>
-            <td data-label="Created">${ago(l.createdAt)}</td>
-            <td data-label="Last signed in">${ago(l.lastSignIn)}</td>
-            <td>${owner && l.role !== "Owner" ? `<button class="btn btn-danger" type="button" data-action="remove-login" data-id="${esc(l.username)}">Remove</button>` : ""}</td>
+            <td data-label="Created">${ago(t(l.createdAt))}</td>
+            <td data-label="Last signed in">${ago(t(l.lastSignIn))}</td>
+            <td>${owner && l.role !== "Owner" ? `
+              <button class="btn btn-quiet" type="button" data-action="reset-login" data-id="${esc(l.username)}">Reset password</button>
+              <button class="btn btn-danger" type="button" data-action="remove-login" data-id="${esc(l.username)}">Remove</button>` : ""}</td>
           </tr>`).join("")}</tbody>
       </table></div>
     </section>
     <section class="section">
+      <div class="section-head"><div><h2>Your password</h2></div></div>
+      <form class="add-form" data-form="password" novalidate>
+        <div class="field">
+          <label for="pw-current">Current password</label>
+          <input class="input" id="pw-current" name="current" type="password" autocomplete="current-password">
+        </div>
+        <div class="field">
+          <label for="pw-next">New password, at least 8 characters</label>
+          <input class="input" id="pw-next" name="next" type="password" autocomplete="new-password">
+        </div>
+        <button class="btn btn-primary" type="submit">Change password</button>
+        <p class="form-msg" role="alert">${esc(ui.passwordError)}</p>
+      </form>
+    </section>
+    <section class="section">
       <div class="section-head"><div><h2>What each role can do</h2></div></div>
-      <dl class="roles">${Object.entries(ROLES).map(([name, role]) => `
-        <div><dt>${name}</dt><dd>${role.does}${name === "Owner" ? ". There is one owner, and the role can't be handed out from here." : "."}</dd></div>`).join("")}
-      </dl>
+      <dl class="roles">${Object.entries(ROLES).map(([name, does]) => `<div><dt>${name}</dt><dd>${does}</dd></div>`).join("")}</dl>
     </section>`;
 }
 
-function activityRow(a) {
-  const who = a.who ? `<strong>${esc(a.who)}</strong>` : `<span class="steamid">${a.steamId}</span>`;
+function serverPage() {
+  const s = state.server, owner = can("settings");
+  const photonReady = s.photon.realtime && s.photon.voice;
+  return `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Server</h1>
+      <p class="lede">How the server is set up, and what the game has been asking it for.</p>
+      <dl class="facts">
+        <div><dt>Up for</dt><dd>${uptime(s.uptimeSeconds)}</dd></div>
+        <div><dt>Port</dt><dd>${s.port}</dd></div>
+        <div><dt>Photon apps</dt><dd>${photonReady ? "Set" : s.photon.realtime ? "Voice missing" : "Not set"}</dd></div>
+        <div><dt>Unanswered</dt><dd>${s.unanswered.length}</dd></div>
+      </dl>
+    </header>
+
+    <section class="section">
+      <div class="section-head"><div><h2>Settings</h2>${owner ? "" : "<p>Only the owner can change these.</p>"}</div></div>
+      <div class="panel settings">
+        <div class="setting">
+          <div><strong>Require a verified Steam login</strong>
+            <p>Steam signs each login, and the server checks that signature. With this on, a login it can't check is refused. With it off, that login is let in on the Steam ID the game claims and marked in the audit log.</p></div>
+          <button class="switch" type="button" role="switch" aria-checked="${state.settings.requireSteamTicket}" aria-label="Require a verified Steam login" data-action="require-ticket" ${owner ? "" : "disabled"}></button>
+        </div>
+        <form class="setting" data-form="owner-steam" novalidate>
+          <div><strong>Owner's Steam account</strong>
+            <p>This Steam account gets game account 2 the first time it logs in, with developer powers. Set it before your first login.</p>
+            <p class="form-msg" role="alert">${esc(ui.settingsError)}</p></div>
+          <span class="setting-field">
+            <input class="input" name="steam" autocomplete="off" spellcheck="false" placeholder="7656119..." aria-label="Owner's Steam ID" value="${esc(state.settings.ownerSteamId)}" ${owner ? "" : "disabled"}>
+            ${owner ? '<button class="btn btn-quiet" type="submit">Save</button>' : ""}
+          </span>
+        </form>
+        <div class="setting">
+          <div><strong>Photon apps</strong>
+            <p>${photonReady
+              ? `Realtime and voice are set${s.photon.chat ? ", and chat" : " (chat isn't)"}, region ${esc(s.photon.region)}.`
+              : "Rooms, voice and chat run on Photon. Until the app ids are set, every room loads offline."} They are credentials, so they live in <code>data/config.json</code> on the server and are never shown here.</p></div>
+          <span class="pill ${photonReady ? "ok" : ""}">${photonReady ? "Set" : "Not set"}</span>
+        </div>
+        <div class="setting">
+          <div><strong>Address for friends</strong>
+            <p>${s.publicUrl ? `Friends' games are told to use <code>${esc(s.publicUrl)}</code>.` : "Not set, so each game keeps using whatever address it reached the server on. That works as long as friends put your forwarded address in their patch settings."}</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <div><h2>Unanswered requests</h2><p>Things the game asked for that the server doesn't do yet. This is the to-do list.</p></div>
+        ${s.unanswered.length ? '<button class="btn btn-quiet" type="button" data-action="clear-unanswered">Clear list</button>' : ""}
+      </div>
+      ${s.unanswered.length ? `
+      <div class="panel"><table class="table">
+        <thead><tr><th>Request</th><th>Times</th><th>Last asked</th></tr></thead>
+        <tbody>${s.unanswered.map((u) => `
+          <tr><td><span class="pill">${esc(u.method)}</span> <span class="steamid">${esc(u.path)}</span></td>
+            <td data-label="Times">${u.count}</td><td data-label="Last asked">${ago(u.last)}</td></tr>`).join("")}</tbody>
+      </table></div>` : `<div class="empty"><strong>Nothing unanswered</strong>Start the game and anything the server can't answer shows up here.</div>`}
+    </section>
+
+    <section class="section">
+      <div class="section-head"><div><h2>Latest requests</h2><p>The most recent ${s.recent.length} things the game asked for, newest first.</p></div></div>
+      ${s.recent.length ? `<ul class="log panel requests">${s.recent.map((r) => `
+        <li><span><span class="dot ${r.stub ? "denied" : r.status < 400 ? "on" : "admin"}"></span><span class="pill">${esc(r.method)}</span> <span class="steamid">${esc(r.path)}</span></span>
+          <time>${r.status}${r.stub ? " (unanswered)" : ""}</time><time>${clock(r.at)}</time></li>`).join("")}</ul>`
+      : `<div class="empty"><strong>No requests yet</strong>The game hasn't talked to this server since it started.</div>`}
+    </section>`;
+}
+
+function auditRow(a, when, withAction) {
+  const who = a.who ? `<strong>${esc(a.who)}</strong>` : a.steamId ? `<span class="steamid">${a.steamId}</span>` : "";
   const dot = a.kind === "login" ? "on" : a.kind === "denied" ? "denied" : "admin";
-  return `<li><span><span class="dot ${dot}"></span>${who} ${esc(a.text)}</span><time>${ago(a.at)}</time><span></span></li>`;
+  const canAllow = withAction && a.kind === "denied" && a.steamId && can("whitelist") && !state.whitelist.some((w) => w.id === a.steamId);
+  return `<li><span><span class="dot ${dot}"></span>${who} ${esc(a.text)}</span><time>${when}</time>
+    ${canAllow ? `<button class="btn btn-quiet" type="button" data-action="allow-denied" data-id="${a.steamId}">Add to whitelist</button>` : "<span></span>"}</li>`;
 }
 
 function auditPage() {
   const filters = [["all", "Everything"], ["login", "Logins"], ["denied", "Turned away"], ["admin", "Admin changes"]];
-  const rows = state.activity.filter((a) => ui.filter === "all" || a.kind === ui.filter);
+  const rows = state.audit.filter((a) => ui.filter === "all" || a.kind === ui.filter);
   let lastDay = "", list = "";
   for (const a of rows) {
-    const day = dayLabel(a.at);
+    const day = dayLabel(t(a.at));
     if (day !== lastDay) { list += `${lastDay ? "</ul>" : ""}<h3 class="log-day">${day}</h3><ul class="log panel">`; lastDay = day; }
-    const who = a.who ? `<strong>${esc(a.who)}</strong>` : `<span class="steamid">${a.steamId}</span>`;
-    const dot = a.kind === "login" ? "on" : a.kind === "denied" ? "denied" : "admin";
-    const canAllow = a.kind === "denied" && !state.whitelist.some((w) => w.id === a.steamId);
-    list += `<li><span><span class="dot ${dot}"></span>${who} ${esc(a.text)}</span><time>${clock(a.at)}</time>
-      ${canAllow ? `<button class="btn btn-quiet" type="button" data-action="allow-denied" data-id="${a.steamId}">Add to whitelist</button>` : "<span></span>"}</li>`;
+    list += auditRow(a, clock(t(a.at)), true);
   }
   if (lastDay) list += "</ul>";
   return `
@@ -553,7 +669,7 @@ function auditPage() {
       <div class="chips" role="group" aria-label="Show">
         ${filters.map(([key, label]) => `<button class="chip" type="button" aria-pressed="${ui.filter === key}" data-action="filter" data-id="${key}">${label}</button>`).join("")}
       </div>
-      ${rows.length ? list : `<div class="empty" style="margin-top:18px"><strong>Nothing here yet</strong>Try a different filter.</div>`}
+      ${rows.length ? list : `<div class="empty" style="margin-top:18px"><strong>Nothing here yet</strong>${state.audit.length ? "Try a different filter." : "Logins and changes will be listed here."}</div>`}
     </section>`;
 }
 
@@ -562,14 +678,15 @@ function auditPage() {
 let shownPage = null;   // what the last render showed, so entrances play on a real page change only
 
 function render(focusSelector) {
-  // Slow ambient motion (the waves, the sign-in tiles) restarts whenever the page is redrawn; a negative delay
+  // Slow ambient motion (the waves, the floating logo) restarts whenever the page is redrawn; a negative delay
   // equal to the time so far drops each one back where it was.
   document.documentElement.style.setProperty("--phase", `-${(performance.now() / 1000).toFixed(2)}s`);
-  if (!state.signedInAs) {
-    $app.innerHTML = signInPage();
-    shownPage = "sign-in";
-    document.title = "Sign in | Blueprint admin";
-    document.querySelector(focusSelector || "#username")?.focus();
+  if (screen !== "app") {
+    if (screen === "loading") return;
+    $app.innerHTML = screen === "setup" ? setupPage() : screen === "password" ? passwordPage() : signInPage();
+    shownPage = screen;
+    document.title = (screen === "setup" ? "Set up" : screen === "password" ? "Choose your password" : "Sign in") + " | Blueprint admin";
+    document.querySelector(focusSelector || ".signin-form .input")?.focus();
     return;
   }
   const key = currentPage();
@@ -579,104 +696,187 @@ function render(focusSelector) {
   document.title = `${pages[key].title} | Blueprint admin`;
   if (focusSelector) {
     const el = document.querySelector(focusSelector);
-    if (el) { el.focus(); if (el.setSelectionRange && el.type !== "search") el.setSelectionRange(el.value.length, el.value.length); else if (el.type === "search") { const v = el.value; el.value = ""; el.value = v; } }
+    if (el) {
+      el.focus();
+      if (el.type === "search") { const v = el.value; el.value = ""; el.value = v; }
+      else if (el.setSelectionRange && el.type !== "password") el.setSelectionRange(el.value.length, el.value.length);
+    }
   }
 }
 
-function submitAdd(form) {
-  ui.draftId = form.steam.value; ui.draftName = form.nick.value.trim();
-  if (!ui.draftId.trim()) { ui.formError = "Paste a Steam ID first."; return render("#steam"); }
-  const parsed = parseSteamId(ui.draftId);
-  if (parsed.error) { ui.formError = parsed.error; return render("#steam"); }
-  const existing = state.whitelist.find((w) => w.id === parsed.id);
-  if (existing) { ui.formError = `That Steam ID is already on the whitelist as ${existing.name}.`; return render("#steam"); }
-  const entry = api.addToWhitelist(parsed.id, ui.draftName);
-  ui.formError = ""; ui.draftId = ""; ui.draftName = ""; ui.search = "";
-  render("#steam");
-  toast(`Added ${entry.name} to the whitelist`);
+// Run a change on the server, then show the result. Anything that goes wrong is said out loud.
+async function act(work, { focus, done } = {}) {
+  if (ui.busy) return;
+  ui.busy = true;
+  try {
+    const result = await work();
+    await refresh();
+    render(typeof focus === "function" ? focus(result) : focus);
+    if (done) toast(typeof done === "function" ? done(result) : done);
+    return result;
+  } catch (err) {
+    toast(err.message);
+    if (screen === "app") { try { await refresh(); } catch { /* already said */ } render(); }
+  } finally {
+    ui.busy = false;
+  }
+}
+
+async function enter(work, focus) {
+  if (ui.busy) return;
+  ui.busy = true;
+  try {
+    await work();
+    ui.signInError = "";
+    await refresh();
+    render();
+  } catch (err) {
+    ui.signInError = err.message;
+    render(focus);
+  } finally {
+    ui.busy = false;
+  }
 }
 
 document.addEventListener("submit", (event) => {
-  if (event.target.dataset.form === "add") { event.preventDefault(); submitAdd(event.target); }
-  if (event.target.dataset.form === "sign-in") {
-    event.preventDefault();
-    const username = event.target.username.value.trim();
-    // The password is never read or kept by the preview; the real check happens on the server.
+  const form = event.target, kind = form.dataset.form;
+  if (!kind) return;
+  event.preventDefault();
+
+  if (kind === "sign-in") {
+    const username = form.username.value.trim(), password = form.password.value;
     if (!username) { ui.signInError = "Type your username."; return render("#username"); }
-    if (!event.target.password.value) { ui.signInError = "Type your password."; render(); document.querySelector("#username").value = username; return document.querySelector("#password").focus(); }
-    ui.signInError = "";
-    api.signIn(username);
-    return render();
+    if (!password) { ui.signInError = "Type your password."; render("#password"); document.querySelector("#username").value = username; return; }
+    return enter(() => call("POST", "/session", { username, password }), "#password").then(() => {
+      if (screen === "sign-in") document.querySelector("#username").value = username;
+    });
   }
-  if (event.target.dataset.form === "login") {
-    event.preventDefault();
-    const username = event.target.username.value.trim();
-    if (!api.can("logins")) { ui.loginError = "Only the owner can create panel logins."; return render(); }
-    const role = GRANTABLE.includes(event.target.role.value) ? event.target.role.value : "Admin";
-    if (!/^[a-z0-9_.-]{3,24}$/i.test(username)) { ui.loginError = "Usernames are 3 to 24 letters, numbers, dots, dashes or underscores."; return render("#new-user"); }
-    if (state.logins.some((l) => l.username.toLowerCase() === username.toLowerCase())) { ui.loginError = `There's already a login called ${username}.`; return render("#new-user"); }
-    ui.loginError = "";
-    api.createLogin(username, role);
-    render("#new-user");
-    return toast(`Created a login for ${username}. The server will show their one-time password here.`);
+  if (kind === "setup") {
+    const username = form.username.value.trim(), password = form.password.value;
+    if (password !== form.again.value) { ui.signInError = "The two passwords don't match."; render("#password"); document.querySelector("#username").value = username; return; }
+    return enter(() => call("POST", "/setup", { username, password }), "#username").then(() => {
+      if (screen === "setup") document.querySelector("#username").value = username;
+    });
   }
-  if (event.target.dataset.form === "rename") {
-    event.preventDefault();
-    const id = event.target.dataset.id;
-    api.rename(id, event.target.name.value.trim());
+  if (kind === "first-password") {
+    return enter(() => call("PUT", "/password", { current: form.current.value, next: form.next.value }), "#current");
+  }
+
+  if (kind === "add") {
+    ui.draftId = form.steam.value; ui.draftName = form.nick.value.trim();
+    if (!ui.draftId.trim()) { ui.formError = "Paste a Steam ID first."; return render("#steam"); }
+    ui.busy = true;
+    return call("POST", "/whitelist", { steam: ui.draftId, name: ui.draftName })
+      .then(async (made) => {
+        ui.formError = ""; ui.draftId = ""; ui.draftName = ""; ui.search = ""; ui.flash = made.id;
+        await refresh(); render("#steam");
+        toast(`Added ${made.name || made.id} to the whitelist`);
+      })
+      .catch((err) => { ui.formError = err.message; render("#steam"); })
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "rename") {
+    const id = form.dataset.id, name = form.name.value.trim();
     ui.renaming = null;
-    render(`[data-action="rename"][data-id="${id}"]`);
+    return act(() => (name ? call("PATCH", "/whitelist/" + id, { name }) : Promise.resolve()), { focus: `[data-action="rename"][data-id="${id}"]` });
+  }
+  if (kind === "login") {
+    const username = form.username.value.trim(), role = form.role.value;
+    ui.busy = true;
+    return call("POST", "/logins", { username, role })
+      .then(async (made) => { ui.loginError = ""; ui.newLogin = made; await refresh(); render(); })
+      .catch((err) => { ui.loginError = err.message; render("#new-user"); document.querySelector("#new-user").value = username; })
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "password") {
+    ui.busy = true;
+    return call("PUT", "/password", { current: form.current.value, next: form.next.value })
+      .then(() => { ui.passwordError = ""; render(); toast("Password changed"); })
+      .catch((err) => { ui.passwordError = err.message; render("#pw-current"); })
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "owner-steam") {
+    ui.busy = true;
+    return call("PUT", "/settings", { ownerSteamId: form.steam.value })
+      .then(async () => { ui.settingsError = ""; await refresh(); render(); toast("Owner's Steam account saved"); })
+      .catch((err) => { ui.settingsError = err.message; render(); })
+      .finally(() => { ui.busy = false; });
   }
 });
 
 document.addEventListener("click", (event) => {
+  const brand = event.target.closest(".brand");
+  if (brand) logoRain(brand);   // the link still takes you to Overview
+
   const el = event.target.closest("[data-action]");
   if (!el) return;
   const { action, id } = el.dataset;
 
-  if (action === "sign-out") { api.signOut(); return render(); }
-  if (action === "remove-login") {
-    if (!api.can("logins")) return toast("Only the owner can remove panel logins.");
-    const removed = api.removeLogin(id);
-    render();
-    return toast(`Removed ${id}'s login`, () => api.restoreLogin(removed));
+  if (action === "sign-out") {
+    return call("DELETE", "/session").catch(() => {}).then(() => { state = null; screen = "sign-in"; ui.newLogin = null; render(); });
   }
-
   if (action === "rename") { ui.renaming = id; return render(".rename .input"); }
 
   if (action === "toggle") {
-    const entry = state.whitelist.find((w) => w.id === id);
-    api.setAllowed(id, !entry.allowed);
-    el.setAttribute("aria-checked", String(entry.allowed));   // let the switch slide, then redraw
-    return afterMotion(() => {
-      render(`[data-action="toggle"][data-id="${id}"]`);
-      toast(entry.allowed ? `${entry.name} can log in again` : `Paused ${entry.name}`);
+    const entry = state.whitelist.find((w) => w.id === id), next = !entry.allowed;
+    el.setAttribute("aria-checked", String(next));   // let the switch slide while the server answers
+    return act(() => call("PATCH", "/whitelist/" + id, { allowed: next }), {
+      focus: `[data-action="toggle"][data-id="${id}"]`,
+      done: next ? `${entry.name} can log in again` : `Paused ${entry.name}`,
     });
   }
   if (action === "remove") {
-    const removed = api.removeFromWhitelist(id);
-    render();
-    return toast(`Removed ${removed.entry.name} from the whitelist`, () => api.restoreToWhitelist(removed));
+    const entry = state.whitelist.find((w) => w.id === id);
+    return act(() => call("DELETE", "/whitelist/" + id)).then((result) => {
+      if (result) toast(`Removed ${entry.name} from the whitelist`, () => act(() => call("POST", "/whitelist/restore", result.removed)));
+    });
   }
   if (action === "whitelist-on") {
-    api.setWhitelistOn(!state.whitelistOn);
-    el.setAttribute("aria-checked", String(state.whitelistOn));
-    return afterMotion(() => {
-      render('[data-action="whitelist-on"]');
-      toast(state.whitelistOn ? "Whitelist is on" : "Whitelist is off: anyone with the patch can log in");
+    const next = !state.settings.whitelistOn;
+    el.setAttribute("aria-checked", String(next));
+    return act(() => call("PUT", "/settings", { whitelistOn: next }), {
+      focus: '[data-action="whitelist-on"]',
+      done: next ? "Whitelist is on" : "Whitelist is off: anyone with the patch can log in",
+    });
+  }
+  if (action === "require-ticket") {
+    const next = !state.settings.requireSteamTicket;
+    el.setAttribute("aria-checked", String(next));
+    return act(() => call("PUT", "/settings", { requireSteamTicket: next }), {
+      focus: '[data-action="require-ticket"]',
+      done: next ? "Logins Steam can't confirm are now refused" : "Unconfirmed Steam logins are let in again",
     });
   }
   if (action === "allow-denied") {
-    const entry = api.addToWhitelist(id, "");
-    location.hash = "#/whitelist";
-    ui.renaming = entry.id;
-    render(".rename .input");
-    return toast("Added to the whitelist. Give them a name so you know who it is.");
+    return act(() => call("POST", "/whitelist", { steam: id, name: "" })).then((made) => {
+      if (!made) return;
+      ui.renaming = id; ui.flash = id;
+      location.hash = "#/whitelist";
+      render(".rename .input");
+      toast("Added to the whitelist. Give them a name so you know who it is.");
+    });
   }
+  if (action === "ban") {
+    const player = state.players.find((p) => String(p.account) === id);
+    return act(() => call("PATCH", "/players/" + id, { banned: !player.banned }), {
+      done: player.banned ? `Unbanned ${player.name}` : `Banned ${player.name}. They can't log in any more.`,
+    });
+  }
+  if (action === "reset-login") {
+    return act(() => call("POST", "/logins/" + encodeURIComponent(id) + "/reset")).then((made) => {
+      if (made) { ui.newLogin = made; render(); }
+    });
+  }
+  if (action === "remove-login") {
+    return act(() => call("DELETE", "/logins/" + encodeURIComponent(id)), { done: `Removed ${id}'s login` });
+  }
+  if (action === "dismiss-handover") { ui.newLogin = null; return render(); }
+  if (action === "clear-unanswered") return act(() => call("DELETE", "/unanswered"), { done: "List cleared" });
   if (action === "copy") {
-    const done = () => toast("Steam ID copied");
-    if (navigator.clipboard) navigator.clipboard.writeText(id).then(done, () => toast("Couldn't copy. Select the ID and copy it by hand."));
-    else toast("Couldn't copy. Select the ID and copy it by hand.");
+    const what = el.dataset.what || "Steam ID";
+    const failed = () => toast("Couldn't copy. Select it and copy it by hand.");
+    if (navigator.clipboard) navigator.clipboard.writeText(id).then(() => toast(what + " copied"), failed);
+    else failed();
     return;
   }
   if (action === "filter") { ui.filter = id; return render(`[data-action="filter"][data-id="${id}"]`); }
@@ -685,16 +885,14 @@ document.addEventListener("click", (event) => {
 document.addEventListener("input", (event) => {
   const el = event.target;
   if (el.dataset.input === "search") { ui.search = el.value; render('[data-input="search"]'); }
-  if (el.id === "steam") { ui.draftId = el.value; }
-  if (el.id === "nick") { ui.draftName = el.value; }
+  if (el.id === "steam") ui.draftId = el.value;
+  if (el.id === "nick") ui.draftName = el.value;
 });
 
 document.addEventListener("change", (event) => {
   const el = event.target;
   if (el.dataset.input === "role") {
-    api.setRole(Number(el.dataset.account), el.value);
-    render();
-    toast("Role changed");
+    act(() => call("PATCH", "/players/" + el.dataset.account, { role: el.value }), { done: "Role changed. It applies the next time they log in." });
   }
 });
 
@@ -702,6 +900,26 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && ui.renaming) { const id = ui.renaming; ui.renaming = null; render(`[data-action="rename"][data-id="${id}"]`); }
 });
 
-window.addEventListener("hashchange", () => { ui.formError = ""; ui.loginError = ""; render(ui.renaming ? ".rename .input" : undefined); });
+window.addEventListener("hashchange", () => {
+  ui.formError = ""; ui.loginError = ""; ui.passwordError = ""; ui.settingsError = "";
+  if (screen === "app") render(ui.renaming ? ".rename .input" : undefined);
+});
 
-render();
+// Keep the page current (who's online, new logins, what the game asked for) without getting in the
+// way: never redraw while someone is typing, choosing or holding a one-time password on screen.
+setInterval(async () => {
+  if (screen !== "app" || ui.busy || document.hidden || ui.renaming || ui.newLogin) return;
+  const active = document.activeElement;
+  if (active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) return;
+  try { await refresh(); render(); } catch { /* the next tick will try again */ }
+}, 10000);
+
+(async function start() {
+  try {
+    if ((await call("GET", "/setup")).needed) { screen = "setup"; return render(); }
+    try { await refresh(); } catch { screen = "sign-in"; }
+    render();
+  } catch (err) {
+    $app.innerHTML = `<div class="signin"><div class="signin-card"><h1>Can't reach the server</h1><p>${esc(err.message)}</p></div></div>`;
+  }
+})();
