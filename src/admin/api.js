@@ -6,25 +6,29 @@
 //   Owner      everything, and the only role that can create, reset or remove panel logins
 //   Admin      the whitelist, players, the audit log, and the server page
 //   Moderator  the whitelist and the audit log
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { Router } from 'express'
 import { audit, readAudit, turnedAway } from '../audit.js'
 import {
-	COACH_ID, accountData, deleteAccount, getAccount, getAccountBySteamId, getWhitelistEntry, listAccounts,
-	mergeAccountData, setAccountData, updateAccount,
+	COACH_ID, accountData, clearPassword, createAccount, deleteAccount, getAccount, getAccountBySteamId, getWhitelistEntry,
+	hasPassword, listAccounts, mergeAccountData, setAccountData, setPassword, updateAccount,
 } from '../accounts.js'
-import { GAME_VERSION, config } from '../config.js'
+import { GAME_VERSION, config, savePhoton } from '../config.js'
 import { allSettings, db, getBlob, now, setBlob, setSetting } from '../db.js'
 import { GAME_ROLES } from '../jwt.js'
 import { clearUnanswered, recentRequests, unansweredRequests, uptimeSeconds } from '../log.js'
-import { clearPresence, presenceOf } from '../presence.js'
+import { checkPassword, hashPassword } from '../passwords.js'
+import { allInstances, clearPresence, presenceOf } from '../presence.js'
+import { allRoomSummaries, clearSubRoomSave, getRoomById, publishSave, subRoomSaves, updateRoom } from '../rooms.js'
+import { broadcast, connectedAccountIds, notifyPlayer } from '../recnet/notify.js'
+import { sendMessage } from '../recnet/social.js'
 import { parseSteamId } from '../steam.js'
 
 export const adminApi = Router()
 
 export const PANEL_ROLES = {
-	Owner: ['whitelist', 'players', 'audit', 'server', 'settings', 'logins'],
-	Admin: ['whitelist', 'players', 'audit', 'server'],
+	Owner: ['whitelist', 'players', 'rooms', 'audit', 'server', 'settings', 'logins'],
+	Admin: ['whitelist', 'players', 'rooms', 'audit', 'server'],
 	Moderator: ['whitelist', 'audit'],
 }
 const GRANTABLE = ['Admin', 'Moderator']
@@ -32,19 +36,6 @@ const SESSION_DAYS = 14
 const COOKIE = 'blueprint_panel'
 
 // ---- passwords and sessions ----
-
-function hashPassword(password) {
-	const salt = randomBytes(16)
-	return 'scrypt$' + salt.toString('base64') + '$' + scryptSync(password, salt, 64).toString('base64')
-}
-
-function checkPassword(password, stored) {
-	const [scheme, salt, hash] = String(stored).split('$')
-	if (scheme !== 'scrypt' || !salt || !hash) return false
-	const expected = Buffer.from(hash, 'base64')
-	const given = scryptSync(password, Buffer.from(salt, 'base64'), expected.length)
-	return timingSafeEqual(given, expected)
-}
 
 const hashToken = (token) => createHash('sha256').update(token).digest('hex')
 
@@ -248,6 +239,7 @@ function state(login) {
 				region: config.photon.region,
 			},
 			unanswered: unansweredRequests(),
+			hubConnected: connectedAccountIds().length,
 			recent: recentRequests(120),
 		}
 	}
@@ -344,6 +336,26 @@ adminApi.put('/settings', (req, res) => {
 
 // ---- players ----
 
+// Make an account by hand. Normally the game does this itself the first time a Steam account logs in;
+// this is for setting one up ahead of time, or for an account nobody logs in to.
+adminApi.post('/players', need('players'), (req, res) => {
+	const username = String(req.body?.username ?? '').trim()
+	if (!/^[A-Za-z0-9._-]{3,25}$/.test(username)) return fail(res, 400, 'Usernames are 3 to 25 letters, numbers, dots, dashes or underscores.')
+	if (db.prepare('SELECT 1 FROM accounts WHERE username = ?').get(username)) return fail(res, 409, 'Another player already has that username.')
+	let steamId = null
+	if (String(req.body?.steamId ?? '').trim()) {
+		steamId = parseSteamId(req.body.steamId)
+		if (!steamId) return fail(res, 400, "That isn't a Steam ID. Leave it empty for an account nobody logs in to.")
+		const other = getAccountBySteamId(steamId)
+		if (other) return fail(res, 409, 'That Steam account already belongs to ' + other.username + '.')
+	}
+	const role = String(req.body?.role ?? 'Player')
+	if (!(role in GAME_ROLES)) return fail(res, 400, 'Unknown role.')
+	const account = createAccount({ username, displayName: String(req.body?.displayName ?? '').trim().slice(0, 50), steamId, role })
+	audit('admin', 'created the account ' + account.username + ' (account ' + account.id + ')', { actor: req.login.username, accountId: account.id, steamId })
+	res.json({ account: account.id, username: account.username })
+})
+
 // Everything the panel can show about one player.
 adminApi.get('/players/:id', need('players'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
@@ -367,6 +379,7 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		online: !!presence,
 		room: presence?.room ?? null,
 		whitelist: entry ? { allowed: !!entry.allowed, name: entry.name } : null,
+		hasPassword: hasPassword(account), // whether one is set; the hash itself never leaves the server
 		data: accountData(account),
 		avatar: getBlob(account.id, 'avatar'),
 	})
@@ -451,7 +464,20 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 		}
 	}
 
+	// A new game password, typed by an admin. It is hashed before it is stored, like any other.
+	let newPassword
+	if (typeof body.password === 'string' && body.password !== '') {
+		if (builtIn) return fail(res, 400, "Nobody logs in to the built-in account, so it has no password.")
+		if (body.password.length < 6 || body.password.length > 200) return fail(res, 400, 'A password is 6 to 200 characters.')
+		newPassword = body.password
+		changed.push('password')
+	} else if (body.clearPassword === true && hasPassword(account)) {
+		changed.push('password removed')
+	}
+
 	if (changed.length === 0) return res.json({ ok: true, changed })
+	if (newPassword !== undefined) setPassword(account.id, newPassword)
+	else if (body.clearPassword === true && hasPassword(account)) clearPassword(account.id)
 	if (Object.keys(fields).length) updateAccount(account.id, fields)
 	if (data !== undefined) setAccountData(account.id, data)
 	if (avatar === null) db.prepare("DELETE FROM account_blobs WHERE account_id = ? AND kind = 'avatar'").run(account.id)
@@ -525,6 +551,99 @@ adminApi.delete('/logins/:username', need('logins'), (req, res) => {
 	if (row.role === 'Owner') return fail(res, 403, "The owner's login can't be removed.")
 	db.prepare('DELETE FROM panel_logins WHERE username = ?').run(row.username)
 	audit('admin', "removed " + row.username + "'s panel login", { actor: req.login.username })
+	res.json({ ok: true })
+})
+
+// ---- rooms ----
+
+adminApi.get('/rooms', need('rooms'), (_req, res) => {
+	const live = allInstances()
+	const names = new Map(listAccounts().map((a) => [a.id, a.username]))
+	res.json({
+		rooms: allRoomSummaries().map((r) => ({
+			...r,
+			creator: names.get(r.creatorId) ?? 'Player' + r.creatorId,
+			instances: live.filter((i) => i.roomId === r.id).map((i) => ({ id: i.roomInstanceId, players: i.players.map((p) => names.get(p) ?? String(p)), isPrivate: i.isPrivate })),
+		})),
+	})
+})
+
+adminApi.get('/rooms/:id', need('rooms'), (req, res) => {
+	const room = getRoomById(Number(req.params.id))
+	if (!room) return fail(res, 404, 'No such room.')
+	res.json({ room, saves: Object.fromEntries((room.SubRooms ?? []).map((s) => [s.SubRoomId, subRoomSaves(s.SubRoomId)])) })
+})
+
+adminApi.patch('/rooms/:id', need('rooms'), (req, res) => {
+	const room = getRoomById(Number(req.params.id))
+	if (!room) return fail(res, 404, 'No such room.')
+	const body = req.body ?? {}
+	const patch = {}
+	if (typeof body.name === 'string' && body.name.trim() && body.name.trim() !== room.Name) {
+		if (room.CreatorAccountId === COACH_ID) return fail(res, 400, "An official room's name is what the game looks it up by, so it can't change.")
+		if (db.prepare('SELECT id FROM rooms WHERE name = ? AND id <> ?').get(body.name.trim(), room.RoomId)) return fail(res, 409, 'Another room already has that name.')
+		patch.Name = body.name.trim()
+	}
+	if (typeof body.description === 'string' && body.description !== (room.Description ?? '')) patch.Description = body.description
+	if (body.accessibility !== undefined && Number(body.accessibility) !== room.Accessibility) {
+		if (![0, 1, 2].includes(Number(body.accessibility))) return fail(res, 400, 'Unknown visibility.')
+		patch.Accessibility = Number(body.accessibility)
+	}
+	if (Object.keys(patch).length === 0) return res.json({ ok: true, changed: [] })
+	updateRoom(room.RoomId, patch)
+	audit('admin', 'edited the room ' + room.Name + ': ' + Object.keys(patch).join(', ').toLowerCase(), { actor: req.login.username, data: { roomId: room.RoomId } })
+	res.json({ ok: true, changed: Object.keys(patch) })
+})
+
+adminApi.post('/rooms/:id/subrooms/:sub/restore', need('rooms'), (req, res) => {
+	const room = publishSave(Number(req.params.id), Number(req.params.sub), Number(req.body?.saveId))
+	if (!room) return fail(res, 404, 'No such save.')
+	audit('admin', 'restored save ' + req.body.saveId + ' in ' + room.Name, { actor: req.login.username, data: { roomId: room.RoomId } })
+	res.json({ ok: true })
+})
+
+adminApi.post('/rooms/:id/subrooms/:sub/clear', need('rooms'), (req, res) => {
+	const room = clearSubRoomSave(Number(req.params.id), Number(req.params.sub))
+	if (!room) return fail(res, 404, 'No such room.')
+	audit('admin', 'cleared what was built in ' + room.Name, { actor: req.login.username, data: { roomId: room.RoomId } })
+	res.json({ ok: true })
+})
+
+// ---- talking to players ----
+
+// A message from Coach in one player's inbox (and on their screen if they're in the game).
+adminApi.post('/players/:id/message', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account || account.id === COACH_ID) return fail(res, 404, 'No such player.')
+	const text = String(req.body?.message ?? '').trim()
+	if (!text || text.length > 500) return fail(res, 400, 'A message is 1 to 500 characters.')
+	sendMessage(COACH_ID, account.id, 30, text)
+	audit('admin', 'messaged ' + account.username + ': ' + text, { actor: req.login.username, accountId: account.id })
+	res.json({ ok: true })
+})
+
+// An announcement to everyone in the game right now. Not kept: whoever is offline never sees it.
+adminApi.post('/broadcast', need('server'), (req, res) => {
+	const text = String(req.body?.message ?? '').trim()
+	if (!text || text.length > 500) return fail(res, 400, 'A message is 1 to 500 characters.')
+	const sent = broadcast(2, { Id: Date.now(), FromPlayerId: COACH_ID, ToPlayerId: 0, SentTime: now(), Type: 100, Data: text })
+	audit('admin', 'announced to everyone online (' + sent + '): ' + text, { actor: req.login.username })
+	res.json({ sent })
+})
+
+// ---- Photon (owner only; the ids are never sent back) ----
+
+adminApi.put('/photon', need('settings'), (req, res) => {
+	const body = req.body ?? {}
+	const clean = (v) => (typeof v === 'string' ? v.trim() : undefined)
+	const ids = { realtimeAppId: clean(body.realtimeAppId), voiceAppId: clean(body.voiceAppId), chatAppId: clean(body.chatAppId) }
+	for (const value of Object.values(ids)) {
+		if (value && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) return fail(res, 400, 'A Photon app id looks like 8-4-4-4-12 hex digits.')
+	}
+	const region = clean(body.region)
+	if (region !== undefined && !/^[a-z]{2,6}$/.test(region)) return fail(res, 400, 'A Photon region is a short code like us, eu or asia.')
+	savePhoton({ ...Object.fromEntries(Object.entries(ids).filter(([, v]) => v)), region })
+	audit('admin', 'changed the Photon apps', { actor: req.login.username, data: { changed: Object.keys(ids).filter((k) => ids[k]).concat(region ? ['region'] : []) } })
 	res.json({ ok: true })
 })
 

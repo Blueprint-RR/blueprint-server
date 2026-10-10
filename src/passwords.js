@@ -1,0 +1,16 @@
+// Passwords are never stored. What is kept is a salted scrypt hash, which can check a password but
+// cannot be turned back into one. Used for game accounts and for admin panel logins alike.
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+
+export function hashPassword(password) {
+	const salt = randomBytes(16)
+	return 'scrypt$' + salt.toString('base64') + '$' + scryptSync(password, salt, 64).toString('base64')
+}
+
+export function checkPassword(password, stored) {
+	const [scheme, salt, hash] = String(stored ?? '').split('$')
+	if (scheme !== 'scrypt' || !salt || !hash) return false
+	const expected = Buffer.from(hash, 'base64')
+	const given = scryptSync(String(password), Buffer.from(salt, 'base64'), expected.length)
+	return timingSafeEqual(given, expected)
+}

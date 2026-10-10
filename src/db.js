@@ -53,7 +53,7 @@ const MIGRATIONS = [
 	CREATE TABLE audit (
 		id         INTEGER PRIMARY KEY AUTOINCREMENT,
 		at         TEXT NOT NULL,
-		kind       TEXT NOT NULL,                  -- login | denied | admin
+		kind       TEXT NOT NULL,                  -- login | denied | admin | account
 		actor      TEXT,                           -- panel login or player name, when there is one
 		steam_id   TEXT,
 		account_id INTEGER,
@@ -80,6 +80,89 @@ const MIGRATIONS = [
 		updated_at TEXT NOT NULL,
 		PRIMARY KEY (account_id, kind)
 	);
+	`,
+	`
+	-- Coach is the built-in developer account, at the level cap.
+	UPDATE accounts SET level = 99, role = 'Developer' WHERE id = 1;
+	`,
+	`
+	-- A game account's password, as a salted hash (see passwords.js). Null until one is set.
+	ALTER TABLE accounts ADD COLUMN password_hash TEXT;
+	`,
+	`
+	-- Per-player settings the game reads and writes as key/value pairs.
+	CREATE TABLE player_settings (
+		account_id INTEGER NOT NULL,
+		key        TEXT NOT NULL,
+		value      TEXT NOT NULL,
+		PRIMARY KEY (account_id, key)
+	);
+
+	-- Rooms. Each is stored whole, as the PascalCase record the game reads; a few fields are copied
+	-- into columns so they can be searched. Subrooms live inside the record.
+	CREATE TABLE rooms (
+		id          INTEGER PRIMARY KEY,
+		name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+		creator_id  INTEGER NOT NULL,
+		is_dorm     INTEGER NOT NULL DEFAULT 0,
+		data        TEXT NOT NULL,
+		visits      INTEGER NOT NULL DEFAULT 0,
+		created_at  TEXT NOT NULL
+	);
+	CREATE INDEX rooms_creator ON rooms(creator_id);
+
+	-- Every saved version of a subroom's scene. Nothing is overwritten, so this is the save history.
+	CREATE TABLE subroom_saves (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		room_id     INTEGER NOT NULL,
+		sub_room_id INTEGER NOT NULL,
+		data        TEXT NOT NULL,
+		created_at  TEXT NOT NULL
+	);
+	CREATE INDEX subroom_saves_sub ON subroom_saves(sub_room_id, id DESC);
+
+	-- Cheers, favorites and visits, one row per player and room.
+	CREATE TABLE room_interactions (
+		account_id      INTEGER NOT NULL,
+		room_id         INTEGER NOT NULL,
+		cheered         INTEGER NOT NULL DEFAULT 0,
+		favorited       INTEGER NOT NULL DEFAULT 0,
+		last_visited_at TEXT,
+		PRIMARY KEY (account_id, room_id)
+	);
+
+	-- What a room's circuits saved for one player.
+	CREATE TABLE room_player_data (
+		account_id INTEGER NOT NULL,
+		room_id    INTEGER NOT NULL,
+		data       TEXT NOT NULL,
+		PRIMARY KEY (account_id, room_id)
+	);
+	`,
+	`
+	-- How one player stands with another, seen from the owner's side. A pair has a row each way.
+	-- type: 0 none, 1 friend request sent, 2 friend request received, 3 friends.
+	CREATE TABLE relationships (
+		owner_id  INTEGER NOT NULL,
+		other_id  INTEGER NOT NULL,
+		type      INTEGER NOT NULL DEFAULT 0,
+		favorited INTEGER NOT NULL DEFAULT 0,
+		ignored   INTEGER NOT NULL DEFAULT 0,
+		muted     INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (owner_id, other_id)
+	);
+
+	-- Messages between players (friend requests, game invites, texts). Kept until the player deletes them.
+	CREATE TABLE messages (
+		id             INTEGER PRIMARY KEY AUTOINCREMENT,
+		from_player_id INTEGER NOT NULL,
+		to_player_id   INTEGER NOT NULL,
+		type           INTEGER NOT NULL,
+		data           TEXT,
+		room_id        INTEGER,
+		sent_at        TEXT NOT NULL
+	);
+	CREATE INDEX messages_to ON messages(to_player_id, id);
 	`,
 ]
 
@@ -115,11 +198,14 @@ export function transaction(fn) {
 // ---- settings: small server-wide switches the admin panel can flip ----
 
 const DEFAULTS = {
-	whitelistOn: true,
+	// Off: any Steam account that reaches the server gets a game account made for it on the spot.
+	// On: only the Steam accounts on the whitelist do.
+	whitelistOn: false,
 	// Steam proves who is logging in. With this off, a login whose Steam ticket cannot be checked is
 	// still let in on the Steam id the game claims, and marked "unverified" in the audit log.
 	requireSteamTicket: false,
-	// The Steam account that gets game account 2 (the owner's id on lunar's servers). Empty = nobody.
+	// The Steam account whose game account is made a Developer. Empty = whoever gets account 2, the
+	// first player account ever created.
 	ownerSteamId: '',
 }
 

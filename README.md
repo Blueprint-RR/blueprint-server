@@ -65,9 +65,23 @@ file and nowhere else.
 
 ## What works so far
 
-- Service discovery, login (Steam accounts, whitelist, bans, optional Steam ticket checking), accounts and profile edits.
-- The startup config the game reads before login.
-- The admin panel: whitelist, players (roles, bans), audit log, server page, panel logins with roles.
+Covered by `npm test` (21 end-to-end tests against a throwaway server). None of it has been tried by the
+real game past the login screen yet.
+
+- **Login:** service discovery, Steam accounts made automatically (or whitelist only), optional game
+  passwords (hashed), bans, Steam ticket checking.
+- **Accounts:** profiles and profile edits, avatars, default Blueprint profile picture.
+- **Going places:** matchmaking into your own dorm and into the official rooms, joining friends,
+  presence, and the Photon details the game asks the server for.
+- **Building:** uploads, room saves (dorms publish straight away), save history, the CDN the game
+  downloads saved rooms from.
+- **Social:** friends, ignore, mute, favorite, messages, and the live notification hub, so friend
+  requests and friends' whereabouts arrive while you play.
+- **Everything else read at login:** settings, levels, reputation, community board, room lists,
+  filters, moderation checks, store balance.
+- **The admin panel:** whitelist, players (edit everything, message, sign out, ban, delete), rooms
+  (live instances, edit, roll back or clear what was built), audit log, server page (unanswered
+  requests, announcements to everyone online, Photon apps), panel logins with roles.
 
 Everything else the game asks for is answered with a 404 and listed on the panel's **Server** page under
 "Unanswered requests". That list is the to-do list.

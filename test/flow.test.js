@@ -81,6 +81,52 @@ test('a change without the panel header is refused', async () => {
 	assert.equal(res.status, 400)
 })
 
+test('with the whitelist off, any Steam account gets an account made for it, and ids count up from 2', async () => {
+	const state = (await panel('GET', '/state')).body
+	assert.equal(state.settings.whitelistOn, false)
+	assert.deepEqual([state.players[0].name, state.players[0].level, state.players[0].account], ['Coach', 99, 1])
+	// the game's "create account" button: no cached login first, straight to the token call
+	const made = await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000090' }))
+	assert.equal(made.status, 200)
+	const claims = JSON.parse(Buffer.from((await made.json()).access_token.split('.')[1], 'base64url').toString())
+	assert.equal(claims.sub, '2')
+	assert.ok(claims.role.includes('developer')) // nobody is set as owner, so the first account is the owner's
+	// a Steam account with no account yet gets an empty list: that is what shows the create-account screen
+	const none = await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/76561190000000091')).json()
+	assert.deepEqual(none, [])
+	const created = await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000091', password: 'hunter2 at creation' }))
+	assert.equal(created.status, 200)
+	const cached = await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/76561190000000091')).json()
+	assert.equal(cached[0].accountId, 3)
+	const detail = (await panel('GET', '/players/3')).body
+	assert.equal(detail.hasPassword, true)
+	assert.ok(!JSON.stringify(detail).includes('hunter2') && !('password_hash' in detail) && !('passwordHash' in detail))
+	// that password logs in by username, a wrong one does not, and creating again cannot overwrite it
+	const byPassword = (password) => fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'password', username: 'Player3', password }))
+	assert.equal((await byPassword('hunter2 at creation')).status, 200)
+	assert.equal((await byPassword('wrong')).status, 400)
+	assert.equal((await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'password', username: 'Player2', password: '' }))).status, 400)
+	await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000091', password: 'overwrite attempt' }))
+	assert.equal((await byPassword('overwrite attempt')).status, 400)
+	// changing it in game needs the old one; the panel can set one outright or remove it
+	const token = (await (await byPassword('hunter2 at creation')).json()).access_token
+	const change = (fields) => fetch(GAME + '/svc/auth/account/me/changepassword', { ...form(fields), headers: { ...form(fields).headers, authorization: 'Bearer ' + token } })
+	assert.equal((await change({ oldPassword: 'nope', newPassword: 'second password' })).status, 400)
+	assert.equal((await change({ oldPassword: 'hunter2 at creation', newPassword: 'second password' })).status, 200)
+	assert.equal((await byPassword('second password')).status, 200)
+	assert.equal((await panel('PATCH', '/players/3', { password: 'set by an admin' })).status, 200)
+	assert.equal((await byPassword('set by an admin')).status, 200)
+	assert.equal((await panel('PATCH', '/players/3', { clearPassword: true })).status, 200)
+	assert.equal((await byPassword('set by an admin')).status, 400)
+	const byHand = await panel('POST', '/players', { username: 'npc_guide', displayName: 'Guide' })
+	assert.equal(byHand.body.account, 4)
+	assert.equal((await panel('POST', '/players', { username: 'npc_guide' })).status, 409)
+	// deleting the newest account must not hand its number to the next one
+	assert.equal((await panel('DELETE', '/players/4', { confirm: 'npc_guide' })).status, 200)
+	assert.equal((await panel('POST', '/players', { username: 'second_npc' })).body.account, 5)
+	assert.equal((await panel('PUT', '/settings', { whitelistOn: true })).status, 200)
+})
+
 test('a Steam account that is not on the whitelist is turned away and shows up for the panel', async () => {
 	const cached = await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/' + STEAM_A)).json()
 	assert.deepEqual(cached, [])
@@ -99,36 +145,35 @@ test('once whitelisted, the first login makes the account and a token that works
 	assert.equal((await panel('POST', '/whitelist', { steam: 'https://steamcommunity.com/profiles/' + STEAM_A, name: 'faith' })).status, 200)
 	assert.equal((await panel('POST', '/whitelist', { steam: STEAM_A })).status, 409)
 
+	assert.deepEqual(await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/' + STEAM_A)).json(), [])
+	const reply = await (await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: STEAM_A, ver: '20230616' }))).json()
+	assert.ok(reply.access_token && reply.refresh_token)
 	const cached = await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/' + STEAM_A)).json()
 	assert.equal(cached.length, 1)
-	assert.equal(cached[0].accountId, 3) // 1 is Coach, 2 is kept for the owner
+	assert.equal(cached[0].accountId, 6) // 1 is Coach, 2 to 5 were made in the test above
 	assert.equal(cached[0].requirePassword, false)
-
-	const reply = await (await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'cached_login', platform: '0', platform_id: STEAM_A, account_id: '3', ver: '20230616' }))).json()
-	assert.ok(reply.access_token && reply.refresh_token)
 	accessToken = reply.access_token
 	const claims = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString())
-	assert.equal(claims.sub, '3')
+	assert.equal(claims.sub, '6')
 	assert.deepEqual(claims.role, ['gameClient'])
 
 	const me = await (await fetch(GAME + '/svc/accounts/account/me', { headers: { authorization: 'Bearer ' + accessToken } })).json()
-	assert.equal(me.accountId, 3)
+	assert.equal(me.accountId, 6)
 	assert.equal(me.username, 'faith')
 	assert.ok(!('juniorState' in me))
 
 	assert.equal((await fetch(GAME + '/svc/accounts/account/me')).status, 401)
-	const bulk = await (await fetch(GAME + '/svc/accounts/account/bulk?id=1&id=3,99')).json()
-	assert.deepEqual(bulk.map((a) => a.accountId), [1, 3, 99])
+	const bulk = await (await fetch(GAME + '/svc/accounts/account/bulk?id=1&id=6,99')).json()
+	assert.deepEqual(bulk.map((a) => a.accountId), [1, 6, 99])
 	assert.equal(bulk[0].username, 'Coach')
 })
 
-test('the owner Steam account gets account 2', async () => {
+test('the Steam account set as the owner is made a developer', async () => {
 	assert.equal((await panel('PUT', '/settings', { ownerSteamId: STEAM_B })).status, 200)
 	await panel('POST', '/whitelist', { steam: STEAM_B, name: 'lunar' })
-	const cached = await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/' + STEAM_B)).json()
-	assert.equal(cached[0].accountId, 2)
 	const reply = await (await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'cached_login', platform: '0', platform_id: STEAM_B }))).json()
 	const claims = JSON.parse(Buffer.from(reply.access_token.split('.')[1], 'base64url').toString())
+	assert.equal(claims.sub, '7')
 	assert.ok(claims.role.includes('developer') && claims.role.includes('communityteam'))
 })
 
@@ -138,9 +183,9 @@ test('pausing, banning and switching the whitelist off all take effect at the ne
 	assert.equal((await login()).status, 400)
 	await panel('PATCH', '/whitelist/' + STEAM_A, { allowed: true })
 	assert.equal((await login()).status, 200)
-	await panel('PATCH', '/players/3', { banned: true })
+	await panel('PATCH', '/players/6', { banned: true })
 	assert.equal((await login()).status, 400)
-	await panel('PATCH', '/players/3', { banned: false })
+	await panel('PATCH', '/players/6', { banned: false })
 	const removed = await panel('DELETE', '/whitelist/' + STEAM_A)
 	assert.equal((await login()).status, 400)
 	await panel('PUT', '/settings', { whitelistOn: false })
@@ -152,27 +197,27 @@ test('pausing, banning and switching the whitelist off all take effect at the ne
 
 test('a player can be edited in full from the panel, signed out, and deleted', async () => {
 	const authed = () => ({ headers: { authorization: 'Bearer ' + accessToken } })
-	const before = (await panel('GET', '/players/3')).body
+	const before = (await panel('GET', '/players/6')).body
 	assert.equal(before.username, 'faith')
-	assert.equal((await panel('PATCH', '/players/3', { username: 'Coach' })).status, 409)
-	assert.equal((await panel('PATCH', '/players/3', { level: -1 })).status, 400)
-	assert.equal((await panel('PATCH', '/players/3', { data: [] })).status, 400)
-	const edit = await panel('PATCH', '/players/3', {
+	assert.equal((await panel('PATCH', '/players/6', { username: 'Coach' })).status, 409)
+	assert.equal((await panel('PATCH', '/players/6', { level: -1 })).status, 400)
+	assert.equal((await panel('PATCH', '/players/6', { data: [] })).status, 400)
+	const edit = await panel('PATCH', '/players/6', {
 		displayName: 'Faith!', username: 'faith2', bio: 'hello', level: 30, xp: 1234, role: 'Moderator',
 		data: { ...before.data, identityFlags: 4 },
 		avatar: { OutfitSelections: 'x', FaceFeatures: '{}', SkinColor: 's', HairColor: 'h' },
 	})
 	assert.equal(edit.status, 200)
 	assert.ok(edit.body.changed.includes('level') && edit.body.changed.includes('avatar'))
-	const after = (await panel('GET', '/players/3')).body
+	const after = (await panel('GET', '/players/6')).body
 	assert.deepEqual([after.displayName, after.username, after.bio, after.level, after.xp, after.role], ['Faith!', 'faith2', 'hello', 30, 1234, 'Moderator'])
 	assert.equal(after.data.identityFlags, 4)
 	const me = await (await fetch(GAME + '/svc/accounts/account/me', authed())).json()
 	assert.equal(me.displayName, 'Faith!')
 	assert.equal(me.identityFlags, 4)
-	assert.equal((await panel('PATCH', '/players/3', { displayName: 'Faith!' })).body.changed.length, 0)
+	assert.equal((await panel('PATCH', '/players/6', { displayName: 'Faith!' })).body.changed.length, 0)
 
-	assert.equal((await panel('POST', '/players/3/signout')).status, 200)
+	assert.equal((await panel('POST', '/players/6/signout')).status, 200)
 	assert.equal((await fetch(GAME + '/svc/accounts/account/me', authed())).status, 401)
 	await new Promise((r) => setTimeout(r, 2100)) // a token issued after the sign-out second is good again
 	const reply = await (await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'cached_login', platform: '0', platform_id: STEAM_A }))).json()
@@ -185,6 +230,7 @@ test('a player can be edited in full from the panel, signed out, and deleted', a
 
 	// a throwaway account, to delete
 	await panel('POST', '/whitelist', { steam: '76561190000000044', name: 'temp' })
+	await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000044' }))
 	const cached = await (await fetch(GAME + '/svc/auth/cachedlogin/forplatformid/0/76561190000000044')).json()
 	const id = cached[0].accountId
 	assert.equal((await panel('DELETE', '/players/' + id, { confirm: 'temp' })).status, 200)
@@ -234,9 +280,42 @@ test('the avatar calls made during login answer, and a saved avatar comes back',
 	const changed = { ...mine, SkinColor: 'test-skin' }
 	assert.equal((await fetch(GAME + '/svc/econ/api/avatar/v2/set', { ...authed, method: 'POST', body: JSON.stringify(changed) })).status, 200)
 	assert.equal((await (await fetch(GAME + '/svc/econ/api/avatar/v2', authed)).json()).SkinColor, 'test-skin')
-	assert.equal((await (await fetch(GAME + '/svc/econ/api/avatar/v2/3')).json()).SkinColor, 'test-skin')
+	assert.equal((await (await fetch(GAME + '/svc/econ/api/avatar/v2/6')).json()).SkinColor, 'test-skin')
 	assert.equal((await fetch(GAME + '/svc/econ/api/avatar/v2')).status, 401)
 	assert.equal((await fetch(GAME + '/svc/api/api/gamesight/event', { method: 'POST' })).status, 200)
+})
+
+test('every account starts with the Blueprint logo as its profile picture, Coach included', async () => {
+	const coach = await (await fetch(GAME + '/svc/accounts/account/1')).json()
+	const picture = await fetch(GAME + '/svc/img/' + coach.profileImage + '?sig=p1')
+	assert.equal(picture.status, 200)
+	assert.equal(picture.headers.get('content-type'), 'image/jpeg')
+	assert.ok(picture.headers.get('content-signature').startsWith('key-id=KEY:RSA:p1.rec.net; data='))
+	const bytes = Buffer.from(await picture.arrayBuffer())
+	assert.ok(bytes.length > 5000 && bytes[0] === 0xff && bytes[1] === 0xd8) // a real JPEG
+	// an image nobody has uploaded falls back to the same picture, and paths cannot climb out of the folder
+	const missing = Buffer.from(await (await fetch(GAME + '/svc/img/never-uploaded.png')).arrayBuffer())
+	assert.equal(missing.length, bytes.length)
+	assert.equal((await fetch(GAME + '/svc/img/..%2F..%2Fpackage.json')).headers.get('content-type'), 'image/jpeg')
+})
+
+test('the panel lists rooms, edits them, messages players, announces, and takes Photon ids it never shows back', async () => {
+	const list = (await panel('GET', '/rooms')).body.rooms
+	const rec = list.find((r) => r.name === 'RecCenter')
+	assert.equal(rec.official, true)
+	assert.equal((await panel('PATCH', '/rooms/' + rec.id, { name: 'Renamed' })).status, 400)
+	assert.equal((await panel('PATCH', '/rooms/' + rec.id, { description: 'hello there' })).status, 200)
+	assert.equal((await panel('GET', '/rooms/' + rec.id)).body.room.Description, 'hello there')
+	assert.equal((await panel('POST', '/players/6/message', { message: 'hi from the panel' })).status, 200)
+	assert.equal((await panel('POST', '/broadcast', { message: 'server restarting soon' })).status, 200)
+	assert.equal((await panel('PUT', '/photon', { realtimeAppId: 'not-an-id' })).status, 400)
+	assert.equal((await panel('PUT', '/photon', { realtimeAppId: '00000000-0000-4000-8000-000000000001', region: 'eu' })).status, 200)
+	const server = (await panel('GET', '/state')).body.server
+	assert.equal(server.photon.realtime, true)
+	assert.equal(server.photon.region, 'eu')
+	assert.ok(!JSON.stringify(server).includes('00000000-0000-4000-8000-000000000001'))
+	const info = await (await fetch(GAME + '/svc/match/player/connection-info', { headers: { authorization: 'Bearer ' + accessToken } })).json()
+	assert.equal(info.value.photonRealtimeAppId, '00000000-0000-4000-8000-000000000001') // the game does get it
 })
 
 test('a request nothing answers is a 404 and lands in the unanswered list', async () => {

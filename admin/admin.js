@@ -238,6 +238,8 @@ const ui = {
   signInError: "", loginError: "", passwordError: "", settingsError: "",
   newLogin: null,                                   // { username, password }: a one-time password to hand over
   player: null, playerError: "",                    // the player open for editing (GET /players/:id)
+  createError: "",
+  rooms: null, room: null, roomSearch: "", roomFilter: "all",   // the rooms list and the room open for editing
   busy: false,
 };
 
@@ -245,6 +247,7 @@ const pages = {
   overview: { title: "Overview", render: overviewPage },
   whitelist: { title: "Whitelist", render: whitelistPage, needs: "whitelist", count: () => state.whitelist.length },
   players: { title: "Players", render: playersPage, count: () => state.players.length },
+  rooms: { title: "Rooms", render: roomsPage, needs: "rooms" },
   audit: { title: "Audit log", render: auditPage, needs: "audit" },
   server: { title: "Server", render: serverPage, needs: "server", count: () => state.server.unanswered.length || null },
   logins: { title: "Panel logins", render: loginsPage, count: () => state.logins.length },
@@ -267,6 +270,13 @@ function currentPlayerId() {
 
 // Loads whatever the current address needs beyond the shared state.
 async function loadRoute() {
+  const [key, sub] = route();
+  if (key === "rooms" && can("rooms")) {
+    try {
+      ui.rooms = (await call("GET", "/rooms")).rooms;
+      ui.room = /^\d+$/.test(sub ?? "") ? await call("GET", "/rooms/" + sub) : null;
+    } catch (err) { ui.room = null; toast(err.message); }
+  } else ui.room = null;
   const id = currentPlayerId();
   if (id === null) { ui.player = null; return; }
   if (ui.player?.account === id) return;
@@ -445,7 +455,7 @@ function whitelistPage() {
     </table></div>`
     : state.whitelist.length
       ? `<div class="empty"><strong>No match for "${esc(ui.search)}"</strong>Search looks at names and Steam IDs.</div>`
-      : `<div class="empty"><strong>Nobody's on the whitelist yet</strong>Add your own Steam ID first, or you won't be able to log in to the game yourself.</div>`;
+      : `<div class="empty"><strong>Nobody's on the whitelist yet</strong>${on ? "Add your own Steam ID first, or you won't be able to log in to the game yourself." : "It isn't being used right now. Add people here before you switch it on, starting with yourself."}</div>`;
 
   return `
     <header class="band">
@@ -454,7 +464,7 @@ function whitelistPage() {
       <h1>Whitelist</h1>
       <p class="lede">${on
         ? "Only the Steam accounts on this list can log in to Blueprint."
-        : "The whitelist is off, so anyone with the Blueprint patch can log in."}</p>
+        : "The whitelist is off: anyone who has the Blueprint patch and your server's address can log in, and gets an account made automatically. Turn it on to let in only the Steam accounts listed here."}</p>
       <form class="add-form" data-form="add" novalidate>
         <div class="field">
           <label for="steam">Steam ID or profile link</label>
@@ -501,7 +511,24 @@ function playersPage() {
       ${markPattern}
       ${bandArt}
       <h1>Players</h1>
-      <p class="lede">Everyone with a Blueprint account. ${editable ? "Open a player to change anything about them." : "Your login can look but not change anything here."}</p>
+      <p class="lede">Everyone with a Blueprint account. The game makes one by itself the first time a Steam account logs in${state.settings.whitelistOn ? " and is on the whitelist" : ""}. ${editable ? "Open a player to change anything about them." : "Your login can look but not change anything here."}</p>
+      ${editable ? `
+      <form class="add-form add-form-4" data-form="create-player" novalidate>
+        <div class="field">
+          <label for="np-username">Username</label>
+          <input class="input" id="np-username" name="username" maxlength="25" autocomplete="off" spellcheck="false" ${ui.createError ? 'aria-invalid="true" aria-describedby="np-msg"' : ""}>
+        </div>
+        <div class="field">
+          <label for="np-steam">Steam ID, if someone will log in as it</label>
+          <input class="input" id="np-steam" name="steamId" autocomplete="off" spellcheck="false" placeholder="Optional">
+        </div>
+        <div class="field">
+          <label for="np-role">Role</label>
+          <select class="select select-tall" id="np-role" name="role">${GAME_ROLES.slice().reverse().map((r) => `<option>${r}</option>`).join("")}</select>
+        </div>
+        <button class="btn btn-primary" type="submit">Create account</button>
+        <p class="form-msg" id="np-msg" role="alert">${esc(ui.createError)}</p>
+      </form>` : ""}
     </header>
     <section class="section">
       <div class="panel"><table class="table">
@@ -561,8 +588,12 @@ function playerPage(p) {
             <input class="input" id="p-username" name="username" maxlength="25" autocomplete="off" spellcheck="false" value="${esc(p.username)}" ${fixed}></div>
           <div class="field"><label for="p-bio">Bio</label>
             <textarea class="input area" id="p-bio" name="bio" maxlength="1000" rows="4" ${off}>${esc(p.bio)}</textarea></div>
-          <div class="field"><label for="p-image">Profile image name</label>
-            <input class="input" id="p-image" name="profileImage" autocomplete="off" spellcheck="false" value="${esc(p.profileImage)}" ${off}></div>
+          <div class="field"><label for="p-image">Profile picture</label>
+            <span class="pfp-row">
+              <img class="pfp" src="../svc/img/${encodeURIComponent(p.profileImage)}" alt="" width="56" height="56">
+              <input class="input" id="p-image" name="profileImage" autocomplete="off" spellcheck="false" value="${esc(p.profileImage)}" ${off}>
+            </span>
+            <span class="hint">The name of the image the game shows for them. Until they set their own it is the Blueprint logo.</span></div>
         </fieldset>
 
         <fieldset class="panel edit">
@@ -581,6 +612,9 @@ function playerPage(p) {
             <input class="input" id="p-steam" name="steamId" autocomplete="off" spellcheck="false" placeholder="${p.builtIn ? "None" : "7656119..."}" value="${esc(p.steamId)}" ${fixed}>
             <span class="hint">The Steam account that logs in as this player. Changing it hands the account to a different person.</span></div>
           ${p.builtIn ? "" : `
+          <div class="field"><label for="p-password">Game password: ${p.hasPassword ? "one is set" : "none set"}</label>
+            <input class="input" id="p-password" name="password" type="password" autocomplete="new-password" placeholder="${p.hasPassword ? "Type a new one to replace it" : "Type one to set it"}" ${off}>
+            <span class="hint">Stored as a hash, so nobody can read it back, including you. ${p.hasPassword && editable ? `<button class="link" type="button" data-action="player-clear-password" data-id="${p.account}">Remove their password</button>` : "They can also set it themselves in the game."}</span></div>
           <div class="switch-row">
             <button class="switch" type="button" role="switch" aria-checked="${p.banned}" aria-labelledby="p-ban-label" data-action="player-ban-toggle" ${off}></button>
             <span id="p-ban-label">Banned</span>
@@ -609,6 +643,13 @@ function playerPage(p) {
 
     ${editable && !p.builtIn ? `
     <section class="section">
+      <div class="section-head"><div><h2>Send a message</h2><p>It arrives in their in-game messages from Coach, and pops up right away if they're playing.</p></div></div>
+      <form class="add-form" data-form="player-message" data-id="${p.account}" novalidate>
+        <div class="field"><label for="pm-text">Message</label><input class="input" id="pm-text" name="message" maxlength="500" autocomplete="off"></div>
+        <button class="btn btn-primary" type="submit">Send</button>
+      </form>
+    </section>
+    <section class="section">
       <div class="section-head"><div><h2>Remove access</h2></div></div>
       <div class="panel settings">
         <div class="setting">
@@ -626,6 +667,91 @@ function playerPage(p) {
         </form>
       </div>
     </section>` : ""}`;
+}
+
+const VISIBILITY = { 0: "Private", 1: "Public", 2: "Unlisted" };
+
+function roomsPage() {
+  const list = ui.rooms ?? [];
+  const query = ui.roomSearch.trim().toLowerCase();
+  const shown = list.filter((r) => (ui.roomFilter === "all" || (ui.roomFilter === "official" ? r.official : ui.roomFilter === "dorms" ? r.isDorm && !r.official : !r.official && !r.isDorm))
+    && (!query || r.name.toLowerCase().includes(query) || r.creator.toLowerCase().includes(query)));
+  const live = list.filter((r) => r.instances.some((i) => i.players.length));
+  const filters = [["all", "Everything"], ["official", "Official"], ["dorms", "Dorms"], ["player", "Player rooms"]];
+  return `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Rooms</h1>
+      <p class="lede">Every room on the server: the official ones, and each player's dorm. Open one to change it or roll back what was built in it.</p>
+      <dl class="facts">
+        <div><dt>Rooms</dt><dd>${list.length}</dd></div>
+        <div><dt>With people in now</dt><dd>${live.length}</dd></div>
+        <div><dt>Dorms</dt><dd>${list.filter((r) => r.isDorm && !r.official).length}</dd></div>
+      </dl>
+    </header>
+    <section class="section">
+      <div class="section-head">
+        <div class="chips" role="group" aria-label="Show">
+          ${filters.map(([key, label]) => `<button class="chip" type="button" aria-pressed="${ui.roomFilter === key}" data-action="room-filter" data-id="${key}">${label}</button>`).join("")}
+        </div>
+        <input class="input" type="search" placeholder="Search rooms or creators" aria-label="Search rooms" value="${esc(ui.roomSearch)}" data-input="room-search">
+      </div>
+      ${shown.length ? `<div class="panel"><table class="table">
+        <thead><tr><th>Room</th><th>Made by</th><th>Visibility</th><th>Visits</th><th>In it now</th></tr></thead>
+        <tbody>${shown.map((r) => {
+          const people = r.instances.flatMap((i) => i.players);
+          return `<tr>
+            <td><span class="person">${avatar(r.name.replace(/^@/, ""))}<span><a class="person-name person-link" href="#/rooms/${r.id}">${esc(r.name)}</a><span class="secondary">${r.official ? (r.isDorm ? "The template every dorm is made from" : "Official") : r.isDorm ? "Dorm" : "Player room"}, room ${r.id}</span></span></span></td>
+            <td data-label="Made by">${esc(r.creator)}</td>
+            <td data-label="Visibility">${VISIBILITY[r.accessibility] ?? r.accessibility}</td>
+            <td data-label="Visits">${r.visits}</td>
+            <td data-label="In it now">${people.length ? `<span class="dot on"></span>${people.map(esc).join(", ")}` : `<span class="secondary">Nobody</span>`}</td>
+          </tr>`;
+        }).join("")}</tbody>
+      </table></div>` : `<div class="empty"><strong>No rooms match</strong>Try a different filter or search.</div>`}
+    </section>`;
+}
+
+function roomPage(detail) {
+  const r = detail.room, official = r.CreatorAccountId === 1;
+  return `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <a class="link back" href="#/rooms">All rooms</a>
+      <h1>${esc(r.Name)}</h1>
+      <p class="lede">Room ${r.RoomId}${official ? (r.IsDorm ? ", the template every player's dorm is made from" : ", an official room") : r.IsDorm ? ", a dorm" : ""}. ${VISIBILITY[r.Accessibility] ?? ""}.</p>
+    </header>
+    <form class="section" data-form="room" data-id="${r.RoomId}" novalidate>
+      <div class="edit-grid">
+        <fieldset class="panel edit">
+          <legend>Details</legend>
+          <div class="field"><label for="r-name">Name</label>
+            <input class="input" id="r-name" name="name" maxlength="50" value="${esc(r.Name)}" ${official ? "disabled" : ""}>
+            ${official ? '<span class="hint">The game finds official rooms by name, so it stays as it is.</span>' : ""}</div>
+          <div class="field"><label for="r-desc">Description</label>
+            <textarea class="input area" id="r-desc" name="description" rows="3" maxlength="500">${esc(r.Description ?? "")}</textarea></div>
+          <div class="field"><label for="r-vis">Visibility</label>
+            <select class="select select-tall" id="r-vis" name="accessibility">${Object.entries(VISIBILITY).map(([k, v]) => `<option value="${k}" ${Number(k) === r.Accessibility ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+        </fieldset>
+        <fieldset class="panel edit">
+          <legend>Inside</legend>
+          ${(r.SubRooms ?? []).map((s) => {
+            const saves = detail.saves[s.SubRoomId] ?? [];
+            const current = s.CurrentSave?.SubRoomDataSaveId;
+            return `<div class="subroom">
+              <strong>${esc(s.Name || "Main")}</strong> <span class="secondary">subroom ${s.SubRoomId}</span>
+              <p class="hint">${s.CurrentSave?.DataBlob ? "Built in and saved " + ago(t(s.CurrentSave.CreatedAt)) + "." : "Nothing saved: it loads as the empty room."}</p>
+              ${saves.length ? `<ul class="log saves">${saves.slice(0, 8).map((v) => `<li><span>${v.SubRoomDataSaveId === current ? '<span class="pill ok">Live</span> ' : ""}Save ${v.SubRoomDataSaveId}${v.Description ? ": " + esc(v.Description) : ""}</span><time>${ago(t(v.CreatedAt))}</time>
+                ${v.SubRoomDataSaveId === current ? "<span></span>" : `<button class="btn btn-quiet" type="button" data-action="room-restore" data-id="${r.RoomId}" data-sub="${s.SubRoomId}" data-save="${v.SubRoomDataSaveId}">Make live</button>`}</li>`).join("")}</ul>` : ""}
+              ${s.CurrentSave ? `<button class="btn btn-danger" type="button" data-action="room-clear" data-id="${r.RoomId}" data-sub="${s.SubRoomId}">Clear what's built</button>` : ""}
+            </div>`;
+          }).join("")}
+        </fieldset>
+      </div>
+      <div class="edit-actions"><button class="btn btn-primary" type="submit">Save changes</button></div>
+    </form>`;
 }
 
 function loginsPage() {
@@ -715,6 +841,14 @@ function serverPage() {
     </header>
 
     <section class="section">
+      <div class="section-head"><div><h2>Announce to everyone online</h2><p>${s.hubConnected} ${s.hubConnected === 1 ? "game is" : "games are"} connected right now. It shows as a message from Coach, and nobody offline will see it.</p></div></div>
+      <form class="add-form" data-form="broadcast" novalidate>
+        <div class="field"><label for="bc-text">Announcement</label><input class="input" id="bc-text" name="message" maxlength="500" autocomplete="off" placeholder="Server restarting in 5 minutes"></div>
+        <button class="btn btn-primary" type="submit">Announce</button>
+      </form>
+    </section>
+
+    <section class="section">
       <div class="section-head"><div><h2>Settings</h2>${owner ? "" : "<p>Only the owner can change these.</p>"}</div></div>
       <div class="panel settings">
         <div class="setting">
@@ -724,7 +858,7 @@ function serverPage() {
         </div>
         <form class="setting" data-form="owner-steam" novalidate>
           <div><strong>Owner's Steam account</strong>
-            <p>This Steam account gets game account 2 the first time it logs in, with developer powers. Set it before your first login.</p>
+            <p>The Steam account that is made a Developer when its game account is created. Leave it empty and that goes to whoever gets account 2, the first player account ever made.</p>
             <p class="form-msg" role="alert">${esc(ui.settingsError)}</p></div>
           <span class="setting-field">
             <input class="input" name="steam" autocomplete="off" spellcheck="false" placeholder="7656119..." aria-label="Owner's Steam ID" value="${esc(state.settings.ownerSteamId)}" ${owner ? "" : "disabled"}>
@@ -735,7 +869,14 @@ function serverPage() {
           <div><strong>Photon apps</strong>
             <p>${photonReady
               ? `Realtime and voice are set${s.photon.chat ? ", and chat" : " (chat isn't)"}, region ${esc(s.photon.region)}.`
-              : "Rooms, voice and chat run on Photon. Until the app ids are set, every room loads offline."} They are credentials, so they live in <code>data/config.json</code> on the server and are never shown here.</p></div>
+              : "Rooms, voice and chat run on Photon. Until the app ids are set, every room loads offline."} They are credentials: they're saved in <code>data/config.json</code> on the server and never shown here again. Leave a box empty to keep what's there.</p>
+            ${owner ? `<form class="photon-form" data-form="photon" novalidate>
+              <input class="input" name="realtimeAppId" autocomplete="off" spellcheck="false" placeholder="Realtime app id${s.photon.realtime ? " (set)" : ""}" aria-label="Photon Realtime app id">
+              <input class="input" name="voiceAppId" autocomplete="off" spellcheck="false" placeholder="Voice app id${s.photon.voice ? " (set)" : ""}" aria-label="Photon Voice app id">
+              <input class="input" name="chatAppId" autocomplete="off" spellcheck="false" placeholder="Chat app id${s.photon.chat ? " (set)" : ""}" aria-label="Photon Chat app id">
+              <input class="input" name="region" autocomplete="off" spellcheck="false" placeholder="Region (${esc(s.photon.region)})" aria-label="Photon region">
+              <button class="btn btn-quiet" type="submit">Save Photon apps</button>
+            </form>` : ""}</div>
           <span class="pill ${photonReady ? "ok" : ""}">${photonReady ? "Set" : "Not set"}</span>
         </div>
         <div class="setting">
@@ -777,7 +918,7 @@ function auditRow(a, when, withAction) {
 }
 
 function auditPage() {
-  const filters = [["all", "Everything"], ["login", "Logins"], ["denied", "Turned away"], ["admin", "Admin changes"]];
+  const filters = [["all", "Everything"], ["login", "Logins"], ["denied", "Turned away"], ["account", "Accounts"], ["admin", "Admin changes"]];
   const rows = state.audit.filter((a) => ui.filter === "all" || a.kind === ui.filter);
   let lastDay = "", list = "";
   for (const a of rows) {
@@ -791,7 +932,7 @@ function auditPage() {
       ${markPattern}
       ${bandArt}
       <h1>Audit log</h1>
-      <p class="lede">Every login, everyone who was turned away, and every change made from this panel.</p>
+      <p class="lede">Every login, everyone who was turned away, every account made or password set in the game, and every change made from this panel.</p>
     </header>
     <section class="section">
       <div class="chips" role="group" aria-label="Show">
@@ -819,9 +960,12 @@ function render(focusSelector) {
   }
   const key = currentPage();
   const player = key === "players" && ui.player && currentPlayerId() === ui.player.account ? ui.player : null;
-  const showing = player ? "player-" + player.account : key;
-  $app.innerHTML = shell(key, player ? playerPage(player) : pages[key].render(), showing !== shownPage);
+  const room = key === "rooms" && ui.room ? ui.room : null;
+  const showing = player ? "player-" + player.account : room ? "room-" + room.room.RoomId : key;
+  const changed = showing !== shownPage;
+  $app.innerHTML = shell(key, player ? playerPage(player) : room ? roomPage(room) : pages[key].render(), changed);
   shownPage = showing;
+  if (changed) window.scrollTo(0, 0);   // a new page opens at its top, not wherever the last one was scrolled to
   ui.flash = null;
   document.title = `${pages[key].title} | Blueprint admin`;
   if (focusSelector) {
@@ -939,6 +1083,7 @@ document.addEventListener("submit", (event) => {
       if (form[name] && !form[name].disabled) body[name] = form[name].value;
     }
     for (const name of ["level", "xp"]) if (form[name] && !form[name].disabled) body[name] = Number(form[name].value);
+    if (form.password && !form.password.disabled && form.password.value) body.password = form.password.value;
     body.banned = form.querySelector('[data-action="player-ban-toggle"]')?.getAttribute("aria-checked") === "true";
     if (!form.querySelector('[data-action="player-ban-toggle"]')) delete body.banned;
     try {
@@ -963,11 +1108,54 @@ document.addEventListener("submit", (event) => {
       .catch((err) => { ui.playerError = err.message; showPlayerError(form); })
       .finally(() => { ui.busy = false; });
   }
+  if (kind === "create-player") {
+    const body = { username: form.username.value.trim(), steamId: form.steamId.value.trim(), role: form.role.value };
+    ui.busy = true;
+    return call("POST", "/players", body)
+      .then(async (made) => {
+        ui.createError = "";
+        await refresh();
+        location.hash = "#/players/" + made.account;   // straight to the new account, to fill in the rest
+        toast(`Created ${made.username}, account ${made.account}`);
+      })
+      .catch((err) => {
+        ui.createError = err.message; render("#np-username");
+        const again = document.querySelector('[data-form="create-player"]');
+        again.username.value = body.username; again.steamId.value = body.steamId; again.role.value = body.role;
+      })
+      .finally(() => { ui.busy = false; });
+  }
   if (kind === "player-delete") {
     const id = form.dataset.id, name = ui.player?.username;
     ui.busy = true;
     return call("DELETE", "/players/" + id, { confirm: form.confirm.value })
       .then(async () => { ui.player = null; await refresh(); location.hash = "#/players"; render(); toast(`Deleted ${name}'s account`); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "player-message" || kind === "broadcast") {
+    const text = form.message.value.trim();
+    if (!text) return toast("Type a message first.");
+    ui.busy = true;
+    const path = kind === "broadcast" ? "/broadcast" : "/players/" + form.dataset.id + "/message";
+    return call("POST", path, { message: text })
+      .then((r) => { form.message.value = ""; toast(kind === "broadcast" ? `Announced to ${r.sent} ${r.sent === 1 ? "game" : "games"}` : "Message sent"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "photon") {
+    const body = {};
+    for (const name of ["realtimeAppId", "voiceAppId", "chatAppId", "region"]) if (form[name].value.trim()) body[name] = form[name].value.trim();
+    if (!Object.keys(body).length) return toast("Nothing typed, so nothing changed.");
+    return act(() => call("PUT", "/photon", body), { done: "Photon apps saved. Games pick them up on their next room join." });
+  }
+  if (kind === "room") {
+    const id = form.dataset.id;
+    const body = { description: form.description.value, accessibility: Number(form.accessibility.value) };
+    if (!form.name.disabled) body.name = form.name.value;
+    ui.busy = true;
+    return call("PATCH", "/rooms/" + id, body)
+      .then(async (r) => { ui.room = null; await loadRoute(); render(); toast(r.changed.length ? "Room saved" : "Nothing was changed"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
@@ -1038,8 +1226,25 @@ document.addEventListener("click", (event) => {
       done: player.banned ? `Unbanned ${player.name}` : `Banned ${player.name}. They can't log in any more.`,
     });
   }
+  if (action === "room-filter") { ui.roomFilter = id; return render(`[data-action="room-filter"][data-id="${id}"]`); }
+  if (action === "room-restore" || action === "room-clear") {
+    const sub = el.dataset.sub;
+    const path = "/rooms/" + id + "/subrooms/" + sub + (action === "room-restore" ? "/restore" : "/clear");
+    ui.busy = true;
+    return call("POST", path, action === "room-restore" ? { saveId: Number(el.dataset.save) } : {})
+      .then(async () => { ui.room = null; await loadRoute(); render(); toast(action === "room-restore" ? "That save is live now. It loads next time the room opens." : "Cleared. The room loads empty next time it opens."); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
   if (action === "player-ban-toggle") {   // part of the form: saved with everything else
     return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
+  }
+  if (action === "player-clear-password") {
+    ui.busy = true;
+    return call("PATCH", "/players/" + id, { clearPassword: true })
+      .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); toast("Password removed. They log in by Steam account only now."); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
   }
   if (action === "player-discard") { ui.player = null; ui.playerError = ""; return loadRoute().then(() => render()); }
   if (action === "player-signout") {
@@ -1073,6 +1278,7 @@ document.addEventListener("click", (event) => {
 document.addEventListener("input", (event) => {
   const el = event.target;
   if (el.dataset.input === "search") { ui.search = el.value; render('[data-input="search"]'); }
+  if (el.dataset.input === "room-search") { ui.roomSearch = el.value; render('[data-input="room-search"]'); }
   if (el.id === "steam") ui.draftId = el.value;
   if (el.id === "nick") ui.draftName = el.value;
 });
@@ -1089,7 +1295,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("hashchange", async () => {
-  ui.formError = ""; ui.loginError = ""; ui.passwordError = ""; ui.settingsError = ""; ui.playerError = "";
+  ui.formError = ""; ui.loginError = ""; ui.passwordError = ""; ui.settingsError = ""; ui.playerError = ""; ui.createError = "";
   if (screen !== "app") return;
   await loadRoute();
   render(ui.renaming ? ".rename .input" : undefined);
@@ -1098,10 +1304,10 @@ window.addEventListener("hashchange", async () => {
 // Keep the page current (who's online, new logins, what the game asked for) without getting in the
 // way: never redraw while someone is typing, choosing or holding a one-time password on screen.
 setInterval(async () => {
-  if (screen !== "app" || ui.busy || document.hidden || ui.renaming || ui.newLogin || ui.player) return;
+  if (screen !== "app" || ui.busy || document.hidden || ui.renaming || ui.newLogin || ui.player || ui.room) return;
   const active = document.activeElement;
   if (active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) return;
-  try { await refresh(); render(); } catch { /* the next tick will try again */ }
+  try { await refresh(); if (route()[0] === "rooms") await loadRoute(); render(); } catch { /* the next tick will try again */ }
 }, 10000);
 
 (async function start() {

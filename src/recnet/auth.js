@@ -6,11 +6,14 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { Router } from 'express'
 import { audit } from '../audit.js'
-import { checkAccess, ensureAccountForSteam, getAccount, touchLogin } from '../accounts.js'
+import {
+	checkAccess, ensureAccountForSteam, getAccount, getAccountBySteamId, getAccountByUsername, hasPassword,
+	passwordMatches, setPassword, touchLogin,
+} from '../accounts.js'
 import { db, getSetting } from '../db.js'
 import { GAME_ROLES, TOKEN_SCOPE, TOKEN_TTL_SECONDS, issueAccessToken } from '../jwt.js'
 import { verifySteamTicket } from '../steam.js'
-import { baseUrl, field } from './common.js'
+import { baseUrl, field, requireAccount } from './common.js'
 
 export const auth = Router()
 
@@ -73,9 +76,9 @@ function tokenReply(req, res, account, version) {
 // The anticheat handshake. The client only needs well-formed base64 back; the patch answers the rest.
 auth.get('/eac/challenge', (_req, res) => res.type('text/plain').send('"AA=="'))
 
-// The login screen asks which accounts belong to this Steam id. A whitelisted Steam account that has
-// never logged in gets its game account made right here, so the client never has to walk through
-// account creation.
+// The login screen asks which accounts belong to this Steam id. An empty list is what sends the
+// game to its "create account" screen, where the player picks a password; the account itself is made
+// by the create_account grant below.
 auth.get('/cachedlogin/forplatformid/:platform/:id', (req, res) => {
 	const steamId = req.params.id
 	if (Number(req.params.platform) !== STEAM || !STEAM_ID.test(steamId)) return res.json([])
@@ -84,7 +87,8 @@ auth.get('/cachedlogin/forplatformid/:platform/:id', (req, res) => {
 		deny(steamId, access.reason)
 		return res.json([])
 	}
-	const account = ensureAccountForSteam(steamId)
+	const account = getAccountBySteamId(steamId)
+	if (!account) return res.json([])
 	res.json([
 		{
 			platform: STEAM,
@@ -132,8 +136,30 @@ auth.post('/connect/token', (req, res) => {
 		return tokenReply(req, res, account, version)
 	}
 
-	// Every other grant (cached_login, create_account, password) comes down to the same question here:
-	// which Steam account is this, and is it allowed in.
+	// Logging in with a username (or account id) and password instead of by Steam account.
+	if (grant !== 'cached_login' && grant !== 'create_account') {
+		const username = field(req, 'username').trim()
+		const postedId = Number(field(req, 'account_id'))
+		const account = username ? getAccountByUsername(username) : Number.isSafeInteger(postedId) ? getAccount(postedId) : null
+		// one answer for "no such account", "no password set" and "wrong password", so none of them can be probed
+		if (!account || !passwordMatches(account, field(req, 'password'))) {
+			return refused(res, "That username and password don't match.")
+		}
+		if (account.banned) return refused(res, NOT_ALLOWED.banned)
+		if (account.steam_id) {
+			const access = checkAccess(account.steam_id)
+			if (!access.allowed) {
+				deny(account.steam_id, access.reason)
+				return refused(res, NOT_ALLOWED[access.reason])
+			}
+		}
+		touchLogin(account.id)
+		audit('login', 'logged in with their password', { actor: account.username, steamId: account.steam_id, accountId: account.id, data: { version, grant } })
+		return tokenReply(req, res, getAccount(account.id), version)
+	}
+
+	// cached_login and create_account come down to the same question: which Steam account is this,
+	// and is it allowed in.
 	const claimed = field(req, 'platform_id')
 	const ticket = verifySteamTicket(field(req, 'platform_auth'))
 	let steamId
@@ -154,7 +180,20 @@ auth.post('/connect/token', (req, res) => {
 		return refused(res, NOT_ALLOWED[access.reason])
 	}
 
+	const isNew = !getAccountBySteamId(steamId)
 	const account = ensureAccountForSteam(steamId)
+	// The password typed on the game's create-account screen. Only ever set here for an account that
+	// has none: this grant must not be a way to overwrite somebody's password.
+	const password = field(req, 'password')
+	if (grant === 'create_account' && password !== '' && !hasPassword(account)) {
+		if (password.length > 200) return refused(res, 'That password is too long.')
+		setPassword(account.id, password)
+	}
+	if (isNew) {
+		audit('account', 'account ' + account.username + ' (account ' + account.id + ') was created by the game' + (password !== '' ? ', with a password' : ''), {
+			actor: account.username, steamId, accountId: account.id,
+		})
+	}
 	touchLogin(account.id)
 	audit('login', ticket.ok ? 'logged in' : 'logged in (Steam ticket not checked: ' + ticket.reason + ')', {
 		actor: account.username,
@@ -163,6 +202,22 @@ auth.post('/connect/token', (req, res) => {
 		data: { verified: ticket.ok, version, grant, device: field(req, 'device_class') },
 	})
 	tokenReply(req, res, getAccount(account.id), version)
+})
+
+// Setting or changing your own password from inside the game. The first time, there is no old one.
+auth.post('/account/me/changepassword', requireAccount, (req, res) => {
+	const account = getAccount(req.accountId)
+	if (!account) return res.status(404).end()
+	const oldPassword = field(req, 'oldPassword')
+	const newPassword = field(req, 'newPassword')
+	if (newPassword === '') return res.status(400).json({ success: false, error: 'You must enter a new password.' })
+	if (newPassword.length > 200) return res.status(400).json({ success: false, error: 'That password is too long.' })
+	if (hasPassword(account) && !passwordMatches(account, oldPassword)) {
+		return res.status(400).json({ success: false, error: 'Your old password is incorrect.' })
+	}
+	setPassword(account.id, newPassword)
+	audit('account', (hasPassword(account) ? 'changed' : 'set') + ' their game password', { actor: account.username, accountId: account.id })
+	res.json({ success: true })
 })
 
 // Bare JSON booleans, as the client expects.

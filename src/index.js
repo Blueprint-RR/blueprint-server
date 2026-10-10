@@ -18,6 +18,13 @@ import { accounts } from './recnet/accounts.js'
 import { api } from './recnet/api.js'
 import { auth } from './recnet/auth.js'
 import { econ } from './recnet/econ.js'
+import { img } from './recnet/img.js'
+import { apiExtras, econExtras } from './recnet/extras.js'
+import { cdn, playerSettings, storage } from './recnet/files.js'
+import { match } from './recnet/match.js'
+import { attachHub, notify } from './recnet/notify.js'
+import { rooms } from './recnet/rooms.js'
+import { social } from './recnet/social.js'
 import { nameServer } from './recnet/ns.js'
 import { certificate } from './tls.js'
 
@@ -69,8 +76,15 @@ app.use('/svc', (req, _res, next) => {
 app.get('/', nameServer)
 app.use('/svc/auth', auth)
 app.use('/svc/accounts', accounts)
-app.use('/svc/api', api)
-app.use('/svc/econ', econ)
+app.use('/svc/api', api, social, apiExtras, playerSettings)
+app.use('/svc/econ', econ, econExtras)
+app.use('/svc/img', img)
+app.use('/svc/playersettings', playerSettings)
+app.use('/svc/match', match)
+app.use('/svc/rooms', rooms)
+app.use('/svc/notify', notify)
+app.use('/svc/storage', storage)
+app.use('/svc/cdn', cdn)
 
 // Nothing above answered. Say so in the log (and in the panel's list of unanswered requests): that
 // list is how the next endpoint to build gets chosen.
@@ -87,6 +101,7 @@ app.use((err, req, res, _next) => {
 // ---- listening ----
 
 const secure = https.createServer(certificate(), app)
+attachHub(secure)
 const plain = http.createServer(app)
 
 const listener = net.createServer((socket) => {

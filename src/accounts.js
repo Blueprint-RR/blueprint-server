@@ -1,15 +1,16 @@
 // Game accounts and the whitelist that decides which Steam accounts get one.
 import { db, getSetting, now, transaction } from './db.js'
+import { checkPassword, hashPassword } from './passwords.js'
 
-// Account ids follow the convention on lunar's servers: Coach is 1, the owner is 2, everyone else
-// counts up from 3. Nothing may ever move an existing account to a different id.
+// Account ids simply count up: Coach is 1, and each new account takes the next number. So the first
+// player account ever created is 2, which on lunar's servers is his. Ids are never reused and nothing
+// may ever move an existing account to a different id.
 export const COACH_ID = 1
 export const OWNER_ID = 2
-const FIRST_PLAYER_ID = 3
 
 if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(COACH_ID)) {
 	db.prepare(
-		"INSERT INTO accounts (id, username, display_name, role, level, created_at) VALUES (?, 'Coach', 'Coach', 'Developer', 50, ?)"
+		"INSERT INTO accounts (id, username, display_name, role, level, created_at) VALUES (?, 'Coach', 'Coach', 'Developer', 99, ?)"
 	).run(COACH_ID, now())
 }
 
@@ -58,16 +59,57 @@ export function ensureAccountForSteam(steamId) {
 		const again = getAccountBySteamId(steamId)
 		if (again) return again
 		const entry = getWhitelistEntry(steamId)
-		const isOwner = getSetting('ownerSteamId') === steamId && !getAccount(OWNER_ID)
-		const next = db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS id FROM accounts').get().id
-		const id = isOwner ? OWNER_ID : Math.max(next, FIRST_PLAYER_ID)
-		const username = freeUsername(entry?.name)
+		const id = nextAccountId()
+		const owner = getSetting('ownerSteamId')
+		const isOwner = owner ? owner === steamId : id === OWNER_ID
+		const username = freeUsername(entry?.name || 'Player' + id)
 		db.prepare(
 			'INSERT INTO accounts (id, username, display_name, steam_id, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
 		).run(id, username, entry?.name?.trim() || username, steamId, isOwner ? 'Developer' : 'Player', now())
 		return getAccount(id)
 	})
 }
+
+/**
+ * The next account id. It counts up from the highest id ever handed out, kept in the settings table,
+ * so deleting the newest account does not give its number to someone else.
+ */
+function nextAccountId() {
+	const highest = db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM accounts').get().id
+	const row = db.prepare("SELECT value FROM settings WHERE key = 'lastAccountId'").get()
+	const id = Math.max(highest, row ? Number(JSON.parse(row.value)) : 0) + 1
+	db.prepare("INSERT INTO settings (key, value) VALUES ('lastAccountId', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+		.run(JSON.stringify(id))
+	return id
+}
+
+/** An account made by hand from the admin panel. With no Steam id it is a built-in style account nobody logs in to. */
+export function createAccount({ username, displayName, steamId, role }) {
+	return transaction(() => {
+		const id = nextAccountId()
+		db.prepare(
+			'INSERT INTO accounts (id, username, display_name, steam_id, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+		).run(id, username, displayName || username, steamId || null, role || 'Player', now())
+		return getAccount(id)
+	})
+}
+
+// ---- passwords ----
+
+export const hasPassword = (account) => !!account?.password_hash
+
+/** Hashes the password and stores the hash. The password itself is never written anywhere. */
+export function setPassword(accountId, password) {
+	db.prepare('UPDATE accounts SET password_hash = ? WHERE id = ?').run(hashPassword(password), accountId)
+}
+
+export function clearPassword(accountId) {
+	db.prepare('UPDATE accounts SET password_hash = NULL WHERE id = ?').run(accountId)
+}
+
+export const passwordMatches = (account, password) => hasPassword(account) && checkPassword(password, account.password_hash)
+
+export const getAccountByUsername = (username) => db.prepare('SELECT * FROM accounts WHERE username = ?').get(username) ?? null
 
 export function touchLogin(accountId) {
 	db.prepare('UPDATE accounts SET last_login_at = ? WHERE id = ?').run(now(), accountId)

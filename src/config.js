@@ -44,6 +44,20 @@ export const config = {
 	},
 }
 
+/**
+ * Saves the Photon apps to data/config.json and uses them straight away. Only the fields given are
+ * changed; the rest of the file is kept as it was.
+ */
+export function savePhoton({ realtimeAppId, voiceAppId, chatAppId, region }) {
+	const path = join(DATA_DIR, 'config.json')
+	const current = readJson(path)
+	if (realtimeAppId !== undefined) { current.photonRealtimeAppId = realtimeAppId; config.photon.realtimeAppId = realtimeAppId }
+	if (voiceAppId !== undefined) { current.photonVoiceAppId = voiceAppId; config.photon.voiceAppId = voiceAppId }
+	if (chatAppId !== undefined) { current.photonChatAppId = chatAppId; config.photon.chatAppId = chatAppId }
+	if (region !== undefined) { current.photonRegion = region; config.photon.region = region }
+	writeFileSync(path, JSON.stringify(current, null, 2) + '\n', { mode: 0o600 })
+}
+
 /** A catalog from static/, parsed. Some of them start with a byte-order mark, which JSON.parse rejects. */
 export function staticJson(name) {
 	return JSON.parse(readFileSync(join(ROOT, 'static', name), 'utf8').replace(/^\uFEFF/, ''))

@@ -45,7 +45,7 @@ body {
 ::selection { background: rgba(0, 153, 255, .45); color: #fff; }
 * { scrollbar-width: thin; scrollbar-color: #24306a transparent; }
 
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: inherit; }
 
@@ -205,6 +205,7 @@ a { color: inherit; }
   margin-top: 22px;
   max-width: 720px;
 }
+.add-form-4 { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, .7fr) auto; max-width: 900px; }
 .field { display: grid; gap: 6px; min-width: 0; }
 .field label { font-size: 13px; font-weight: 500; color: var(--muted); }
 
@@ -428,11 +429,23 @@ a.btn { text-decoration: none; }
 .area.code { font: 13px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; min-height: 220px; white-space: pre; overflow: auto; }
 input[type="number"].input { appearance: textfield; -moz-appearance: textfield; }
 
+.pfp-row { display: flex; align-items: center; gap: 12px; }
+.pfp { flex: none; width: 56px; height: 56px; border-radius: 14px; object-fit: cover; background: var(--ink-0); border: 1px solid var(--line); }
+.pfp-row .input { flex: 1; min-width: 0; }
+
 .edit-actions { display: flex; gap: 10px; margin-top: 18px; }
 .edit-actions .btn-quiet { height: 42px; }
 .form-msg-top { margin: 0 0 10px; }
 .form-msg-top:empty { display: none; }
 .setting-field .btn { flex: none; }
+
+/* rooms */
+.subroom { display: grid; gap: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.subroom:last-child { border-bottom: 0; padding-bottom: 0; }
+.subroom .btn-danger { justify-self: start; }
+.saves li { padding: 8px 2px; }
+.photon-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; max-width: 620px; }
+.photon-form .btn { justify-self: start; }
 
 /* a one-time password, shown once so it can be handed over */
 .handover {

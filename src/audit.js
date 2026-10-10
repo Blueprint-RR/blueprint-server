@@ -6,7 +6,7 @@ const insert = db.prepare(
 	'INSERT INTO audit (at, kind, actor, steam_id, account_id, text, data) VALUES (?, ?, ?, ?, ?, ?, ?)'
 )
 
-/** @param {'login'|'denied'|'admin'} kind */
+/** @param {'login'|'denied'|'admin'|'account'} kind  (account = something a player did to their own account) */
 export function audit(kind, text, { actor = null, steamId = null, accountId = null, data = {} } = {}) {
 	insert.run(now(), kind, actor, steamId, accountId, text, JSON.stringify(data))
 	say('audit', (kind + ': ' + (actor ?? steamId ?? '') + ' ' + text).trim())

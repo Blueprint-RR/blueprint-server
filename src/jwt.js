@@ -30,6 +30,9 @@ function sign(payload, key = signingKey()) {
 	return head + '.' + body + '.' + mac
 }
 
+/** Any claims, signed with the server's key. Used for the token Photon is handed. */
+export const signClaims = (payload) => sign(payload)
+
 /** The payload of a token we signed and that has not expired, or null. */
 export function verify(token, key = signingKey()) {
 	if (typeof token !== 'string') return null
