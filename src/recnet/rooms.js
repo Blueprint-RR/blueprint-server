@@ -590,6 +590,9 @@ export function permissionTable(role, overrides, { makerPenEverywhere = false } 
 			const own = out.find((p) => p.Permission === 'CAN_USE_MAKER_PEN' && p.Role === role)
 			if (own) own.Value = 'True'
 		}
+		// the caller's own row is marked set: a default (Override false) row reads to the game as "not set",
+		// and its own default for inventions is off, which greyed out Make Invention even for the creator
+		for (const p of out) if (p.Role === role) p.Override = true
 	} else {
 		const values = new Map()
 		for (const name of names) {

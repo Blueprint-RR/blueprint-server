@@ -38,20 +38,24 @@ function socketsFor(accountId) {
 	return [...sockets].filter((s) => s.ready && (s.accountId === accountId || s.subscriptions.has(accountId)))
 }
 
-function deliver(accountId, text, except = null) {
+function deliver(accountId, text, except = null, ownOnly = false) {
 	let delivered = 0
 	for (const s of socketsFor(accountId)) {
 		if (except !== null && s.accountId === except) continue
+		if (ownOnly && s.accountId !== accountId) continue
 		s.ws.send(invocation('Notification', [text]))
 		delivered++
 	}
 	return delivered
 }
 
-/** Tell one player something. Kept for later if they are not connected. */
+/**
+ * Tell one player something. Kept for later if they are not connected. Only their own game hears it:
+ * friends subscribed to them must not get their friend requests, invites, gifts and the like.
+ */
 export function notifyPlayer(accountId, type, data) {
 	const text = payload(type, data)
-	if (deliver(accountId, text) > 0) return
+	if (deliver(accountId, text, null, true) > 0) return
 	const list = queued.get(accountId) ?? []
 	list.push(text)
 	if (list.length > MAX_QUEUED) list.splice(0, list.length - MAX_QUEUED)
@@ -126,7 +130,6 @@ function onInvocation(socket, msg) {
 		const first = msg.arguments?.[0]
 		const list = Array.isArray(first) ? first : Array.isArray(first?.playerIds) ? first.playerIds : Array.isArray(first?.PlayerIds) ? first.PlayerIds : msg.arguments ?? []
 		socket.subscriptions = new Set(list.map(Number).filter(Number.isInteger))
-		for (const id of socket.subscriptions) flush(socket, id)
 		if (msg.invocationId) socket.ws.send(completion(msg.invocationId, null))
 	} else if (msg.target === 'GetSubscriptions') {
 		if (msg.invocationId) socket.ws.send(completion(msg.invocationId, [...socket.subscriptions]))

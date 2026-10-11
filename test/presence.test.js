@@ -45,3 +45,16 @@ test('the instance browser lists live public instances, and a private one only t
 	assert.deepEqual(Object.keys(row).sort(), ['CreatedAt', 'IsFull', 'PlayerIds', 'RoomId', 'RoomInstanceId', 'SubRoomId'])
 	assert.deepEqual(row.PlayerIds, [a.id])
 })
+
+test("a player's own notifications never reach friends who follow them", async () => {
+	const a = await player('76561190000000975')
+	const b = await player('76561190000000976')
+	const c = await player('76561190000000977')
+	c.hub('SubscribeToPlayers', [[a.id]]) // c follows a, the way the game follows friends
+	await wait()
+	c.notes.length = 0
+	await b.call('POST', '/svc/api/api/relationships/v2/sendfriendrequest?id=' + a.id)
+	await wait()
+	assert.ok(a.notes.some((n) => n.Id === '1'), 'a hears about the request')
+	assert.ok(!c.notes.some((n) => n.Id === '1' || n.Id === '2'), "c doesn't get a's friend request")
+})
