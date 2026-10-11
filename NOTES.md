@@ -69,6 +69,13 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   token issue, banned ones refused at /connect/token; uses the socket address, so behind a reverse proxy it would
   need the proxy's header trusted. Players tab search. Not done: store Plus prices, hardware bans (needs the patch
   to report hardware ids).
+- Rooms parity with RecFlare: room bans (room_bans, room_ban_history; GET/POST/DELETE bans, bulk, history,
+  isBanned both envelopes; banned players are kicked at once and refused by every matchmake path),
+  subroom permissions (subroom_permissions; photon_access_token now RecFlare's table: only managers build by
+  default, previously every visitor got delete-all), subroom move, exclude (staff), unityasset/baked bulk (none).
+  transaction() now nests. Devlocker adds virtual consumable stacks of 999 (ids from 1.9e9, never consumed).
+  Board: MOTD naming, first-frame thumbnails in the panel, YouTube import via yt-dlp (BLUEPRINT_YTDLP).
+  Typed durations (src/duration.js) for maintenance (empty = now) and bans (empty/zero refused).
 - Batch 1 (2026-10-10): src/recnet/moderation.js (instantKick, roomModKick, voteToKick, playerwarnings, verifyRole),
   match invites + /matchmake/invite/:id, emoji whitelist, charades, gifts/generate, friendOnlineStatus, voice config,
   commerce / platformnotifications / moderation services. Tests: test/moderation.test.js. 159 -> 134 missing.

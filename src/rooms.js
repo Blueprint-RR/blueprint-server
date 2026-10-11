@@ -533,3 +533,110 @@ export function editRoomTags(roomId, { toggle, autoTags = [], primaryGenre }) {
 		room.Tags = next
 	})
 }
+
+// ---- room bans ----
+// Ported from RecFlare's rooms-db (MIT, djdevin): one ban in force per room and player; when a ban ends
+// (lifted, or replaced after it ran out) it moves to the history.
+
+const banRow = (roomId, playerId) => db.prepare('SELECT * FROM room_bans WHERE room_id = ? AND player_id = ?').get(roomId, playerId)
+const inForce = (row) => !!row && (!row.expires_at || Date.parse(row.expires_at) > Date.now())
+
+export const toRoomBan = (r) => ({
+	RoomId: r.room_id, BannedPlayerId: r.player_id, BanMask: r.ban_mask, BannedByAccountId: r.banned_by,
+	CreatedAt: r.created_at, Reason: r.reason ?? null, ExpiresAt: r.expires_at ?? null,
+})
+
+export const isBannedFromRoom = (roomId, playerId) => inForce(banRow(roomId, playerId))
+
+function fileBanHistory(row, status, endedAt, unbannedBy = null) {
+	db.prepare(`INSERT INTO room_ban_history (room_id, player_id, ban_mask, banned_by, created_at, reason, expires_at, status, ended_at, unbanned_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.room_id, row.player_id, row.ban_mask, row.banned_by, row.created_at, row.reason, row.expires_at, status, endedAt, unbannedBy)
+}
+
+/** Bans a player from a room (for durationMinutes, or for good at 0). Re-banning amends the ban in force. */
+export function banFromRoom(roomId, playerId, byId, { reason = '', durationMinutes = 0, banMask = 0 } = {}) {
+	return transaction(() => {
+		const old = banRow(roomId, playerId)
+		if (old && !inForce(old)) fileBanHistory(old, 1, old.expires_at)
+		const at = now()
+		const expires = durationMinutes > 0 ? new Date(Date.now() + durationMinutes * 60_000).toISOString() : null
+		db.prepare(`INSERT INTO room_bans (room_id, player_id, ban_mask, banned_by, created_at, reason, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(room_id, player_id) DO UPDATE SET ban_mask = excluded.ban_mask, banned_by = excluded.banned_by, reason = excluded.reason,
+				expires_at = excluded.expires_at, created_at = CASE WHEN ? THEN room_bans.created_at ELSE excluded.created_at END`)
+			.run(roomId, playerId, banMask, byId, at, String(reason).trim().slice(0, 300) || null, expires, old && inForce(old) ? 1 : 0)
+		return toRoomBan(banRow(roomId, playerId))
+	})
+}
+
+/** Lifts a ban; the removed ban, or null when there was none. */
+export function unbanFromRoom(roomId, playerId, byId) {
+	return transaction(() => {
+		const row = banRow(roomId, playerId)
+		if (!row) return null
+		if (inForce(row)) fileBanHistory(row, 2, now(), byId)
+		else fileBanHistory(row, 1, row.expires_at)
+		db.prepare('DELETE FROM room_bans WHERE room_id = ? AND player_id = ?').run(roomId, playerId)
+		return inForce(row) ? toRoomBan(row) : null
+	})
+}
+
+/** The bans in force on a room, newest first. */
+export const roomBans = (roomId) =>
+	db.prepare('SELECT * FROM room_bans WHERE room_id = ? ORDER BY created_at DESC').all(roomId).filter(inForce).map(toRoomBan)
+
+/** A player's ban in force on a room (if any) and the ones that ended, newest first. */
+export function roomBanHistory(roomId, playerId) {
+	const row = banRow(roomId, playerId)
+	const record = (r, status, endedAt, unbannedBy) => ({
+		Status: status, UnbannedByAccountId: unbannedBy ?? null, EndedAt: endedAt ?? null, Reason: r.reason ?? null,
+		AccountId: r.player_id, BannedByAccountId: r.banned_by, StartedAt: r.created_at,
+	})
+	const previous = db.prepare('SELECT * FROM room_ban_history WHERE room_id = ? AND player_id = ? ORDER BY id DESC').all(roomId, playerId)
+		.map((r) => record(r, r.status, r.ended_at, r.unbanned_by))
+	if (row && !inForce(row)) previous.unshift(record(row, 1, row.expires_at))
+	return { active: inForce(row) ? record(row, 0, row.expires_at) : null, previous }
+}
+
+// ---- subroom permissions ----
+
+export const subRoomPermissions = (subRoomId) =>
+	db.prepare('SELECT permission, role, type, value FROM subroom_permissions WHERE sub_room_id = ? ORDER BY rowid').all(subRoomId)
+		.map((r) => ({ Permission: r.permission, Role: r.role, Type: r.type, Value: r.value, Override: true }))
+
+/** Stores the entries sent with Override true; an entry sent with Override false goes back to the default. */
+export function setSubRoomPermissions(subRoomId, permissions) {
+	transaction(() => {
+		for (const p of permissions) {
+			if (p.Override) {
+				db.prepare(`INSERT INTO subroom_permissions (sub_room_id, permission, role, type, value) VALUES (?, ?, ?, ?, ?)
+					ON CONFLICT(sub_room_id, permission, role) DO UPDATE SET type = excluded.type, value = excluded.value`).run(subRoomId, p.Permission, p.Role, p.Type, p.Value)
+			} else db.prepare('DELETE FROM subroom_permissions WHERE sub_room_id = ? AND permission = ? AND role = ?').run(subRoomId, p.Permission, p.Role)
+		}
+	})
+}
+
+/** A player's role in a room: Creator for its creator, else the highest role they hold, else None. */
+export function roleIn(room, accountId) {
+	if (!room) return ROLE.None
+	if (room.CreatorAccountId === accountId) return ROLE.Creator
+	return (room.Roles ?? []).filter((r) => r.AccountId === accountId).reduce((best, r) => Math.max(best, r.Role ?? 0), ROLE.None)
+}
+
+/** Moves a subroom (with its saves and permissions, which go by its id) to another room. Never a room's only one. */
+export function moveSubRoom(roomId, subRoomId, newRoomId) {
+	return transaction(() => {
+		const from = getRoomById(roomId)
+		const sub = from?.SubRooms.find((s) => s.SubRoomId === subRoomId)
+		if (!sub) return 'not_found'
+		if (from.SubRooms.length <= 1) return 'last_subroom'
+		if (!getRoomById(newRoomId)) return 'no_target'
+		let stored
+		editRoom(roomId, (r) => {
+			stored = r.SubRooms.find((s) => s.SubRoomId === subRoomId)
+			r.SubRooms = r.SubRooms.filter((s) => s.SubRoomId !== subRoomId)
+		})
+		editRoom(newRoomId, (r) => { r.SubRooms = [...(r.SubRooms ?? []), { ...stored, RoomId: newRoomId }] })
+		db.prepare('UPDATE subroom_saves SET room_id = ? WHERE sub_room_id = ?').run(newRoomId, subRoomId)
+		return getRoomById(roomId)
+	})
+}

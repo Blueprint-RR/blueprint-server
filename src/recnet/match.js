@@ -14,7 +14,7 @@ import { notifyPlayer, notifyPlayers } from './notify.js'
 import {
 	clearPresence, createInstance, getInstance, joinableInstance, onlineAccountIds, ownedInstance, playersIn, presenceOf, touchPresence,
 } from '../presence.js'
-import { ACCESSIBILITY, ROLE, findRoom, getOrCreateDorm, recordVisit } from '../rooms.js'
+import { ACCESSIBILITY, ROLE, findRoom, getOrCreateDorm, isBannedFromRoom, recordVisit } from '../rooms.js'
 import { field, idList, optionalAccount, requireAccount } from './common.js'
 import { getClub, isClubMember, publicClubhouses } from './clubs.js'
 import { getEvent, responseOf } from './events.js'
@@ -291,6 +291,7 @@ function matchmakeRoom(req, res) {
 	}
 	const room = findRoom(key)
 	if (!room) return matchmakeResult(req, res, ERROR.NoSuchRoom, null)
+	if (isBannedFromRoom(room.RoomId, req.accountId)) return matchmakeResult(req, res, ERROR.BannedFromRoom, null)
 	const subRoomId = req.params.subRoomId === undefined ? undefined : Number(req.params.subRoomId)
 	const joinMode = Number(field(req, 'JoinMode')) || 0
 	const { instance, errorCode } = resolveInstance(room, req.accountId, { isPrivate: joinMode === 2, subRoomId, gate: true })
@@ -306,6 +307,7 @@ match.post(['/matchmake/room/:roomId', '/matchmake/v2/room/:roomId', '/goto/room
 match.post(['/matchmake/player/:playerId', '/matchmake/v2/player/:playerId', '/goto/player/:playerId'], requireAccount, (req, res) => {
 	const target = presenceOf(Number(req.params.playerId))?.roomInstance
 	if (!target || target.isPrivate) return matchmakeResult(req, res, 2, null) // PlayerNotOnline
+	if (isBannedFromRoom(target.roomId, req.accountId)) return matchmakeResult(req, res, ERROR.BannedFromRoom, null)
 	enter(req, req.accountId, target)
 	matchmakeResult(req, res, 0, target)
 })
@@ -313,6 +315,7 @@ match.post(['/matchmake/player/:playerId', '/matchmake/v2/player/:playerId', '/g
 match.post(['/matchmake/instance/:instanceId'], requireAccount, (req, res) => {
 	const instance = getInstance(req.params.instanceId)
 	if (!instance) return matchmakeResult(req, res, ERROR.NoSuchRoom, null)
+	if (isBannedFromRoom(instance.roomId, req.accountId)) return matchmakeResult(req, res, ERROR.BannedFromRoom, null)
 	enter(req, req.accountId, instance)
 	matchmakeResult(req, res, 0, instance)
 })
@@ -360,8 +363,8 @@ match.post('/matchmake/invite/:inviteId', requireAccount, (req, res) => {
 	if (presenceOf(req.accountId)?.roomInstance?.roomInstanceId === instance.roomInstanceId) {
 		return matchmakeResult(req, res, ERROR.AlreadyInTargetInstance, null)
 	}
-	// This skips room matchmaking, so the head count is checked here. (Room bans aren't stored yet;
-	// when they are, check them here too, or an invite becomes a way around one.)
+	// This skips room matchmaking, so the head count and room bans are checked here.
+	if (isBannedFromRoom(instance.roomId, req.accountId)) return matchmakeResult(req, res, ERROR.BannedFromRoom, null)
 	if (instance.maxCapacity && playersIn(instance.roomInstanceId).length >= instance.maxCapacity) {
 		return matchmakeResult(req, res, ERROR.InsufficientSpace, null)
 	}
@@ -378,6 +381,7 @@ export function joinPlayerInstance(accountId, otherId) {
 	if (!instance) return { error: "They aren't in a room right now." }
 	if (presenceOf(accountId)?.roomInstance?.roomInstanceId === instance.roomInstanceId) return { instance }
 	if (instance.maxCapacity && playersIn(instance.roomInstanceId).length >= instance.maxCapacity) return { error: 'That room is full.' }
+	if (isBannedFromRoom(instance.roomId, accountId)) return { error: "They're banned from that room." }
 	enter(null, accountId, instance)
 	return { instance }
 }
@@ -402,6 +406,7 @@ match.post('/matchmake/event/:eventId', requireAccount, (req, res) => {
 	}
 	const room = findRoom(String(event.RoomId))
 	if (!room) return matchmakeResult(req, res, ERROR.NoSuchRoom, null)
+	if (isBannedFromRoom(room.RoomId, req.accountId)) return matchmakeResult(req, res, ERROR.BannedFromRoom, null)
 	const joinMode = Number(field(req, 'JoinMode')) || 0
 	const { instance, errorCode } = resolveInstance(room, req.accountId, { isPrivate: joinMode === 2, subRoomId: event.SubRoomId ?? undefined })
 	if (!instance) return matchmakeResult(req, res, errorCode, null)
@@ -416,6 +421,7 @@ match.post('/matchmake/club/:clubId', requireAccount, (req, res) => {
 	if (!club?.ClubhouseRoomId || !isClubMember(club.ClubId, req.accountId)) return matchmakeResult(req, res, ERROR.NoSuchRoom, null)
 	const room = findRoom(String(club.ClubhouseRoomId))
 	if (!room) return matchmakeResult(req, res, ERROR.NoSuchRoom, null)
+	if (isBannedFromRoom(room.RoomId, req.accountId)) return matchmakeResult(req, res, ERROR.BannedFromRoom, null)
 	const joinMode = Number(field(req, 'JoinMode')) || 0
 	const { instance, errorCode } = resolveInstance(room, req.accountId, { isPrivate: joinMode === 2 })
 	if (!instance) return matchmakeResult(req, res, errorCode, null)

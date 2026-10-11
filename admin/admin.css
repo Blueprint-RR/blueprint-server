@@ -719,3 +719,4 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 .board-video { display: grid; gap: 6px; flex: 1 1 260px; min-width: 0; }
 .board-video-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 a.chip { display: inline-flex; align-items: center; text-decoration: none; }
+.board-yt { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; } .board-yt .input { flex: 1 1 260px; }

@@ -100,7 +100,13 @@ test('the panel sends gift boxes and switches devlocker on and off', async () =>
 	assert.equal((await panel('GET', `/players/${a.id}`)).body.devLocker, true)
 	assert.ok(await count() > normal + 1000)
 	assert.ok((await get(a, '/svc/econ/api/equipment/v2/getUnlocked')).length > 200)
+	// every consumable, 999 of each; using one doesn't run the stack down
+	const stacks = await get(a, '/svc/econ/api/consumables/v2/getUnlocked')
+	assert.ok(stacks.length > 200 && stacks.every((c) => c.Count >= 999))
+	await a.call('POST', '/svc/econ/api/consumables/v1/consume', { Id: stacks[0].Ids.at(-1), DeltaCount: 1 })
+	assert.ok((await get(a, '/svc/econ/api/consumables/v2/getUnlocked')).every((c) => c.Count >= 999))
 	assert.deepEqual(await (await a.call('POST', '/svc/econ/api/avatar/v1/lockeditems/bulk', { AvatarItemDescriptions: [items[1]?.key ?? items[0].key] })).json(), [])
 	await panel('PATCH', `/players/${a.id}`, { devLocker: false })
 	assert.equal(await count(), normal)
+	assert.ok((await get(a, '/svc/econ/api/consumables/v2/getUnlocked')).length < 10)
 })

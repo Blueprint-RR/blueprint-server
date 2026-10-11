@@ -95,3 +95,74 @@ test('home screen rows and notification preferences answer', async () => {
 	assert.ok((await (await owner.call('GET', '/svc/rooms/rooms/carousel/foryou?skip=0&take=100')).json()).Results.length > 0)
 	assert.deepEqual(await (await owner.call('GET', '/svc/platformnotifications/preferences')).json(), { MutedCategories: [] })
 })
+
+test('room bans: stored, kept out of every way in, kicked out at once, lifted, with history', async () => {
+	const place = (await call(owner, 'POST', '/rooms/25/clone', { name: 'BanTest' })).value
+	await call(owner, 'PUT', `/rooms/${place.RoomId}/accessibility`, { accessibility: 1 })
+	const inside = (await (await friend.call('POST', `/svc/match/goto/room/${place.RoomId}`)).json()).roomInstance
+	assert.equal(inside.roomId, place.RoomId)
+
+	assert.equal((await friend.call('POST', `/svc/rooms/rooms/${place.RoomId}/bans`, form({ id: owner.id }), FORM)).status, 403) // not theirs
+	assert.equal((await call(owner, 'POST', `/rooms/${place.RoomId}/bans`, { id: owner.id })).error, 'You cannot ban yourself!')
+	const ban = await call(owner, 'POST', `/rooms/${place.RoomId}/bans`, { id: friend.id, reason: 'griefing', durationMinutes: 60 })
+	assert.equal(ban.success, true)
+	assert.equal(ban.value.Reason, 'griefing')
+	await wait()
+	assert.ok(friend.notes.some((n) => n.Id === '22' && n.Msg.Message.includes('griefing')), 'kicked with the reason')
+	const where = await (await owner.call('GET', '/svc/match/player?id=' + friend.id)).json()
+	assert.notEqual(where[0].roomInstance?.roomId, place.RoomId)
+
+	const refused = await (await friend.call('POST', `/svc/match/goto/room/${place.RoomId}`)).json()
+	assert.equal(refused.errorCode ?? refused.ErrorCode, 7)
+	assert.equal((await (await friend.call('GET', `/svc/rooms/rooms/${place.RoomId}/bans/${friend.id}/isBanned`)).json()).value, true)
+	assert.equal((await (await friend.call('GET', `/svc/rooms/Room_server/rooms/${place.RoomId}/bans/${friend.id}/isBanned`)).json()).Value, true)
+	assert.deepEqual((await call(owner, 'GET', `/rooms/${place.RoomId}/bans`)).map((b) => b.accountId), [friend.id])
+
+	assert.equal((await call(owner, 'DELETE', `/rooms/${place.RoomId}/bans/${friend.id}`)).success, true)
+	assert.equal((await (await friend.call('GET', `/svc/rooms/rooms/${place.RoomId}/bans/${friend.id}/isBanned`)).json()).value, false)
+	const history = await call(owner, 'GET', `/rooms/${place.RoomId}/bans/history?id=${friend.id}`)
+	assert.equal(history.Value.ActiveBan, null)
+	assert.deepEqual(history.Value.PreviousBans.map((b) => [b.Status, b.Reason]), [[2, 'griefing']])
+	assert.equal((await (await friend.call('POST', `/svc/match/goto/room/${place.RoomId}`)).json()).roomInstance.roomId, place.RoomId)
+})
+
+test('only managers build by default; the creator changes permissions per subroom and role', async () => {
+	const place = (await call(owner, 'GET', '/rooms/ownedby/me')).find((r) => r.Name === 'BanTest')
+	const sub = place.SubRooms[0].SubRoomId
+	const table = async (p) => (await (await p.call('GET', '/svc/rooms/photon_access_token')).json()).Permissions
+	const value = (rows, name, role) => rows.find((r) => r.Permission === name && r.Role === role)?.Value
+	// the friend is a visitor in the room: no delete-all, no maker pen
+	assert.equal(value(await table(friend), 'CAN_USE_DELETE_ALL_BUTTON', 0), 'False')
+	assert.equal(value(await table(friend), 'CAN_USE_MAKER_PEN', 0), 'False')
+	// the creator, standing there too, gets the whole table: managers yes, others no
+	await owner.call('POST', `/svc/match/goto/room/${place.RoomId}`)
+	const mine = await table(owner)
+	assert.equal(value(mine, 'CAN_USE_MAKER_PEN', 30), 'True')
+	assert.equal(value(mine, 'CAN_SPAWN_INVENTIONS', 0), 'False')
+	assert.ok(mine.some((r) => r.Role === 10) && mine.some((r) => r.Role === 255))
+
+	// let everyone spawn inventions in this subroom
+	const set = await owner.call('PUT', `/svc/rooms/rooms/${place.RoomId}/subrooms/${sub}/permissions`, [{ Permission: 'CAN_SPAWN_INVENTIONS', Role: 0, Override: true, Type: 0, Value: 'True' }])
+	assert.equal((await set.json()).Success, true)
+	assert.equal(value(await table(friend), 'CAN_SPAWN_INVENTIONS', 0), 'True')
+	assert.equal(value(await table(friend), 'CAN_USE_DELETE_ALL_BUTTON', 0), 'False')
+	assert.equal((await (await friend.call('PUT', `/svc/rooms/rooms/${place.RoomId}/subrooms/${sub}/permissions`, [])).json()).Success, false)
+	// back to the default
+	await owner.call('PUT', `/svc/rooms/rooms/${place.RoomId}/subrooms/${sub}/permissions`, [{ Permission: 'CAN_SPAWN_INVENTIONS', Role: 0, Override: false, Value: 'True' }])
+	assert.equal(value(await table(friend), 'CAN_SPAWN_INVENTIONS', 0), 'False')
+})
+
+test('a subroom moves to another of your rooms, keeping its id and saves', async () => {
+	const a = (await call(owner, 'GET', '/rooms/ownedby/me')).find((r) => r.Name === 'BanTest')
+	const b = (await call(owner, 'POST', '/rooms/25/clone', { name: 'MoveTarget' })).value
+	const added = await call(owner, 'POST', `/rooms/${a.RoomId}/subrooms`, { name: 'Annex' })
+	const annex = added.value.SubRooms.at(-1).SubRoomId
+	const move = (p, roomId, subId, newRoomId) => p.call('POST', `/svc/rooms/rooms/${roomId}/subrooms/${subId}/move`, form({ newRoomId }), FORM).then((r) => r.json())
+	assert.equal((await move(friend, a.RoomId, annex, b.RoomId)).Success, false)
+	const moved = await move(owner, a.RoomId, annex, b.RoomId)
+	assert.equal(moved.Success, true, JSON.stringify(moved).slice(0, 300))
+	assert.ok(!moved.Value.SubRooms.some((s) => s.SubRoomId === annex))
+	assert.ok((await call(owner, 'GET', `/rooms/${b.RoomId}`)).SubRooms.some((s) => s.SubRoomId === annex && s.RoomId === b.RoomId))
+	const only = (await call(owner, 'GET', `/rooms/${a.RoomId}`)).SubRooms
+	assert.equal((await move(owner, a.RoomId, only[0].SubRoomId, b.RoomId)).Error, "You can't move a room's only subroom!")
+})

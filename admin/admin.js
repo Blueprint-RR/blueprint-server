@@ -925,13 +925,13 @@ function boardPage() {
       ${markPattern}
       ${bandArt}
       <h1>Community board</h1>
-      <p class="lede">The board on every dorm's wall: the announcement, the featured creator and rooms, and the photo and video walls. Players see changes the next time their dorm loads.</p>
+      <p class="lede">The board on every dorm's wall: the MOTD, the featured creator and rooms, and the photo and video walls. Players see changes the next time their dorm loads.</p>
     </header>
     <form class="section" data-form="board" novalidate>
       <div class="edit-grid">
         <fieldset class="panel edit">
-          <legend>Announcement</legend>
-          <div class="field"><label for="b-msg">Headline</label><input class="input" id="b-msg" name="message" maxlength="120" value="${esc(b.message)}"></div>
+          <legend>MOTD</legend>
+          <div class="field"><label for="b-msg">Message of the day</label><input class="input" id="b-msg" name="message" maxlength="120" value="${esc(b.message)}"></div>
           <div class="field"><label for="b-url">"More info" link</label><input class="input" id="b-url" name="moreInfoUrl" maxlength="500" value="${esc(b.moreInfoUrl)}" placeholder="Optional"></div>
         </fieldset>
         <fieldset class="panel edit">
@@ -963,6 +963,10 @@ function boardPage() {
                 <button class="link" type="button" data-action="board-remove" data-kind="videos" data-index="${n}">Remove</button>
               </span></li>`).join("") || '<li class="hint">No videos yet.</li>'}</ul>
           <label class="btn btn-quiet file-btn">Add a video (MP4 or WebM)<input type="file" accept="video/mp4,video/webm" data-action-file="board-video" hidden></label>
+          <span class="board-yt">
+            <input class="input" data-board="youtube" placeholder="Or paste a YouTube link" aria-label="YouTube link" autocomplete="off" spellcheck="false">
+            <button class="btn btn-quiet" type="button" data-action="board-youtube">Add from YouTube</button>
+          </span>
           <span class="hint">Up to 200 MB. Keep them short: every player downloads the video when they look at the board.</span>
         </fieldset>
       </div>
@@ -1382,6 +1386,29 @@ function caseCall(id, payload, done) {
     .finally(() => { ui.busy = false; });
 }
 
+// A video's first frame, as a JPEG, drawn in the browser: the thumbnail the board shows for it.
+function firstFrame(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.muted = true; video.playsInline = true; video.preload = "auto"; video.src = url;
+    const fail = () => { URL.revokeObjectURL(url); reject(new Error("Couldn't read a frame from that video, so it has no thumbnail. Add one by hand.")); };
+    video.addEventListener("error", fail, { once: true });
+    video.addEventListener("loadeddata", () => { video.currentTime = Math.min(0.1, (video.duration || 1) / 2); }, { once: true });
+    video.addEventListener("seeked", () => {
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(1, 1280 / (video.videoWidth || 1280));
+      canvas.width = Math.round((video.videoWidth || 1280) * scale); canvas.height = Math.round((video.videoHeight || 720) * scale);
+      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => { URL.revokeObjectURL(url); blob ? resolve(blob) : fail(); }, "image/jpeg", 0.88);
+    }, { once: true });
+  });
+}
+
+const uploadBoardMedia = (body, type) =>
+  fetch("api/board/media", { method: "POST", credentials: "same-origin", headers: { "content-type": type, "x-blueprint-panel": "1" }, body })
+    .then(async (r) => { const data = await r.json().catch(() => null); if (!r.ok) throw new Error(data?.error || "The upload failed."); return data.name; });
+
 // The board form's typed-in values, kept in ui.board so an upload or a removal doesn't lose them.
 function readBoardForm(form) {
   if (!form || !ui.board) return;
@@ -1724,6 +1751,21 @@ document.addEventListener("click", (event) => {
     const form = el.closest("form");
     return caseCall(id, { action: action === "case-note" ? "note" : "reopen", notes: form.notes.value }, action === "case-note" ? "Notes saved" : "Reopened");
   }
+  if (action === "board-youtube") {
+    const form = el.closest("form"), link = form.querySelector('[data-board="youtube"]').value.trim();
+    if (!link) return toast("Paste a YouTube link first.");
+    readBoardForm(form);
+    ui.busy = true;
+    toast("Downloading from YouTube... this can take a minute.");
+    return call("POST", "/board/youtube", { url: link })
+      .then((v) => {
+        ui.board.videos.push({ blobName: v.video, thumbnail: v.thumbnail, title: v.title, description: "", sourceUrl: v.sourceUrl });
+        render();
+        toast("Added. Save the board to put it up.");
+      })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
   if (action === "board-remove") {
     readBoardForm(el.closest("form"));
     ui.board[el.dataset.kind].splice(Number(el.dataset.index), 1);
@@ -1882,12 +1924,17 @@ document.addEventListener("change", (event) => {
     readBoardForm(el.closest("form"));
     ui.busy = true;
     toast(kind === "board-video" ? "Uploading the video..." : "Uploading...");
-    fetch("api/board/media", { method: "POST", credentials: "same-origin", headers: { "content-type": file.type, "x-blueprint-panel": "1" }, body: file })
-      .then(async (r) => { const data = await r.json().catch(() => null); if (!r.ok) throw new Error(data?.error || "The upload failed."); return data.name; })
-      .then((name) => {
+    uploadBoardMedia(file, file.type)
+      .then(async (name) => {
         if (kind === "board-photo") ui.board.images.push({ imageName: name, url: "" });
-        else if (kind === "board-video") ui.board.videos.push({ blobName: name, thumbnail: "", title: file.name.replace(/\.[^.]+$/, ""), description: "", sourceUrl: "" });
-        else ui.board.videos[Number(el.dataset.index)].thumbnail = name;
+        else if (kind === "board-video") {
+          // the thumbnail is the video's first frame, unless the browser can't play the file
+          let thumbnail = "", note = "";
+          try { thumbnail = await uploadBoardMedia(await firstFrame(file), "image/jpeg"); } catch (err) { note = " " + err.message; }
+          ui.board.videos.push({ blobName: name, thumbnail, title: file.name.replace(/\.[^.]+$/, ""), description: "", sourceUrl: "" });
+          render();
+          return toast("Added with its first frame as the thumbnail. Save the board to put it up." + note);
+        } else ui.board.videos[Number(el.dataset.index)].thumbnail = name;
         render();
         toast("Added. Save the board to put it up.");
       })

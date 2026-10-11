@@ -31,7 +31,7 @@ import { catalog, searchCatalog } from '../recnet/catalog.js'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
-import { boardSettings, dropBoardMedia, saveBoard, storeBoardMedia } from '../board.js'
+import { boardSettings, dropBoardMedia, importYouTube, saveBoard, storeBoardMedia } from '../board.js'
 import { playerStats } from './stats.js'
 import { banLength, parseDuration } from '../duration.js'
 import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
@@ -999,6 +999,14 @@ adminApi.put('/board', need('server'), (req, res) => {
 	dropBoardMedia([...before.images.map((i) => i.imageName), ...before.videos.flatMap((v) => [v.blobName, v.thumbnail])].filter((n) => n && !used.has(n)))
 	audit('admin', 'changed the community board', { actor: req.login.username })
 	res.json(saved)
+})
+
+// { url }: a YouTube video downloaded for the board. Answers what to add to its videos (save to put it up).
+adminApi.post('/board/youtube', need('server'), async (req, res) => {
+	const got = await importYouTube(req.body?.url)
+	if (got.error) return fail(res, 400, got.error)
+	audit('admin', 'downloaded a YouTube video for the board: ' + got.sourceUrl, { actor: req.login.username })
+	res.json(got)
 })
 
 // A photo or video for the board, as raw bytes with its own content type. Answers the name to put in

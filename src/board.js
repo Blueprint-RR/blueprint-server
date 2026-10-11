@@ -78,3 +78,51 @@ export function boardForGame() {
 		Videos: b.videos.map((v) => ({ BlobName: v.blobName, Title: v.title, Description: v.description, ThumbnailBlobName: v.thumbnail, SourceUrl: v.sourceUrl })),
 	}
 }
+
+// ---- videos from a YouTube link ----
+// The board plays a video file, so a YouTube video is downloaded with yt-dlp (which has to be installed
+// on the server computer: winget install yt-dlp, or pip install yt-dlp; BLUEPRINT_YTDLP names another
+// path). The thumbnail is YouTube's own, and the title comes with the download.
+
+const YT_ID = /^(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/
+export const youTubeId = (url) => YT_ID.exec(String(url ?? '').trim())?.[1] ?? null
+
+/** Downloads a YouTube video for the board: { video, thumbnail, title, sourceUrl } or { error }. */
+export async function importYouTube(url, { timeoutMs = 10 * 60_000 } = {}) {
+	const id = youTubeId(url)
+	if (!id) return { error: "That isn't a YouTube video link." }
+	const { spawn } = await import('node:child_process')
+	const name = `board/${randomUUID()}.mp4`
+	const file = join(IMAGE_DIR, name)
+	const args = ['--no-playlist', '--no-progress', '--max-filesize', '200M', '-f', 'b[ext=mp4][height<=720]/b[ext=mp4]/b', '--print', 'after_move:title', '-o', file, `https://www.youtube.com/watch?v=${id}`]
+	const run = await new Promise((resolve) => {
+		let out = '', err = ''
+		let child
+		try {
+			child = spawn(process.env.BLUEPRINT_YTDLP || 'yt-dlp', args, { windowsHide: true })
+		} catch (e) {
+			return resolve({ missing: true, err: e.message })
+		}
+		const timer = setTimeout(() => child.kill(), timeoutMs)
+		child.stdout.on('data', (d) => { out += d })
+		child.stderr.on('data', (d) => { err += d })
+		child.on('error', (e) => { clearTimeout(timer); resolve({ missing: e.code === 'ENOENT', err: e.message }) })
+		child.on('close', (code) => { clearTimeout(timer); resolve({ code, out, err }) })
+	})
+	if (run.missing) return { error: "yt-dlp isn't installed on the server computer. Install it (winget install yt-dlp, or pip install yt-dlp), then try again." }
+	const { existsSync } = await import('node:fs')
+	if (run.code !== 0 || !existsSync(file)) {
+		rmSync(file, { force: true })
+		const reason = String(run.err || '').split('\n').find((l) => l.startsWith('ERROR')) ?? 'yt-dlp could not download it.'
+		return { error: reason.replace(/^ERROR:\s*/, '').slice(0, 300) + (/max-filesize|larger than/i.test(run.err) ? ' (videos are capped at 200 MB)' : '') }
+	}
+	let thumbnail = ''
+	try {
+		const res = await fetch(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`)
+		if (res.ok) {
+			thumbnail = `board/${randomUUID()}.jpg`
+			writeFileSync(join(IMAGE_DIR, thumbnail), Buffer.from(await res.arrayBuffer()))
+		}
+	} catch { /* no thumbnail: the panel can add one */ }
+	return { video: name, thumbnail, title: String(run.out).trim().split('\n').pop().slice(0, 80), sourceUrl: `https://www.youtube.com/watch?v=${id}` }
+}

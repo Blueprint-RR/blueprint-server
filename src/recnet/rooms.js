@@ -15,8 +15,9 @@ import {
 	deleteRoom, deleteSubRoom, editRoom, editRoomTags, favoritedRooms, findRoom, getInteraction, getOrCreateDorm, getPlayerData, getRoomById,
 	getRoomByName, getRoomsByIds, inviteRoomRole, listableRooms, modifySubRoom, publishSave, removeRoomRole, roomNameRejection, roomRoles,
 	roomsCreatedBy, saveSubRoom, searchRooms, setInteraction, setPlayerData, setRoomRole, subRoomSave, subRoomSaves, transferRoomOwnership,
-	visitedRooms,
+	visitedRooms, banFromRoom, isBannedFromRoom, moveSubRoom, roleIn, roomBanHistory, roomBans, setSubRoomPermissions, subRoomPermissions, unbanFromRoom,
 } from '../rooms.js'
+import { sendToDorm } from './match.js'
 import { field, idList, requireAccount } from './common.js'
 import { notifyPlayers } from './notify.js'
 import { sendMessage } from './social.js'
@@ -132,8 +133,83 @@ rooms.get('/rooms/:roomId/experience', (req, res) => {
 })
 rooms.get('/rooms/:roomId/experience/player', (_req, res) => res.json([]))
 rooms.get('/rooms/:roomId/similar', (_req, res) => res.json([]))
-rooms.get('/rooms/:roomId/bans', requireAccount, (_req, res) => res.json([]))
-rooms.get(['/rooms/:roomId/bans/:playerId/isBanned', '/Room_server/rooms/:roomId/bans/:playerId/isBanned'], (_req, res) => res.json(false))
+// ---- room bans ----
+// Ported from RecFlare's rooms worker (MIT, djdevin). The room's managers (or staff) ban and unban; a
+// banned player in the room is sent home at once, and matchmaking refuses them until the ban ends.
+
+const MODERATION_KICK = 22
+const mayModerateRoom = (room, accountId) => canManageRoom(room, accountId) || isStaff(accountId)
+
+rooms.get('/rooms/:roomId/bans', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return res.json([])
+	if (!mayModerateRoom(room, req.accountId)) return res.status(403).end()
+	res.json(roomBans(room.RoomId).map((b) => ({ accountId: b.BannedPlayerId, bannedByAccountId: b.BannedByAccountId, banStartTime: banTime(b.CreatedAt) })))
+})
+
+const banTime = (iso) => String(iso).replace(/\.\d+Z$/, 'Z')
+
+rooms.get('/rooms/:roomId/bans/history', requireAccount, (req, res) => {
+	const playerId = intOf(req.query.id)
+	if (Number.isNaN(playerId)) return valueResult(res, null, 'You must provide a valid player!')
+	const room = roomOf(req)
+	if (room && !mayModerateRoom(room, req.accountId)) return res.status(403).end()
+	const history = room ? roomBanHistory(room.RoomId, playerId) : { active: null, previous: [] }
+	const dto = (b) => ({
+		Status: b.Status, UnbannedByAccountId: b.UnbannedByAccountId, BanEndTime: b.EndedAt === null ? null : banTime(b.EndedAt),
+		Reason: b.Reason ?? '', AccountId: b.AccountId, BannedByAccountId: b.BannedByAccountId, BanStartTime: banTime(b.StartedAt),
+	})
+	valueResult(res, { ActiveBan: history.active ? dto(history.active) : null, PreviousBans: history.previous.map(dto) })
+})
+
+rooms.post('/rooms/:roomId/bans', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return envelope(res, null, 'This room does not exist!')
+	const isHostKick = canManageRoom(room, req.accountId)
+	if (!isHostKick && !isStaff(req.accountId)) return res.status(403).end()
+	const playerId = intOf(field(req, 'id'))
+	if (Number.isNaN(playerId)) return envelope(res, null, 'You must provide a valid player to ban!')
+	if (playerId === req.accountId) return envelope(res, null, 'You cannot ban yourself!')
+	if (canManageRoom(room, playerId)) return envelope(res, null, 'You cannot ban an owner of this room!')
+	const raw = field(req, 'durationMinutes').trim()
+	const durationMinutes = raw === '' ? 0 : Number(raw)
+	if (!Number.isInteger(durationMinutes) || durationMinutes < 0) return envelope(res, null, 'You must provide a valid ban duration!')
+	const ban = banFromRoom(room.RoomId, playerId, req.accountId, { reason: field(req, 'reason'), durationMinutes, banMask: intOf(field(req, 'banMask')) || 0 })
+	const instance = presenceOf(playerId)?.roomInstance
+	if (instance?.roomId === room.RoomId) {
+		sendToDorm(playerId)
+		notifyPlayers([playerId], MODERATION_KICK, {
+			ReportCategory: -1, Duration: 0, GameSessionId: instance.roomInstanceId, IsHostKick: isHostKick,
+			Message: ban.Reason ? `You have been banned from ${room.Name}. Reason: ${ban.Reason}` : `You have been banned from ${room.Name}.`,
+			PlayerIdReporter: req.accountId, IsBan: false, IsVoiceModAutoban: false, IsWarning: false, VoteKickReason: '', TimeoutStartedAt: null,
+		})
+	}
+	envelope(res, ban)
+})
+
+rooms.get('/rooms/:roomId/bans/:playerId/isBanned', requireAccount, (req, res) =>
+	res.json({ success: true, error: null, error_id: null, value: isBannedFromRoom(Number(req.params.roomId), Number(req.params.playerId)) }))
+rooms.get('/Room_server/rooms/:roomId/bans/:playerId/isBanned', requireAccount, (req, res) =>
+	res.json({ Value: isBannedFromRoom(Number(req.params.roomId), Number(req.params.playerId)), Success: true, Error: null, error_id: null }))
+
+rooms.delete('/rooms/:roomId/bans/bulk', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return envelope(res, null, 'This room does not exist!')
+	if (!mayModerateRoom(room, req.accountId)) return res.status(403).end()
+	const raw = req.body?.id ?? req.query.id
+	const ids = [...new Set((Array.isArray(raw) ? raw : [raw]).filter((v) => v != null).flatMap((v) => String(v).split(',')).map((v) => Number.parseInt(v.trim(), 10)).filter(Number.isInteger))]
+	if (!ids.length) return envelope(res, null, 'You must provide a valid player to unban!')
+	res.json({ success: true, error: '', value: ids.map((id) => unbanFromRoom(room.RoomId, id, req.accountId)).filter(Boolean) })
+})
+
+rooms.delete('/rooms/:roomId/bans/:playerId', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return envelope(res, null, 'This room does not exist!')
+	if (!mayModerateRoom(room, req.accountId)) return res.status(403).end()
+	const removed = unbanFromRoom(room.RoomId, Number(req.params.playerId), req.accountId)
+	if (!removed) return envelope(res, null, 'This player is not banned from this room!')
+	envelope(res, removed)
+})
 
 // ---- saving what was built ----
 
@@ -479,20 +555,110 @@ rooms.get('/publishState/configs', (_req, res) =>
 	res.json({ value: { UpdateMaxCount: 3, UpdateRollingWindowInDays: 365, UpdateExpirationInDays: 30, UpdateCooldownInDays: 45 }, success: true, error_id: null, error: null })
 )
 
-// Who may do what in the room they are in. Owners and co-owners get the Maker Pen; developers get it everywhere.
+// ---- who may do what in the room they're in ----
+// RecFlare's permission table (MIT, djdevin). By default only the room's managers (co-owner and up) may
+// build; the creator can change any permission per subroom and per role on the permissions screen
+// (PUT .../subrooms/:id/permissions). A manager gets the whole table, a row per permission and role,
+// since that screen draws each cell from the row at exactly that role; anyone else gets just their own
+// values, at role 0 and again at their role. Developers get the Maker Pen everywhere.
+
+const BUILD_PERMISSIONS = ['CAN_USE_MAKER_PEN', 'CAN_USE_ROOM_RESET_BUTTON', 'CAN_USE_DELETE_ALL_BUTTON', 'CAN_SAVE_INVENTIONS', 'CAN_SPAWN_INVENTIONS', 'CAN_USE_PLAY_GIZMOS_TOGGLE']
+const PERMISSION_ROLES = [ROLE.None, ROLE.Host, ROLE.Moderator, ROLE.CoOwner, ROLE.Creator]
+const buildsByDefault = (role) => role >= ROLE.CoOwner
+
+export function permissionTable(role, overrides, { makerPenEverywhere = false } = {}) {
+	const names = [...new Set([...BUILD_PERMISSIONS, ...overrides.map((o) => o.Permission)])]
+	const storedAt = (name, at) => overrides.find((o) => o.Permission === name && o.Role === at)
+	const fromBelow = (name, at) => overrides.filter((o) => o.Permission === name && o.Role < at).reduce((best, o) => (best && best.Role > o.Role ? best : o), undefined)
+	const inherited = (name, at) => fromBelow(name, at)?.Value ?? (BUILD_PERMISSIONS.includes(name) ? (buildsByDefault(at) ? 'True' : 'False') : undefined)
+	const row = (Permission, Role, Value, Override, Type = 0) => ({ Override, Permission, Role, Type, Value })
+	const out = []
+	if (buildsByDefault(role)) {
+		for (const at of PERMISSION_ROLES) {
+			for (const name of names) {
+				const own = storedAt(name, at)
+				if (own) out.push(row(name, at, own.Value, true, own.Type))
+				else {
+					const value = inherited(name, at)
+					if (value !== undefined) out.push(row(name, at, value, false))
+				}
+			}
+		}
+		if (makerPenEverywhere) {
+			const own = out.find((p) => p.Permission === 'CAN_USE_MAKER_PEN' && p.Role === role)
+			if (own) own.Value = 'True'
+		}
+	} else {
+		const values = new Map()
+		for (const name of names) {
+			const value = storedAt(name, role)?.Value ?? inherited(name, role)
+			if (value !== undefined) values.set(name, value)
+		}
+		if (makerPenEverywhere) values.set('CAN_USE_MAKER_PEN', 'True')
+		for (const at of role === ROLE.None ? [ROLE.None] : [ROLE.None, role]) for (const [name, value] of values) out.push(row(name, at, value, true))
+	}
+	return out
+}
+
 rooms.get('/photon_access_token', requireAccount, (req, res) => {
 	const instance = presenceOf(req.accountId)?.roomInstance
-	const perm = (Permission, Role, Override = true) => ({ Override, Permission, Role, Type: 0, Value: 'True' })
-	const permissions = []
-	for (const role of [0, 30]) {
-		for (const name of ['CAN_USE_ROOM_RESET_BUTTON', 'CAN_USE_DELETE_ALL_BUTTON', 'CAN_SAVE_INVENTIONS', 'CAN_SPAWN_INVENTIONS', 'CAN_USE_PLAY_GIZMOS_TOGGLE']) {
-			permissions.push(perm(name, role))
-		}
-	}
-	permissions.push(perm('CAN_USE_MAKER_PEN', 30, false))
-	const account = getAccount(req.accountId)
-	if ((GAME_ROLES[account?.role] ?? []).includes('developer')) permissions.unshift(perm('CAN_USE_MAKER_PEN', 0))
-	res.json({ Permissions: permissions, PhotonAccessToken: '', RoomInstanceId: instance?.roomInstanceId ?? null })
+	const room = instance?.roomId ? getRoomById(instance.roomId) : null
+	const role = roleIn(room, req.accountId)
+	const overrides = typeof instance?.subRoomId === 'number' ? subRoomPermissions(instance.subRoomId) : []
+	const makerPenEverywhere = (GAME_ROLES[getAccount(req.accountId)?.role] ?? []).includes('developer')
+	res.json({ Permissions: permissionTable(role, overrides, { makerPenEverywhere }), PhotonAccessToken: '', RoomInstanceId: instance?.roomInstanceId ?? null })
+})
+
+const toText = (v) => (typeof v === 'string' ? v : typeof v === 'boolean' ? (v ? 'True' : 'False') : typeof v === 'number' ? String(v) : '')
+const toInt = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : /^-?\d+$/.test(String(v ?? '').trim()) ? Number(v) : undefined)
+
+rooms.put('/rooms/:roomId/subrooms/:subRoomId/permissions', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return valueResult(res, null, 'This room does not exist!')
+	const subRoomId = Number(req.params.subRoomId)
+	if (!room.SubRooms.some((s) => s.SubRoomId === subRoomId)) return valueResult(res, null, 'This subroom does not exist!')
+	if (!canManageRoom(room, req.accountId)) return valueResult(res, null, 'You are not the owner of this room!')
+	const entries = (Array.isArray(req.body) ? req.body : []).flatMap((e) => {
+		const permission = typeof e?.Permission === 'string' ? e.Permission.trim() : ''
+		const role = toInt(e?.Role)
+		if (!permission || role === undefined) return []
+		return [{ Permission: permission, Role: role, Override: e.Override === true || String(e.Override).toLowerCase() === 'true', Type: toInt(e.Type) ?? 0, Value: toText(e.Value) }]
+	})
+	setSubRoomPermissions(subRoomId, entries)
+	valueResult(res, getRoomById(room.RoomId))
+})
+
+rooms.post('/rooms/:roomId/subrooms/:subRoomId/move', requireAccount, (req, res) => {
+	const newRoomId = intOf(field(req, 'newRoomId'))
+	const roomId = Number(req.params.roomId)
+	if (Number.isNaN(newRoomId)) return valueResult(res, null, 'You must provide a valid newRoomId!')
+	if (newRoomId === roomId) return valueResult(res, null, 'This subroom is already in that room!')
+	const room = roomOf(req)
+	if (!room) return valueResult(res, null, 'This room does not exist!')
+	if (!canManageRoom(room, req.accountId)) return valueResult(res, null, 'You are not the owner of this room!')
+	const target = getRoomById(newRoomId)
+	if (!target) return valueResult(res, null, 'The destination room does not exist!')
+	if (!canManageRoom(target, req.accountId)) return valueResult(res, null, 'You are not the owner of the destination room!')
+	const moved = moveSubRoom(roomId, Number(req.params.subRoomId), newRoomId)
+	if (typeof moved === 'string') return valueResult(res, null, moved === 'last_subroom' ? "You can't move a room's only subroom!" : 'This subroom does not exist!')
+	pushRoom(moved, req.accountId)
+	pushRoom(getRoomById(newRoomId), req.accountId)
+	valueResult(res, moved)
+})
+
+// Rec Room Studio bundles: none are made on Blueprint, so there's never one to hand out.
+rooms.get('/rooms/:roomId/subrooms/:subRoomId/unityasset', (_req, res) => res.status(404).end())
+rooms.post('/unity_assets/baked/bulk', (_req, res) => res.json([]))
+
+// Staff hide a room from the lists and search (it stays reachable by link).
+rooms.put('/rooms/:roomId/exclude', requireAccount, (req, res) => {
+	if (!isStaff(req.accountId)) return res.status(403).end()
+	const raw = field(req, 'excluded').toLowerCase()
+	const excluded = raw === 'true' || raw === '1' ? true : raw === 'false' || raw === '0' ? false : null
+	if (excluded === null) return envelope(res, null, 'You must provide a valid excluded!')
+	const room = roomOf(req)
+	if (!room) return envelope(res, null, 'This room does not exist!')
+	envelope(res, editRoom(room.RoomId, (r) => { r.ExcludeFromLists = excluded; r.ExcludeFromSearch = excluded }))
 })
 
 // Must come after every /rooms/:roomId/... path.

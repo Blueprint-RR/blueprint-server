@@ -636,6 +636,45 @@ const MIGRATIONS = [
 		account_id INTEGER
 	);
 	`,
+	`
+	-- Players banned from one room (RecFlare's room_ban): the ban in force, one row per room and player,
+	-- and the ones that ended. A null expires_at is for good. Kept out of the room record, which every
+	-- player reads.
+	CREATE TABLE room_bans (
+		room_id    INTEGER NOT NULL,
+		player_id  INTEGER NOT NULL,
+		ban_mask   INTEGER NOT NULL DEFAULT 0,
+		banned_by  INTEGER NOT NULL,
+		created_at TEXT NOT NULL,
+		reason     TEXT,
+		expires_at TEXT,
+		PRIMARY KEY (room_id, player_id)
+	);
+	CREATE INDEX room_bans_player ON room_bans(player_id);
+	CREATE TABLE room_ban_history (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		room_id     INTEGER NOT NULL,
+		player_id   INTEGER NOT NULL,
+		ban_mask    INTEGER NOT NULL DEFAULT 0,
+		banned_by   INTEGER NOT NULL,
+		created_at  TEXT NOT NULL,
+		reason      TEXT,
+		expires_at  TEXT,
+		status      INTEGER NOT NULL,              -- 1 ran out, 2 lifted
+		ended_at    TEXT,
+		unbanned_by INTEGER
+	);
+	CREATE INDEX room_ban_history_player ON room_ban_history(room_id, player_id);
+	-- What a room's creator changed on a subroom's permissions screen, per permission and role.
+	CREATE TABLE subroom_permissions (
+		sub_room_id INTEGER NOT NULL,
+		permission  TEXT NOT NULL,
+		role        INTEGER NOT NULL,
+		type        INTEGER NOT NULL DEFAULT 0,
+		value       TEXT NOT NULL,
+		PRIMARY KEY (sub_room_id, permission, role)
+	);
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
@@ -655,8 +694,19 @@ for (let i = applied; i < MIGRATIONS.length; i++) {
 export const now = () => new Date().toISOString()
 
 /** Run several statements as one unit: all of them land, or none do. */
+// A transaction started inside another one joins it: the outer one commits or rolls back the lot.
+let depth = 0
 export function transaction(fn) {
+	if (depth > 0) {
+		depth++
+		try {
+			return fn()
+		} finally {
+			depth--
+		}
+	}
 	db.exec('BEGIN IMMEDIATE')
+	depth = 1
 	try {
 		const result = fn()
 		db.exec('COMMIT')
@@ -664,6 +714,8 @@ export function transaction(fn) {
 	} catch (err) {
 		db.exec('ROLLBACK')
 		throw err
+	} finally {
+		depth = 0
 	}
 }
 

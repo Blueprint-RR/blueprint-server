@@ -213,12 +213,39 @@ wallet.all('/api/equipment/v1/update', requireAccount, (req, res) => {
 	res.status(200).end()
 })
 
-wallet.get('/api/consumables/v2/getUnlocked', requireAccount, (req, res) => res.json(consumablesOf(req.accountId)))
+// Devlocker consumables: one stack of 999 of every kind, never really stored, so switching devlocker off
+// takes them away again. Their ids sit far above any real stack's; using one doesn't run it down.
+const DEVLOCKER_STACK_BASE = 1_900_000_000
+const DEVLOCKER_COUNT = 999
+const isDevLockerStack = (id) => id >= DEVLOCKER_STACK_BASE && id < DEVLOCKER_STACK_BASE + catalog.consumables.length
+
+wallet.get('/api/consumables/v2/getUnlocked', requireAccount, (req, res) => {
+	const list = consumablesOf(req.accountId)
+	if (hasDevLocker(req.accountId)) {
+		const at = new Date(0).toISOString()
+		catalog.consumables.forEach((c, i) => {
+			const entry = list.find((e) => e.ConsumableItemDesc === c.ConsumableItemDesc)
+			if (entry) {
+				entry.Ids.push(DEVLOCKER_STACK_BASE + i)
+				entry.CreatedAts.push(at)
+				entry.Count += DEVLOCKER_COUNT
+				entry.InitialCount += DEVLOCKER_COUNT
+			} else {
+				list.push({
+					Ids: [DEVLOCKER_STACK_BASE + i], CreatedAts: [at], ConsumableItemDesc: c.ConsumableItemDesc, Count: DEVLOCKER_COUNT,
+					InitialCount: DEVLOCKER_COUNT, IsActive: false, ActiveDurationMinutes: 0, IsTransferable: false,
+				})
+			}
+		})
+	}
+	res.json(list)
+})
 
 // Using some of a stack (JSON { Id, DeltaCount }). An emptied stack goes, and the game is told.
 wallet.post('/api/consumables/v1/consume', requireAccount, (req, res) => {
 	const id = typeof req.body?.Id === 'number' ? req.body.Id : NaN
 	const delta = typeof req.body?.DeltaCount === 'number' ? req.body.DeltaCount : 1
+	if (isDevLockerStack(id) && hasDevLocker(req.accountId)) return res.json({ error: '', success: true, value: null })
 	const row = Number.isNaN(id) || delta <= 0 ? null : db.prepare('SELECT * FROM consumables WHERE id = ? AND account_id = ?').get(id, req.accountId)
 	if (row) {
 		const remaining = row.count - delta
