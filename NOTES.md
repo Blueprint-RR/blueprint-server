@@ -82,3 +82,10 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   then restart live, re-run coverage, then 7c (room economy).
 - The community.js GET items/purchaseInfos [] stub is still there; the client's real verb is unconfirmed.
 - Test harness: random ports sometimes collide ("server did not start"); a re-run passes.
+- Photon Chat app id (2026-10-10): setting one made login fail with LOGIN_CODE_DOLL (21), raised right after
+  /player/connection-info. Cleared it again and login works. Check the id is a Photon *Chat* app (not Realtime/PUN)
+  with custom auth off, before trying again.
+- LOGIN_CODE_DOLL (2026-10-10) was NOT the chat id: tools/coverage.mjs ran as account 2 and POSTed {} to avatar/v2/set,
+  blanking lunar's avatar. Now avatars without OutfitSelections are refused and treated as missing (re-rolled);
+  coverage uses nonexistent account 999999999. The old avatar is not recoverable; DB backed up as data/*.bak-doll.
+  Other account-2 data the replay may have written is unchecked. The chat id may be fine: retry it.

@@ -37,9 +37,12 @@ function randomAvatar() {
 }
 
 /** The player's avatar. The first time it is asked for, a random one is made and kept, so it stays theirs. */
+/** A saved avatar the game can draw: an object with its outfit. An empty one ({}) makes login fail with "doll". */
+const isAvatar = (a) => a !== null && typeof a === 'object' && !Array.isArray(a) && !Buffer.isBuffer(a) && typeof a.OutfitSelections === 'string' && a.OutfitSelections !== ''
+
 export function avatarOf(accountId) {
 	const saved = getBlob(accountId, 'avatar')
-	if (saved) return saved
+	if (isAvatar(saved)) return saved
 	if (!getAccount(accountId)) return randomAvatar()
 	const made = randomAvatar()
 	setBlob(accountId, 'avatar', made)
@@ -60,7 +63,7 @@ econ.get('/api/avatar/v2', requireAccount, (req, res) => res.json(avatarOf(req.a
 
 econ.post('/api/avatar/v2/set', requireAccount, (req, res) => {
 	const avatar = req.body
-	if (avatar === null || typeof avatar !== 'object' || Array.isArray(avatar) || Buffer.isBuffer(avatar)) return res.status(400).end()
+	if (!isAvatar(avatar)) return res.status(400).end()
 	if (!getAccount(req.accountId)) return res.status(404).end()
 	setBlob(req.accountId, 'avatar', avatar)
 	res.json(avatar)

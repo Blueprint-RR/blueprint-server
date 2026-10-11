@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
 process.chdir(fileURLToPath(new URL('..', import.meta.url)))
 const { issueAccessToken } = await import('../src/jwt.js')
-const token = issueAccessToken({ accountId: 2, steamId: null, role: 'developer', issuer: 'https://localhost:2306', version: '20230616' })
+// An account that doesn't exist, so the replay can't write over anyone's real data (it once blanked lunar's avatar).
+const token = issueAccessToken({ accountId: 999999999, steamId: null, role: 'developer', issuer: 'https://localhost:2306', version: '20230616' })
 
 const [appsDir, logFile] = process.argv.slice(2)
 const files = (dir) => readdirSync(dir).flatMap((n) => {

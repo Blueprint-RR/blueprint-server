@@ -295,6 +295,9 @@ test('the avatar calls made during login answer, and a saved avatar comes back',
 	const changed = { ...mine, SkinColor: 'test-skin' }
 	assert.equal((await fetch(GAME + '/svc/econ/api/avatar/v2/set', { ...authed, method: 'POST', body: JSON.stringify(changed) })).status, 200)
 	assert.equal((await (await fetch(GAME + '/svc/econ/api/avatar/v2', authed)).json()).SkinColor, 'test-skin')
+	// An empty avatar would make the next login fail with "doll", so it's refused and the saved one kept.
+	assert.equal((await fetch(GAME + '/svc/econ/api/avatar/v2/set', { ...authed, method: 'POST', body: '{}' })).status, 400)
+	assert.equal((await (await fetch(GAME + '/svc/econ/api/avatar/v2', authed)).json()).SkinColor, 'test-skin')
 	assert.equal((await (await fetch(GAME + '/svc/econ/api/avatar/v2/6')).json()).SkinColor, 'test-skin')
 	assert.equal((await fetch(GAME + '/svc/econ/api/avatar/v2')).status, 401)
 	assert.equal((await fetch(GAME + '/svc/api/api/gamesight/event', { method: 'POST' })).status, 200)
