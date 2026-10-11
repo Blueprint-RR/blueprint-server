@@ -801,7 +801,7 @@ function playerPage(p) {
             <p>Refused at login for as long as you pick, and signed out of the game at once. The reason is what they see.</p></div>
           <span class="setting-field ban-field">
             <input class="input" name="reason" maxlength="300" autocomplete="off" placeholder="Reason (they'll see this)" aria-label="Ban reason">
-            <select class="select" name="hours" aria-label="Ban length">${BAN_LENGTHS.map(([h, l]) => `<option value="${h}">${l}</option>`).join("")}</select>
+            <input class="input" name="length" autocomplete="off" spellcheck="false" placeholder="30s, 10m, 2h, 7d or permanent" aria-label="Ban length">
             <button class="btn btn-danger" type="submit">Ban</button>
           </span>
         </form>`}
@@ -829,7 +829,6 @@ const PLAYER_FLAGS = [
   ["isInfluencer", "Influencer / video partner", "The influencer role in game, and listed among the store's influencers. Applies at their next login."],
   ["isJunior", "Junior account", "Plays as a junior: voice and room chat are off. Applies at their next login."],
 ];
-const BAN_LENGTHS = [[1, "1 hour"], [6, "6 hours"], [24, "1 day"], [72, "3 days"], [168, "1 week"], [720, "30 days"], [0, "Permanently"]];
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 // What a player has made and done (GET /players/:id/stats), under their profile.
@@ -890,7 +889,7 @@ function casesPage() {
         ${open ? `
         <div class="pair">
           <div class="field"><label>Do</label><select class="select" name="todo">${CASE_ACTIONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
-          <div class="field"><label>Ban length (for a ban)</label><select class="select" name="hours">${BAN_LENGTHS.map(([h, l]) => `<option value="${h}" ${h === 24 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          <div class="field"><label>Ban length (for a ban)</label><input class="input" name="length" autocomplete="off" spellcheck="false" placeholder="30s, 10m, 2h, 7d or permanent"></div>
         </div>
         <div class="field"><label>Reason the player sees (warn, kick or ban)</label><input class="input" name="reason" maxlength="300" placeholder="${esc(k.categoryName)}"></div>
         <label class="check"><input type="checkbox" name="closeOthers"> Close their other open cases the same way</label>
@@ -1146,7 +1145,7 @@ function maintenancePanel(m) {
   return `
     <div class="section-head"><div><h2>Schedule maintenance</h2><p>Every game online gets the game's own "maintenance in N minutes" warning, with reminders as it gets close. At that time everyone but developers and moderators is signed out and can't log back in until you end it.</p></div></div>
     <form class="add-form" data-form="maintenance" novalidate>
-      <div class="field"><label for="mt-min">Starts in (minutes)</label><input class="input" id="mt-min" name="inMinutes" type="number" min="1" max="10080" step="1" value="15"></div>
+      <div class="field"><label for="mt-min">Starts in</label><input class="input" id="mt-min" name="in" autocomplete="off" spellcheck="false" placeholder="15m, 1h, 2 hours. Empty: right now"></div>
       <div class="field"><label for="mt-msg">Message (optional)</label><input class="input" id="mt-msg" name="message" maxlength="300" placeholder="Back in about 20 minutes"></div>
       <button class="btn btn-primary" type="submit">Schedule</button>
     </form>`;
@@ -1566,10 +1565,12 @@ document.addEventListener("submit", (event) => {
   }
   if (kind === "player-ban") {
     const id = form.dataset.id;
-    return reloadPlayerAfter(call("POST", "/players/" + id + "/ban", { reason: form.reason.value.trim(), hours: Number(form.hours.value) }), "Banned. They've been signed out of the game.");
+    if (!form.length.value.trim()) return toast("Type how long the ban lasts, like 30m, 2h, 7d, or permanent.");
+    return reloadPlayerAfter(call("POST", "/players/" + id + "/ban", { reason: form.reason.value.trim(), length: form.length.value }), "Banned. They've been signed out of the game.");
   }
   if (kind === "case") {
-    const payload = { action: form.todo.value, reason: form.reason.value.trim(), notes: form.notes.value, hours: Number(form.hours.value), closeOthers: form.closeOthers.checked };
+    const payload = { action: form.todo.value, reason: form.reason.value.trim(), notes: form.notes.value, length: form.length.value, closeOthers: form.closeOthers.checked };
+    if (payload.action === "ban" && !payload.length.trim()) return toast("Type how long the ban lasts, like 30m, 2h, 7d, or permanent.");
     return caseCall(form.dataset.id, payload, { warn: "Warned", kick: "Kicked (if they were in a room)", ban: "Banned", dismiss: "Dismissed" }[payload.action]);
   }
   if (kind === "board") {
@@ -1590,8 +1591,10 @@ document.addEventListener("submit", (event) => {
   }
   if (kind === "maintenance") {
     ui.busy = true;
-    return call("POST", "/maintenance", { inMinutes: Number(form.inMinutes.value), message: form.message.value })
-      .then(async () => { await refresh(); render(); toast("Maintenance scheduled; everyone online was warned"); })
+    const startsNow = !form.in.value.trim();
+    if (startsNow && !confirm("Start maintenance right now? Everyone but staff is signed out at once.")) { ui.busy = false; return; }
+    return call("POST", "/maintenance", { in: form.in.value, message: form.message.value })
+      .then(async () => { await refresh(); render(); toast(startsNow ? "Maintenance is on; players were signed out" : "Maintenance scheduled; everyone online was warned"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }

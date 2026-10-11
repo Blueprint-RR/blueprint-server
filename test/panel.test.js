@@ -66,7 +66,8 @@ test('a Coach announcement shows now and stays in the inbox', async () => {
 test('maintenance warns, signs players out, refuses logins and ends', async () => {
 	const owner = me // account 2, a Developer: staff stay in during maintenance
 	me = await player('76561190000000992')
-	const scheduled = (await panel('POST', '/maintenance', { inMinutes: 10, message: 'back soon' })).body
+	assert.equal((await panel('POST', '/maintenance', { in: 'whenever' })).status, 400)
+	const scheduled = (await panel('POST', '/maintenance', { in: '10m', message: 'back soon' })).body
 	assert.ok(scheduled.at && !scheduled.active)
 	await wait()
 	assert.equal(me.notes.find((n) => n.Id === '25')?.Msg.StartsInMinutes, 10)
@@ -82,6 +83,10 @@ test('maintenance warns, signs players out, refuses logins and ends', async () =
 	assert.equal((await panel('DELETE', '/maintenance')).body.active, false)
 	const back = await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000993', ver: '20230616' }))
 	assert.equal(back.status, 200)
+
+	// left empty, it starts now
+	assert.equal((await panel('POST', '/maintenance', { in: '', message: 'quick fix' })).body.active, true)
+	assert.equal((await panel('DELETE', '/maintenance')).body.active, false)
 })
 
 test('owners: several, all equal; only an owner changes who logs in as Coach', async () => {

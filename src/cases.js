@@ -5,6 +5,7 @@
 // they're in, a ban signs them out and keeps them out.
 import { COACH_ID, getAccount, mergeAccountData, updateAccount } from './accounts.js'
 import { db, now } from './db.js'
+import { banLength } from './duration.js'
 import { clearPresence } from './presence.js'
 import { getRoomById } from './rooms.js'
 import { staffKick } from './recnet/moderation.js'
@@ -112,9 +113,9 @@ export function warnPlayer(playerId, reason, category = 0) {
  * Bans a player: refuses their logins (for hours, or for good when hours is 0 or missing), and signs them
  * out of the game. The reason is what they're told when the game refuses them.
  */
-export function banPlayer(playerId, { reason = null, hours = 0 } = {}) {
-	const span = Number(hours)
-	const bannedUntil = Number.isFinite(span) && span > 0 ? new Date(Date.now() + span * 3_600_000).toISOString() : null
+export function banPlayer(playerId, { reason = null, hours = 0, ms = null } = {}) {
+	const span = ms ?? Number(hours) * 3_600_000
+	const bannedUntil = Number.isFinite(span) && span > 0 ? new Date(Date.now() + span).toISOString() : null
 	updateAccount(playerId, { banned: true, banReason: text(reason, 300), bannedUntil })
 	signOutNow(playerId)
 }
@@ -132,7 +133,7 @@ export function signOutNow(playerId) {
  * closeOthers also closes the other open cases against the same player with the same outcome.
  * Returns { case, closed } or { error }.
  */
-export function actOnCase(id, { action, reason, notes, hours = 0, closeOthers = false }, by) {
+export function actOnCase(id, { action, reason, notes, hours = 0, length, closeOthers = false }, by) {
 	const r = db.prepare('SELECT * FROM reports WHERE id = ?').get(id)
 	if (!r) return { error: 'No such case.' }
 	const note = text(notes) ?? r.notes ?? null
@@ -152,10 +153,17 @@ export function actOnCase(id, { action, reason, notes, hours = 0, closeOthers = 
 		if (!target) return { error: 'The reported player no longer exists. Dismiss the case instead.' }
 		if (target.id === COACH_ID) return { error: "Coach can't be warned, kicked or banned." }
 	}
+	// A ban's length is typed ("2h", "7d", "permanent"); the older numeric hours still work.
+	let banMs = null
+	if (outcome === 'banned' && length !== undefined) {
+		const parsed = banLength(length)
+		if (parsed.error) return { error: parsed.error }
+		banMs = parsed.ms
+	}
 	const why = text(reason, 300) ?? `${categoryName(r.category ?? 0)} (case ${id})`
 	if (outcome === 'warned') warnPlayer(target.id, why, r.category ?? 0)
 	if (outcome === 'kicked') staffKick(target.id, `You have been removed from this room by Blueprint staff. Reason: ${why}`)
-	if (outcome === 'banned') banPlayer(target.id, { reason: text(reason, 300) ?? categoryName(r.category ?? 0), hours })
+	if (outcome === 'banned') banPlayer(target.id, { reason: text(reason, 300) ?? categoryName(r.category ?? 0), hours, ms: banMs })
 	const ids = closeOthers && r.reported_id != null
 		? db.prepare("SELECT id FROM reports WHERE reported_id = ? AND status = 'open'").all(r.reported_id).map((x) => x.id)
 		: [id]

@@ -33,6 +33,7 @@ import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
 import { boardSettings, dropBoardMedia, saveBoard, storeBoardMedia } from '../board.js'
 import { playerStats } from './stats.js'
+import { banLength, parseDuration } from '../duration.js'
 import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
 import { subscriberCounts } from '../recnet/clubs.js'
 import { signOutNow } from '../cases.js'
@@ -777,7 +778,21 @@ adminApi.post('/broadcast', need('server'), (req, res) => {
 
 adminApi.get('/maintenance', need('server'), (_req, res) => res.json(maintenanceState()))
 
+// { in: "15m" | "1h" | "" } (empty starts it now), or the older { inMinutes } / { at }.
 adminApi.post('/maintenance', need('server'), (req, res) => {
+	if (req.body?.in !== undefined) {
+		if (String(req.body.in).trim() === '') {
+			const message = String(req.body?.message ?? '').trim().slice(0, 300)
+			if (message) setSetting('maintenanceMessage', message)
+			coachAnnounce('Blueprint is going down for maintenance now.' + (message ? ' ' + message : ''))
+			start()
+			audit('admin', 'started maintenance now' + (message ? ': ' + message : ''), { actor: req.login.username })
+			return res.json(maintenanceState())
+		}
+		const ms = parseDuration(req.body.in)
+		if (ms === null) return fail(res, 400, `"${String(req.body.in).trim()}" isn't a length of time. Try 15m, 1h or 2 hours, or leave it empty to start now.`)
+		req.body.inMinutes = ms / 60_000
+	}
 	const minutes = Number(req.body?.inMinutes)
 	const at = typeof req.body?.at === 'string' && req.body.at ? Date.parse(req.body.at) : Date.now() + minutes * 60_000
 	if (Number.isNaN(at) || at < Date.now() - 60_000 || at > Date.now() + 7 * 24 * 3600_000) return fail(res, 400, 'Pick a time within the next week.')
@@ -962,7 +977,7 @@ adminApi.get('/cases/:id', need('cases'), (req, res) => {
 adminApi.post('/cases/:id', need('cases'), (req, res) => {
 	const body = req.body ?? {}
 	const action = String(body.action ?? '')
-	const result = actOnCase(Number(req.params.id), { action, reason: body.reason, notes: body.notes, hours: body.hours, closeOthers: body.closeOthers === true }, req.login.username)
+	const result = actOnCase(Number(req.params.id), { action, reason: body.reason, notes: body.notes, hours: body.hours, length: body.length, closeOthers: body.closeOthers === true }, req.login.username)
 	if (result.error) return fail(res, 400, result.error)
 	if (action !== 'note') {
 		audit('admin', `${action === 'reopen' ? 'reopened' : 'closed'} case ${req.params.id}` + (action === 'reopen' ? '' : ` (${result.case.outcome})`) + (result.closed.length > 1 ? ` and ${result.closed.length - 1} more` : ''),
@@ -1022,9 +1037,18 @@ adminApi.post('/players/:id/ban', need('players'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	if (account.id === COACH_ID) return fail(res, 400, "The built-in account can't be banned.")
-	const hours = Number(req.body?.hours ?? 0)
-	if (!Number.isFinite(hours) || hours < 0 || hours > 24 * 365 * 10) return fail(res, 400, 'The ban length has to be a number of hours (0 for permanent).')
-	banPlayer(account.id, { reason: String(req.body?.reason ?? ''), hours })
+	// { length: "30m" | "7d" | "permanent" }; the older { hours } (0 = for good) still works.
+	let ms
+	if (req.body?.length !== undefined) {
+		const parsed = banLength(req.body.length)
+		if (parsed.error) return fail(res, 400, parsed.error)
+		ms = parsed.ms
+	} else {
+		const hours = Number(req.body?.hours ?? 0)
+		if (!Number.isFinite(hours) || hours < 0 || hours > 24 * 365 * 10) return fail(res, 400, 'The ban length has to be a number of hours (0 for permanent).')
+		ms = hours * 3_600_000
+	}
+	banPlayer(account.id, { reason: String(req.body?.reason ?? ''), ms })
 	const after = getAccount(account.id)
 	audit('admin', `banned ${account.username} ${after.banned_until ? 'until ' + after.banned_until : 'permanently'}` + (after.ban_reason ? ` (${after.ban_reason})` : ''),
 		{ actor: req.login.username, accountId: account.id })

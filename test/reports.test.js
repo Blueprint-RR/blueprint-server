@@ -77,7 +77,8 @@ test('a warning reaches the player; a timed ban with a reason keeps them out, th
 	assert.ok(c.notes.some((n) => n.Id === '2' && n.Msg.Type === 30 && n.Msg.Data.includes('Keep it friendly')))
 	assert.equal((await panel('POST', '/cases/' + cases[0].id, { action: 'ban' })).status, 400) // closed: reopen first
 
-	const banned = await panel('POST', '/cases/' + cases[1].id, { action: 'ban', reason: 'Griefing', hours: 24 })
+	assert.equal((await panel('POST', '/cases/' + cases[1].id, { action: 'ban', reason: 'Griefing', length: '' })).status, 400)
+	const banned = await panel('POST', '/cases/' + cases[1].id, { action: 'ban', reason: 'Griefing', length: '1d' })
 	assert.equal(banned.body.case.outcome, 'banned')
 	await wait()
 	assert.ok(c.notes.some((n) => n.Id === '6'), 'signed out at once')
@@ -88,8 +89,10 @@ test('a warning reaches the player; a timed ban with a reason keeps them out, th
 	assert.equal(player.banReason, 'Griefing')
 	assert.ok(Date.parse(player.bannedUntil) > Date.now() + 23 * 3600_000)
 
-	// the panel's own ban: for good, then lifted
-	assert.equal((await panel('POST', `/players/${b.id}/ban`, { reason: 'Spam', hours: 0 })).body.bannedUntil, null)
+	// the panel's own ban: a typed length is required, then for good, then lifted
+	assert.equal((await panel('POST', `/players/${b.id}/ban`, { reason: 'Spam', length: '' })).status, 400)
+	assert.equal((await panel('POST', `/players/${b.id}/ban`, { reason: 'Spam', length: '0s' })).status, 400)
+	assert.equal((await panel('POST', `/players/${b.id}/ban`, { reason: 'Spam', length: 'permanent' })).body.bannedUntil, null)
 	const forGood = await (await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'cached_login', platform: '0', platform_id: '76561190000000603', ver: '20230616' }))).json()
 	assert.match(forGood.error_description, /banned from Blueprint permanently\. Reason: Spam/)
 	await panel('DELETE', `/players/${b.id}/ban`)
