@@ -90,3 +90,10 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   coverage uses nonexistent account 999999999. The old avatar is not recoverable; DB backed up as data/*.bak-doll.
   Other account-2 data the replay may have written is unchecked. The chat id may be fine: retry it.
 - PLAY black screen (2026-10-10): the last call before the hang was POST relationships/v1/bulkignoreplatformusers (unhandled). It now answers []. Not yet confirmed to be the cause.
+- PLAY still hangs with bulkignore fixed. No record of PLAY ever reaching the dorm on this build.
+  The last requests are avatar/v2, avatar/v4/items, quickPlay getandclear (matches RecFlare), config/v2,
+  backtrace, defaultbaseavataritems. After that the game sends no requests and Player.log is silent until quit.
+  No matchmake/goto call is ever made. The cdn/sigs/0e72ba09... 404 is a "File check failed" (RecFlare 404s it too).
+  "Uploading Crash Report" lines are only that 404. Next: find what the PLAY flow awaits after
+  defaultbaseavataritems (Ghidra: callers around the dorm load / Photon connect). Check whether Photon
+  connects at all; the PingNetworkRegions wait took 5s.
