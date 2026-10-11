@@ -145,5 +145,5 @@ listener.listen(config.port, config.bind, () => {
 	say('ready', 'Blueprint server for build ' + GAME_VERSION + ' on port ' + config.port)
 	say('ready', 'game address:  https://localhost:' + config.port + (config.publicUrl ? '   (friends: ' + config.publicUrl + ')' : ''))
 	say('ready', 'admin panel:   http://localhost:' + config.port + '/admin/')
-	if (!config.photon.realtimeAppId) say('ready', 'no Photon app ids set yet (data/config.json): rooms will load offline')
+	if (!config.photon.realtimeAppId) say('ready', 'no Photon app ids set yet (data/config.json): rooms will not load (Photon refuses an empty app id)')
 })

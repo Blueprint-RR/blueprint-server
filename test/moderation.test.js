@@ -105,7 +105,7 @@ test('the small reads the game makes around play all answer', async () => {
 	assert.ok(emojis.length > 100 && emojis.includes('😀'))
 	assert.ok((await (await a.call('GET', '/svc/api/api/activities/charades/v1/words/Charades')).json()).length > 10)
 	assert.deepEqual(await (await a.call('GET', '/svc/api/voice/config')).json(), {})
-	assert.deepEqual(await (await a.call('GET', '/svc/moderation/voice/config')).json(), {})
+	assert.deepEqual(await (await a.call('GET', '/svc/moderation/voice/config')).json(), { AccountId: '', ApiKey: '' })
 	const online = await (await a.call('POST', '/svc/api/api/messages/v1/friendOnlineStatus')).json()
 	assert.deepEqual(online, { success: true, value: { FriendsOnlineCount: 0 } })
 	const gift = await (await a.call('POST', '/svc/api/api/avatar/v2/gifts/generate', 'GiftContext=3&Xp=50', FORM)).json()

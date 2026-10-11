@@ -50,7 +50,8 @@ platformNotifications.get('/accounts/:id/receives/GameplayInvites', requireAccou
 // ---- moderation service: voice moderation settings ----
 
 export const moderationService = Router()
-moderationService.get('/voice/config', (_req, res) => res.json({}))
+// Voice-moderation vendor credentials. Blank turns it off; an empty object fails to parse ("Failed to download ToxMod configuration").
+moderationService.get('/voice/config', (_req, res) => res.json({ AccountId: '', ApiKey: '' }))
 
 // ---- telemetry: accepted and thrown away ----
 
