@@ -145,7 +145,8 @@ function nextSubRoomId() {
 
 /** The player's own dorm, made from the DormRoom template the first time it is asked for. */
 export function getOrCreateDorm(accountId, username) {
-	const existing = db.prepare('SELECT * FROM rooms WHERE creator_id = ? AND is_dorm = 1 ORDER BY id LIMIT 1').get(accountId)
+	// Never the template every dorm is copied from (room 1, which Coach "made"): Coach gets a dorm of its own.
+	const existing = db.prepare('SELECT * FROM rooms WHERE creator_id = ? AND is_dorm = 1 AND id != ? ORDER BY id LIMIT 1').get(accountId, DORM_TEMPLATE_ID)
 	if (existing) return hydrate(existing)
 	return transaction(() => {
 		const template = JSON.parse(db.prepare('SELECT data FROM rooms WHERE id = ?').get(DORM_TEMPLATE_ID)?.data ?? '{}')

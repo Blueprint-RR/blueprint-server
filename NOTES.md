@@ -76,6 +76,13 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   transaction() now nests. Devlocker adds virtual consumable stacks of 999 (ids from 1.9e9, never consumed).
   Board: MOTD naming, first-frame thumbnails in the panel, YouTube import via yt-dlp (BLUEPRINT_YTDLP).
   Typed durations (src/duration.js) for maintenance (empty = now) and bans (empty/zero refused).
+- Cheer badge: the server side matches RecFlare (stored, pushed as ReputationUpdate, read back). Suspected
+  cause in game: a pinned cheer shows with the count of that cheer received, and nobody had cheered lunar.
+  Panel now sets cheer counts; test players can cheer for real; each pin is logged ("[cheer] account N
+  pinned cheer C"). Coach's dorm was room 1 (the dorm template): getOrCreateDorm now skips it.
+  Board videos: no request for the video ever reached the server. Patch now hooks VideoPlayer.url
+  (src/Video.cs in blueprint-patch): logs "[Video] <url>", sends rec.net and https-to-us over plain http.
+  Test harness picks a free port (random ports collided now and then).
 - Batch 1 (2026-10-10): src/recnet/moderation.js (instantKick, roomModKick, voteToKick, playerwarnings, verifyRole),
   match invites + /matchmake/invite/:id, emoji whitelist, charades, gifts/generate, friendOnlineStatus, voice config,
   commerce / platformnotifications / moderation services. Tests: test/moderation.test.js. 159 -> 134 missing.

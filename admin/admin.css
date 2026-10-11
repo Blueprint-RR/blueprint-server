@@ -720,3 +720,4 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 .board-video-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .board-yt { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; } .board-yt .input { flex: 1 1 260px; }
+.cheer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; } .cheer-cell { display: grid; gap: 4px; }

@@ -33,6 +33,7 @@ import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
 import { boardSettings, dropBoardMedia, importYouTube, saveBoard, storeBoardMedia } from '../board.js'
 import { playerStats } from './stats.js'
+import { cheerCategoryOf, cheerCounts, giveCheer, setCheerCounts } from '../recnet/progression.js'
 import { banLength, parseDuration } from '../duration.js'
 import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
 import { subscriberCounts } from '../recnet/clubs.js'
@@ -422,6 +423,7 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		isJunior: accountData(account).isJunior === true,
 		subscribers: { ...subscriberCounts(account.id), fake: Number.isSafeInteger(accountData(account).fakeSubscribers) ? accountData(account).fakeSubscribers : null },
 		ips: ipsOf(account.id),
+		cheers: cheerCounts(account.id),
 	})
 })
 
@@ -507,6 +509,13 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 			changed.push(label + (body[key] ? ' on' : ' off'))
 		}
 	}
+	// The cheers they've received, by category: { general, helpful, sportsman, greatHost, creative }.
+	let cheers
+	if (body.cheers && typeof body.cheers === 'object') {
+		const now = cheerCounts(account.id)
+		const diff = Object.keys(body.cheers).filter((k) => k in now && k !== 'selected' && Number.isSafeInteger(Number(body.cheers[k])) && Number(body.cheers[k]) >= 0 && Number(body.cheers[k]) !== now[k])
+		if (diff.length) { cheers = body.cheers; changed.push('cheers (' + diff.join(', ') + ')') }
+	}
 	if (body.fakeSubscribers !== undefined) {
 		const fake = body.fakeSubscribers === null || body.fakeSubscribers === '' ? null : Number(body.fakeSubscribers)
 		if (fake !== null && (!Number.isSafeInteger(fake) || fake < 0 || fake > 2_000_000_000)) return fail(res, 400, 'The subscriber count has to be a whole number, 0 or more.')
@@ -543,6 +552,7 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 	if (data !== undefined) setAccountData(account.id, data)
 	if (devLocker !== undefined) mergeAccountData(account.id, { devLocker })
 	if (Object.keys(flags).length) mergeAccountData(account.id, flags)
+	if (cheers) setCheerCounts(account.id, cheers)
 	if (tokens !== undefined) setBalance(account.id, tokens)
 	if (avatar === null) db.prepare("DELETE FROM account_blobs WHERE account_id = ? AND kind = 'avatar'").run(account.id)
 	else if (avatar !== undefined) setBlob(account.id, 'avatar', avatar)
@@ -921,6 +931,11 @@ const TEST_ACTIONS = {
 	join: (me, other) => joinPlayerInstance(me, other),
 	'accept-invite': (me, other) => acceptLatestInvite(me, other),
 	'accept-role': (me) => acceptRoleInvites(me),
+	// a real cheer: credit spent, counted, and played on their screen. Text names the kind (default helpful).
+	cheer: (me, other, text) => {
+		const why = giveCheer(me, other, cheerCategoryOf(text || 'helpful'))
+		return why ? { error: why } : null
+	},
 	report: (me, other, text) => fileReport(me, { reportedId: other, category: 103, details: text || 'Reported by a test player', roomId: presenceOf(other)?.roomInstance?.roomId ?? null }),
 	introduce: (me, other, text) => sendPlayerMessage(me, other, 130, text),
 	gift: (me, other) => {

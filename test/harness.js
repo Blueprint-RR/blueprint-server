@@ -1,6 +1,6 @@
-// Shared test setup: a server on a random port with a throwaway data folder, and players who log in,
+// Shared test setup: a server on a free port with a throwaway data folder, and players who log in,
 // make calls and listen on the live notification hub. Each test file gets its own server.
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,7 +16,9 @@ export const wait = (ms = 200) => new Promise((r) => setTimeout(r, ms))
 
 /** Starts a server for this test file and returns its address. Stopped and cleaned up after the file. */
 export function useServer(name) {
-	const port = 5100 + Math.floor(Math.random() * 800)
+	// a port the system says is free (a random pick collided now and then when every file ran at once)
+	const port = Number(execFileSync(process.execPath, ['-e',
+		"const s = require('net').createServer().listen(0, '127.0.0.1', () => { process.stdout.write(String(s.address().port)); s.close() })"]))
 	const game = 'https://localhost:' + port
 	const dataDir = mkdtempSync(join(tmpdir(), 'blueprint-' + name + '-'))
 	const sockets = []

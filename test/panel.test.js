@@ -147,3 +147,20 @@ test('a co-owner does everything an owner does except make or touch owners', asy
 	assert.equal((await asCo('DELETE', '/logins/owner')).status, 403)
 	assert.equal((await asCo('POST', '/logins/owner/reset')).status, 403)
 })
+
+test('a test player cheers you for real, and the panel sets the cheers a player has had', async () => {
+	await panel('POST', '/testing/players', { count: 1 })
+	const tester = (await panel('GET', '/testing')).body.players.at(-1)
+	me.notes.length = 0
+	assert.equal((await panel('POST', `/testing/players/${tester.account}/act`, { action: 'cheer', target: me.id, text: 'great host' })).status, 200)
+	await wait()
+	assert.ok(me.notes.some((n) => n.Id === '2' && n.Msg.Type === 50 && n.Msg.Data === '30'), 'the cheer plays')
+	const rep = async () => (await (await me.call('GET', `/svc/api/api/playerReputation/v1/${me.id}`)).json())
+	assert.equal((await rep()).CheerGreatHost, 1)
+	assert.equal((await panel('POST', `/testing/players/${tester.account}/act`, { action: 'cheer', target: me.id, text: 'banana' })).status, 400)
+
+	const saved = await panel('PATCH', `/players/${me.id}`, { cheers: { helpful: 12, creative: 3 } })
+	assert.ok(saved.body.changed.some((c) => c.startsWith('cheers')))
+	assert.deepEqual([(await rep()).CheerHelpful, (await rep()).CheerCreative, (await rep()).CheerGreatHost], [12, 3, 1])
+	assert.equal((await panel('GET', `/players/${me.id}`)).body.cheers.helpful, 12)
+})

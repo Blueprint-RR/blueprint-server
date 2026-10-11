@@ -697,6 +697,9 @@ function playerPage(p) {
             <span id="p-${key}-label">${label}</span>
             <span class="hint">${hint}</span>
           </div>`).join("")}
+          <div class="field"><label>Cheers received</label>
+            <span class="cheer-grid">${CHEER_KINDS.map(([key, label]) => `<label class="cheer-cell"><span class="hint">${label}</span><input class="input" type="number" min="0" step="1" data-cheer="${key}" value="${p.cheers[key]}" ${off}></label>`).join("")}</span>
+            <span class="hint">Pinned on their profile: ${esc(CHEER_KINDS.find(([, , n]) => n === p.cheers.selected)?.[1] ?? "none")}. The game shows a pinned cheer with how many of it they've had.</span></div>
           <div class="field"><label for="p-subs">Subscriber count shown</label>
             <input class="input" id="p-subs" name="fakeSubscribers" type="number" min="0" step="1" value="${p.subscribers.fake ?? ""}" placeholder="Real count: ${p.subscribers.real}" ${off}>
             <span class="hint">What players see on their profile. Leave it empty for the real count (${p.subscribers.real}).</span></div>
@@ -824,6 +827,7 @@ function playerPage(p) {
 
 const VISIBILITY = { 0: "Private", 1: "Public", 2: "Unlisted" };
 // Per-player switches on the player page: [field, label, what it does].
+const CHEER_KINDS = [["general", "General", 0], ["helpful", "Helpful", 10], ["sportsman", "Good sport", 20], ["greatHost", "Great host", 30], ["creative", "Creative", 40]];
 const PLAYER_FLAGS = [
   ["hasPlus", "Rec Room Plus", "Their game reports a Rec Room Plus subscription. Shows once their game next checks (a room change or restart). Store discounts for Plus aren't in yet."],
   ["isInfluencer", "Influencer / video partner", "The influencer role in game, and listed among the store's influencers. Applies at their next login."],
@@ -1161,6 +1165,7 @@ const TEST_ACTIONS = [
   ["block", "Block"], ["unblock", "Unblock"], ["mute", "Mute"], ["unmute", "Unmute"],
   ["message", "Send a chat message"], ["gift", "Send a random gift"],
   ["join", "Join them in their room"], ["accept-invite", "Accept their room invite"], ["accept-role", "Accept room role invites (co-owner etc.)"],
+  ["cheer", "Cheer them (message text: helpful, general, sportsman, great host or creative)"],
   ["introduce", "Introduce them to a friend (message text: the friend's account id)"], ["report", "Report them (message text: the details)"],
 ];
 const REL = ["none", "request sent", "request received", "friends"];
@@ -1529,6 +1534,9 @@ document.addEventListener("submit", (event) => {
     const dev = form.querySelector('[data-action="player-devlocker-toggle"]');
     if (dev && !dev.disabled) body.devLocker = dev.getAttribute("aria-checked") === "true";
     form.querySelectorAll('[data-action="player-flag"]').forEach((sw) => { if (!sw.disabled) body[sw.dataset.flag] = sw.getAttribute("aria-checked") === "true"; });
+    const cheers = {};
+    form.querySelectorAll("[data-cheer]").forEach((input) => { if (!input.disabled && input.value !== "") cheers[input.dataset.cheer] = Number(input.value); });
+    if (Object.keys(cheers).length) body.cheers = cheers;
     if (form.fakeSubscribers && !form.fakeSubscribers.disabled) body.fakeSubscribers = form.fakeSubscribers.value.trim() === "" ? null : Number(form.fakeSubscribers.value);
     try {
       if (!form.data.disabled) body.data = JSON.parse(form.data.value.trim() || "{}");

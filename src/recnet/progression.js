@@ -187,13 +187,19 @@ const intField = (req, name) => (/^-?\d+$/.test(field(req, name).trim()) ? Numbe
 
 const CHEER_NAMES = { none: -1, general: 0, helpful: 10, sportmanship: 20, sportsmanship: 20, greathost: 30, creative: 40 }
 /** A cheer category sent as its number or its name. */
-const cheerCategory = (req) => intField(req, 'CheerCategory') ?? CHEER_NAMES[field(req, 'CheerCategory').trim().toLowerCase()] ?? null
+const cheerCategory = (req) => cheerCategoryOf(field(req, 'CheerCategory'))
+/** A cheer category from its number or its name ("helpful", "Great Host"); null when it's neither. */
+export const cheerCategoryOf = (value) => {
+	const text = String(value ?? '').trim()
+	return /^-?\d+$/.test(text) ? Number(text) : CHEER_NAMES[text.toLowerCase().replace(/[^a-z]/g, '')] ?? null
+}
 
 progression.post('/api/PlayerCheer/v1/SetSelectedCheer', requireAccount, (req, res) => {
 	const category = cheerCategory(req)
 	if (category === null) say('cheer', `SetSelectedCheer sent no category we know: ${JSON.stringify(req.body)} ${req.originalUrl}`)
 	if (category === null || !(category === NO_CHEER || category in CHEER_COLUMN)) return cheerResult(res, 'CheerCategory is not a cheer category')
 	const selected = category === NO_CHEER ? 0 : category
+	say('cheer', `account ${req.accountId} pinned cheer ${category} (sent ${JSON.stringify(field(req, 'CheerCategory'))})`)
 	db.prepare('INSERT INTO reputation (account_id, selected_cheer) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET selected_cheer = excluded.selected_cheer')
 		.run(req.accountId, selected)
 	notifyPlayer(req.accountId, NOTIFY.ReputationUpdate, frame(getReputation(req.accountId)))
@@ -203,10 +209,14 @@ progression.post('/api/PlayerCheer/v1/SetSelectedCheer', requireAccount, (req, r
 progression.post('/api/PlayerCheer/v1/create', requireAccount, (req, res) => {
 	const toId = intField(req, 'PlayerIdTo')
 	if (toId === null) return cheerResult(res, 'PlayerIdTo is required')
-	if (toId === req.accountId) return cheerResult(res, 'You cannot cheer yourself')
-	const category = cheerCategory(req)
-	if (category === null || !(category in CHEER_COLUMN)) return cheerResult(res, 'CheerCategory is not a cheer category')
-	if (!getAccount(toId)) return cheerResult(res, 'No such player')
+	cheerResult(res, giveCheer(req.accountId, toId, cheerCategory(req), { anonymous: /^(true|1)$/i.test(field(req, 'Anonymous').trim()) }))
+})
+
+/** One player cheers another: spends a credit, counts it, and plays it. Null, or why it was refused. */
+export function giveCheer(fromId, toId, category, { anonymous = false } = {}) {
+	if (toId === fromId) return 'You cannot cheer yourself'
+	if (category === null || !(category in CHEER_COLUMN)) return 'CheerCategory is not a cheer category'
+	if (!getAccount(toId)) return 'No such player'
 
 	// A day's credit: the first cheer opens a 24-hour window and it refills when that has passed.
 	const cutoff = new Date(Date.now() - CHEER_WINDOW_MS).toISOString()
@@ -215,20 +225,36 @@ progression.post('/api/PlayerCheer/v1/create', requireAccount, (req, res) => {
 			cheers_left = CASE WHEN player_cheer.created <= ? THEN ? ELSE player_cheer.cheers_left - 1 END,
 			created = CASE WHEN player_cheer.created <= ? THEN excluded.created ELSE player_cheer.created END
 		WHERE player_cheer.created <= ? OR player_cheer.cheers_left > 0 RETURNING cheers_left`)
-		.get(req.accountId, DAILY_CHEER_CREDIT - 1, now(), cutoff, DAILY_CHEER_CREDIT - 1, cutoff, cutoff)
-	if (!left) return cheerResult(res, 'You are out of cheers for today')
+		.get(fromId, DAILY_CHEER_CREDIT - 1, now(), cutoff, DAILY_CHEER_CREDIT - 1, cutoff, cutoff)
+	if (!left) return 'You are out of cheers for today'
 
 	const column = CHEER_COLUMN[category]
 	db.prepare(`INSERT INTO reputation (account_id, ${column}) VALUES (?, 1) ON CONFLICT(account_id) DO UPDATE SET ${column} = reputation.${column} + 1`).run(toId)
-	const anonymous = /^(true|1)$/i.test(field(req, 'Anonymous').trim())
 	notifyPlayer(toId, NOTIFY.MessageReceived, {
-		FromPlayerId: anonymous ? 0 : req.accountId, ToPlayerId: toId, Type: anonymous ? MESSAGE.PlayerCheerAnonymous : MESSAGE.PlayerCheer, Data: String(category),
+		FromPlayerId: anonymous ? 0 : fromId, ToPlayerId: toId, Type: anonymous ? MESSAGE.PlayerCheerAnonymous : MESSAGE.PlayerCheer, Data: String(category),
 	})
 	// The cheer plays in front of the room, so everyone there hears the new numbers.
 	const cheered = frame(getReputation(toId))
 	notifyPlayer(toId, NOTIFY.ReputationUpdate, cheered)
-	const instance = presenceOf(req.accountId)?.roomInstance
+	const instance = presenceOf(fromId)?.roomInstance
 	if (instance) notifyPlayers(playersIn(instance.roomInstanceId).filter((id) => id !== toId), NOTIFY.ReputationUpdate, cheered)
-	notifyPlayer(req.accountId, NOTIFY.ReputationUpdate, frame(getReputation(req.accountId)))
-	cheerResult(res)
-})
+	notifyPlayer(fromId, NOTIFY.ReputationUpdate, frame(getReputation(fromId)))
+	return null
+}
+
+/** The panel sets the cheers a player has received: { general, helpful, sportsman, greatHost, creative }. */
+export function setCheerCounts(accountId, counts) {
+	const columns = { general: 'cheer_general', helpful: 'cheer_helpful', sportsman: 'cheer_sportsman', greatHost: 'cheer_great_host', creative: 'cheer_creative' }
+	for (const [key, column] of Object.entries(columns)) {
+		const n = Number(counts?.[key])
+		if (!Number.isSafeInteger(n) || n < 0) continue
+		db.prepare(`INSERT INTO reputation (account_id, ${column}) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET ${column} = excluded.${column}`).run(accountId, n)
+	}
+	notifyPlayer(accountId, NOTIFY.ReputationUpdate, frame(getReputation(accountId)))
+}
+
+/** For the panel: the cheers received, by name. */
+export function cheerCounts(accountId) {
+	const r = getReputation(accountId)
+	return { general: r.CheerGeneral, helpful: r.CheerHelpful, sportsman: r.CheerSportsman, greatHost: r.CheerGreatHost, creative: r.CheerCreative, selected: r.SelectedCheer }
+}

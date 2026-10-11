@@ -2,9 +2,9 @@
 // roles, subrooms, deleting it, and finding rooms by name whatever their case.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { FORM, useServer, wait } from './harness.js'
+import { FORM, form as authForm, useServer, wait } from './harness.js'
 
-const { player } = useServer('rooms')
+const { game: GAME, player, panelOwner } = useServer('rooms')
 
 const form = (fields) => new URLSearchParams(fields).toString()
 const call = async (p, method, path, fields) => (await p.call(method, '/svc/rooms' + path, fields === undefined ? undefined : form(fields), FORM)).json()
@@ -165,4 +165,14 @@ test('a subroom moves to another of your rooms, keeping its id and saves', async
 	assert.ok((await call(owner, 'GET', `/rooms/${b.RoomId}`)).SubRooms.some((s) => s.SubRoomId === annex && s.RoomId === b.RoomId))
 	const only = (await call(owner, 'GET', `/rooms/${a.RoomId}`)).SubRooms
 	assert.equal((await move(owner, a.RoomId, only[0].SubRoomId, b.RoomId)).Error, "You can't move a room's only subroom!")
+})
+
+test("Coach's dorm is its own room, never the template every dorm is copied from", async () => {
+	const panel = await panelOwner()
+	assert.equal((await panel('POST', '/players/1/steam', { steam: '76561190000000989' })).status, 200)
+	const login = await (await fetch(GAME + '/svc/auth/connect/token', authForm({ grant_type: 'cached_login', platform: '0', platform_id: '76561190000000989', account_id: '1', ver: '20230616' }))).json()
+	const coach = (method, path) => fetch(GAME + path, { method, headers: { authorization: 'Bearer ' + login.access_token } }).then((r) => r.json())
+	const dorm = (await coach('POST', '/svc/match/matchmake/dorm')).roomInstance
+	assert.ok(dorm.roomId >= 1000, 'a dorm of its own, not room 1')
+	assert.equal((await coach('GET', '/svc/rooms/rooms/1')).Name, 'DormRoom')
 })
