@@ -35,6 +35,8 @@ test('the pinned cheer badge sticks and cheers count on the cheered profile', as
 	assert.equal((await (await pin(a, 7)).json()).Success, false)
 	await pin(a, 30)
 	assert.equal((await get(b, `/svc/api/api/playerReputation/v2/bulk?id=${a.id}`))[0].SelectedCheer, 30)
+	await pin(a, 'Creative') // by name works too
+	assert.equal((await get(a, `/svc/api/api/playerReputation/v1/${a.id}`)).SelectedCheer, 40)
 	await pin(a, -1)
 	assert.equal((await get(a, `/svc/api/api/playerReputation/v1/${a.id}`)).SelectedCheer, 0)
 

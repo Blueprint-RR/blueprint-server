@@ -22,6 +22,8 @@ const STEAM = 0
 const STEAM_ID = /^7656119\d{10}$/
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
+import { isStaffRole, maintenanceActive } from '../maintenance.js'
+
 const NOT_ALLOWED = {
 	'not on the whitelist': "This Steam account isn't on the Blueprint whitelist. Ask lunar to add you.",
 	'paused on the whitelist': 'Your access to Blueprint is paused. Ask lunar.',
@@ -198,6 +200,10 @@ auth.post('/connect/token', (req, res) => {
 			deny(steamId, 'banned')
 			return refused(res, NOT_ALLOWED.banned)
 		}
+	}
+	if (maintenanceActive() && !isStaffRole(account.role)) {
+		deny(steamId, 'maintenance')
+		return refused(res, 'Blueprint is down for maintenance. Try again soon.')
 	}
 	if (isNew) {
 		audit('account', 'account ' + account.username + ' (account ' + account.id + ') was created by the game' + (password !== '' ? ', with a password' : ''), {

@@ -6,9 +6,10 @@
 // cost; crossing one pays a level-up gift (a consumable or a piece of clothing of that level's
 // rarity). The level and XP live on the account row, which the panel's player editor also sets.
 import { Router } from 'express'
-import { getAccount } from '../accounts.js'
+import { getAccount, onAccountChanged } from '../accounts.js'
 import { staticJson } from '../config.js'
 import { db, now } from '../db.js'
+import { say } from '../log.js'
 import { presenceOf, playersIn } from '../presence.js'
 import { field, idList, requireAccount } from './common.js'
 import { notifyPlayer, notifyPlayers } from './notify.js'
@@ -65,6 +66,9 @@ export function addXp(accountId, xp) {
 	for (const reached1 of reached) grantLevelUpGift(accountId, reached1)
 	return { progression, levelsReached: reached }
 }
+
+// The panel's level and XP editor shows in game at once too.
+onAccountChanged((id, fields) => { if ('level' in fields || 'xp' in fields) pushProgression(getProgression(id)) })
 
 const pushProgression = (p) => notifyPlayer(p.PlayerId, NOTIFY.LevelUpdate, { PlayerId: p.PlayerId, Level: p.Level, XP: p.XP })
 
@@ -180,8 +184,13 @@ progression.all(['/api/playerReputation/v1/bulk', '/api/playerReputation/v2/bulk
 const cheerResult = (res, message = null) => res.json({ Success: message === null, Message: message })
 const intField = (req, name) => (/^-?\d+$/.test(field(req, name).trim()) ? Number(field(req, name)) : null)
 
+const CHEER_NAMES = { none: -1, general: 0, helpful: 10, sportmanship: 20, sportsmanship: 20, greathost: 30, creative: 40 }
+/** A cheer category sent as its number or its name. */
+const cheerCategory = (req) => intField(req, 'CheerCategory') ?? CHEER_NAMES[field(req, 'CheerCategory').trim().toLowerCase()] ?? null
+
 progression.post('/api/PlayerCheer/v1/SetSelectedCheer', requireAccount, (req, res) => {
-	const category = intField(req, 'CheerCategory')
+	const category = cheerCategory(req)
+	if (category === null) say('cheer', `SetSelectedCheer sent no category we know: ${JSON.stringify(req.body)} ${req.originalUrl}`)
 	if (category === null || !(category === NO_CHEER || category in CHEER_COLUMN)) return cheerResult(res, 'CheerCategory is not a cheer category')
 	const selected = category === NO_CHEER ? 0 : category
 	db.prepare('INSERT INTO reputation (account_id, selected_cheer) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET selected_cheer = excluded.selected_cheer')
@@ -194,7 +203,7 @@ progression.post('/api/PlayerCheer/v1/create', requireAccount, (req, res) => {
 	const toId = intField(req, 'PlayerIdTo')
 	if (toId === null) return cheerResult(res, 'PlayerIdTo is required')
 	if (toId === req.accountId) return cheerResult(res, 'You cannot cheer yourself')
-	const category = intField(req, 'CheerCategory')
+	const category = cheerCategory(req)
 	if (category === null || !(category in CHEER_COLUMN)) return cheerResult(res, 'CheerCategory is not a cheer category')
 	if (!getAccount(toId)) return cheerResult(res, 'No such player')
 

@@ -4,7 +4,7 @@
 import { Router } from 'express'
 import { getAccount } from '../accounts.js'
 import { db, now, transaction } from '../db.js'
-import { notifyPlayer } from './notify.js'
+import { notifyPlayer, notifyPlayers } from './notify.js'
 import { field, requireAccount } from './common.js'
 
 export const social = Router()
@@ -30,12 +30,14 @@ function setType(ownerId, otherId, type) {
 export const friendIds = (accountId) =>
 	db.prepare('SELECT other_id FROM relationships WHERE owner_id = ? AND type = ?').all(accountId, TYPE.Friend).map((r) => r.other_id)
 
-export function sendMessage(fromId, toId, type, data = '', roomId = null, playerEventId = null) {
+/** Stores a message in the player's inbox and shows it in their game. queue: false skips the live copy for an offline player (they read the inbox at login). */
+export function sendMessage(fromId, toId, type, data = '', roomId = null, playerEventId = null, { queue = true } = {}) {
 	const sentAt = now()
 	const id = Number(db.prepare('INSERT INTO messages (from_player_id, to_player_id, type, data, room_id, player_event_id, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
 		.run(fromId, toId, type, data, roomId, playerEventId, sentAt).lastInsertRowid)
 	const message = { Id: id, FromPlayerId: fromId, ToPlayerId: toId, SentTime: sentAt, Type: type, Data: data, RoomId: roomId, PlayerEventId: playerEventId }
-	notifyPlayer(toId, 2, message) // MessageReceived
+	if (queue) notifyPlayer(toId, 2, message) // MessageReceived
+	else notifyPlayers([toId], 2, message)
 	return message
 }
 
@@ -54,8 +56,7 @@ function target(req) {
 const bad = (res) => res.status(400).json({ error: 'invalid player id' })
 
 social.get('/api/relationships/v2/get', requireAccount, (req, res) => {
-	const rows = db.prepare('SELECT other_id FROM relationships WHERE owner_id = ?').all(req.accountId)
-	res.json(rows.map((r) => toResponse(req.accountId, r.other_id)))
+	res.json(relationshipsOf(req.accountId))
 })
 
 social.get('/api/relationships/mutualfriends', requireAccount, (req, res) => {
@@ -68,56 +69,83 @@ social.get('/api/relationships/mutualfriends', requireAccount, (req, res) => {
 	}))
 })
 
+// ---- the friend ops, also used by the panel's test players ----
+
+/** A friend request (or, when they already asked, accepting theirs). The caller's view after. */
+export function sendFriendRequest(fromId, toId) {
+	const mine = row(fromId, toId)?.type ?? 0
+	transaction(() => {
+		if (mine === TYPE.RequestReceived) {
+			setType(fromId, toId, TYPE.Friend)
+			setType(toId, fromId, TYPE.Friend)
+		} else if (mine === TYPE.None) {
+			setType(fromId, toId, TYPE.RequestSent)
+			setType(toId, fromId, TYPE.RequestReceived)
+		}
+	})
+	const after = row(fromId, toId)?.type ?? 0
+	if (after !== mine) {
+		pushBoth(fromId, toId)
+		sendMessage(fromId, toId, after === TYPE.Friend ? MESSAGE.FriendRequestAccepted : MESSAGE.FriendInvite)
+	}
+	return toResponse(fromId, toId)
+}
+
+/** Accepts their request; force (addfriend) makes friends without one. */
+export function acceptFriendRequest(byId, otherId, { force = false } = {}) {
+	const mine = row(byId, otherId)?.type ?? 0
+	if (mine === TYPE.RequestReceived || (force && mine !== TYPE.Friend)) {
+		transaction(() => {
+			setType(byId, otherId, TYPE.Friend)
+			setType(otherId, byId, TYPE.Friend)
+		})
+		pushBoth(byId, otherId)
+		sendMessage(byId, otherId, MESSAGE.FriendRequestAccepted)
+	}
+	return toResponse(byId, otherId)
+}
+
+/** Unfriends, cancels a request or declines one. */
+export function removeFriend(byId, otherId) {
+	if ((row(byId, otherId)?.type ?? 0) !== TYPE.None) {
+		transaction(() => {
+			setType(byId, otherId, TYPE.None)
+			setType(otherId, byId, TYPE.None)
+		})
+		pushBoth(byId, otherId)
+	}
+	return toResponse(byId, otherId)
+}
+
+const FLAGS = ['ignored', 'muted', 'favorited']
+/** Ignore (block), mute or favorite another player, from the owner's side only. */
+export function setRelationshipFlag(ownerId, otherId, column, value) {
+	if (!FLAGS.includes(column) || ownerId === otherId) throw new Error('bad relationship flag')
+	db.prepare('INSERT INTO relationships (owner_id, other_id, ' + column + ') VALUES (?, ?, ?) ON CONFLICT(owner_id, other_id) DO UPDATE SET ' + column + ' = excluded.' + column)
+		.run(ownerId, otherId, value ? 1 : 0)
+	notifyPlayer(ownerId, 1, toResponse(ownerId, otherId))
+	return toResponse(ownerId, otherId)
+}
+
+export const relationshipsOf = (ownerId) =>
+	db.prepare('SELECT other_id FROM relationships WHERE owner_id = ? AND other_id != owner_id').all(ownerId).map((r) => toResponse(ownerId, r.other_id))
+
 social.all('/api/relationships/v2/sendfriendrequest', requireAccount, (req, res) => {
 	const other = target(req)
 	if (other === null) return bad(res)
-	const mine = row(req.accountId, other)?.type ?? 0
-	transaction(() => {
-		if (mine === TYPE.RequestReceived) {
-			// they already asked: this accepts
-			setType(req.accountId, other, TYPE.Friend)
-			setType(other, req.accountId, TYPE.Friend)
-		} else if (mine === TYPE.None) {
-			setType(req.accountId, other, TYPE.RequestSent)
-			setType(other, req.accountId, TYPE.RequestReceived)
-		}
-	})
-	const after = row(req.accountId, other)?.type ?? 0
-	if (after !== mine) {
-		pushBoth(req.accountId, other)
-		sendMessage(req.accountId, other, after === TYPE.Friend ? MESSAGE.FriendRequestAccepted : MESSAGE.FriendInvite)
-	}
-	res.json(toResponse(req.accountId, other))
+	res.json(sendFriendRequest(req.accountId, other))
 })
 
 social.all(['/api/relationships/v2/acceptfriendrequest', '/api/relationships/v2/addfriend'], requireAccount, (req, res) => {
 	const other = target(req)
 	if (other === null) return bad(res)
-	const mine = row(req.accountId, other)?.type ?? 0
-	const accepting = mine === TYPE.RequestReceived
-	const adding = req.path.endsWith('addfriend') && mine !== TYPE.Friend
-	if (accepting || adding) {
-		transaction(() => {
-			setType(req.accountId, other, TYPE.Friend)
-			setType(other, req.accountId, TYPE.Friend)
-		})
-		pushBoth(req.accountId, other)
-		sendMessage(req.accountId, other, MESSAGE.FriendRequestAccepted)
-	}
-	res.json(toResponse(req.accountId, other))
+	res.json(acceptFriendRequest(req.accountId, other, { force: req.path.endsWith('addfriend') }))
 })
 
 social.all('/api/relationships/v2/removefriend', requireAccount, (req, res) => {
 	const other = target(req)
 	if (other === null) return bad(res)
-	if ((row(req.accountId, other)?.type ?? 0) !== TYPE.None) {
-		transaction(() => {
-			setType(req.accountId, other, TYPE.None)
-			setType(other, req.accountId, TYPE.None)
-		})
-		pushBoth(req.accountId, other)
-	}
-	res.json(toResponse(req.accountId, other))
+	res.json(removeFriend(req.accountId, other))
 })
 
 for (const [path, column, value] of [
@@ -127,9 +155,7 @@ for (const [path, column, value] of [
 	social.all('/api/relationships/v1/' + path, requireAccount, (req, res) => {
 		const other = target(req)
 		if (other === null) return bad(res)
-		db.prepare('INSERT INTO relationships (owner_id, other_id, ' + column + ') VALUES (?, ?, ?) ON CONFLICT(owner_id, other_id) DO UPDATE SET ' + column + ' = excluded.' + column)
-			.run(req.accountId, other, value)
-		notifyPlayer(req.accountId, 1, toResponse(req.accountId, other))
+		setRelationshipFlag(req.accountId, other, column, value)
 		res.json({ Success: true, Message: '' })
 	})
 }

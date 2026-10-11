@@ -112,3 +112,11 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   lists.js (algorithmiclists rows). Tests: progression.test.js, rooms.test.js.
   - Open: private rooms from the watch (need a log of the attempt); externalfriendinvite/v1/getplatformreferrers
     (no known shape); room bans still not stored.
+- 2026-10-11 (panel batch): gift boxes from the panel (catalog search; static/catalog.json built by
+  tools/build-catalog.mjs from our storefronts + RecFlare's Watch_EnumValue_3/skins dumps); devlocker (account data
+  devLocker: the whole catalog is served as owned, nothing written); Coach announcements land in every inbox too;
+  scheduled maintenance (maintenance.js: ServerMaintenance 25 warnings, Logout 6 + sign-out at start, logins refused
+  for non-staff until ended, survives restarts); Testing page (test players act on real players: friend, block, mute,
+  message, gift, online). Co-owner invites arrive as message type 62 in the inbox. Relationship rows to yourself are
+  deleted (migration) and never listed. Invention saves tidy a bad name instead of refusing (a holotar save got 400);
+  refusals are logged. Cheer category accepted by name too, and an unknown one is logged.

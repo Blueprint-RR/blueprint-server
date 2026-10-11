@@ -12,6 +12,8 @@ import { getAccount } from '../accounts.js'
 import { ROOT, staticJson } from '../config.js'
 import { db } from '../db.js'
 import { requireAccount } from './common.js'
+import { hasDevLocker } from './catalog.js'
+import { accountIdFromRequest } from '../jwt.js'
 import { getCustomItem } from './customitems.js'
 import { getInvention, grantInvention } from './inventions.js'
 import {
@@ -327,6 +329,7 @@ store.post('/api/ugcPurchasables/v1/items/bulk', requireAccount, (req, res) => {
 // ---- "locked" avatar items: store items the avatar editor shows greyed out ----
 
 const lockedItems = (req, res) => {
+	if (hasDevLocker(accountIdFromRequest(req))) return res.json([]) // a devlocker player has everything
 	const requested = Array.isArray(req.body?.AvatarItemDescriptions) ? req.body.AvatarItemDescriptions.filter((d) => typeof d === 'string') : []
 	if (!requested.length) return res.json([])
 	const wanted = new Set(requested)

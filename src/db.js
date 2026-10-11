@@ -578,6 +578,10 @@ const MIGRATIONS = [
 		PRIMARY KEY (account_id, reward_type, gift_context)
 	);
 	`,
+	`
+	-- A player is never their own friend, blocked or muted (a row like that showed you in your own list).
+	DELETE FROM relationships WHERE owner_id = other_id;
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
@@ -623,6 +627,11 @@ const DEFAULTS = {
 	ownerSteamId: '',
 	// Tokens a player has the first time their balance is read.
 	startingTokens: 10000,
+	// Scheduled maintenance: when it starts (ISO time, or '' for none), what players are told, and
+	// whether it is on now (logins refused, except for developers and moderators).
+	maintenanceAt: '',
+	maintenanceMessage: '',
+	maintenanceActive: false,
 }
 
 export function getSetting(key) {

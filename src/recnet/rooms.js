@@ -18,7 +18,8 @@ import {
 	visitedRooms,
 } from '../rooms.js'
 import { field, idList, requireAccount } from './common.js'
-import { notifyPlayer, notifyPlayers } from './notify.js'
+import { notifyPlayers } from './notify.js'
+import { sendMessage } from './social.js'
 
 export const rooms = Router()
 
@@ -365,15 +366,16 @@ rooms.put('/rooms/:roomId/roles/:accountId', requireAccount, (req, res) => {
 	envelope(res, updated)
 })
 
-const ROLE_INVITE_MESSAGE = 70
+const ROOM_CO_OWNER_INVITED = 62 // the message type the invite arrives as, in the inbox and live
 rooms.put('/rooms/:roomId/roles/:accountId/invite', requireAccount, (req, res) => {
 	const room = roomOf(req)
 	if (!room || room.CreatorAccountId !== req.accountId) return res.status(403).end()
 	const role = intOf(field(req, 'role'))
 	if (Number.isNaN(role)) return res.status(400).end()
 	const target = Number(req.params.accountId)
+	if (!getAccount(target)) return res.status(400).end()
 	inviteRoomRole(room.RoomId, target, role, req.accountId)
-	notifyPlayer(target, 2, { FromPlayerId: req.accountId, ToPlayerId: target, SentTime: new Date().toISOString(), Type: ROLE_INVITE_MESSAGE, Data: String(role), RoomId: room.RoomId })
+	sendMessage(req.accountId, target, ROOM_CO_OWNER_INVITED, String(role), room.RoomId)
 	res.json({ success: true })
 })
 

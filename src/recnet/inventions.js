@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Router } from 'express'
+import { say } from '../log.js'
 import { getAccountByUsername } from '../accounts.js'
 import { db, now } from '../db.js'
 import { optionalAccount, requireAccount } from './common.js'
@@ -217,8 +218,14 @@ function saveFromBody(creatorId, body) {
 	const num = (v) => (typeof v === 'number' ? v : undefined)
 	const filename = str(body.inventionDataFilename)?.trim()
 	if (!filename) return { rejection: 'inventionDataFilename is required' }
-	const name = str(body.name)?.trim()
-	const problem = (name ? nameProblem(name) : null) ?? (str(body.description) === undefined ? null : descriptionProblem(body.description))
+	// A name the rules don't allow is tidied rather than refused: the game has already uploaded the
+	// invention, and failing the save loses it (a holotar save was refused this way).
+	let name = str(body.name)?.trim()
+	if (name && nameProblem(name)) {
+		name = Array.from(name.replace(/[^A-Za-z0-9 :-]/g, '').replace(/\s+/g, ' ').trim()).slice(0, 24).join('').trim()
+		if (Array.from(name).length < 3) name = 'Invention'
+	}
+	const problem = str(body.description) === undefined ? null : descriptionProblem(body.description)
 	if (problem) return { rejection: problem }
 	const requested = requestedTags(body.tagsRequest) ?? { tags: [], tagResult: TAG_RESULT.success }
 	const invention = createInvention(creatorId, {
@@ -355,17 +362,34 @@ inventions.get('/api/inventions/v2/mine', requireAccount, (req, res) => {
 
 // ---- saving and changing ----
 
+/** The save body, as JSON whatever content type it came with; null if it isn't an object. */
+function saveBody(req) {
+	let body = req.body
+	if (Buffer.isBuffer(body)) body = body.toString('utf8')
+	if (typeof body === 'string') {
+		try { body = JSON.parse(body) } catch { return null }
+	}
+	return body && typeof body === 'object' && !Array.isArray(body) ? body : null
+}
+
+function refusedSave(req, reason) {
+	say('inventions', `save refused for account ${req.accountId}: ${reason} (name ${JSON.stringify(req.body?.name ?? null)})`)
+	return reason
+}
+
 inventions.post('/api/inventions/v6/save', requireAccount, (req, res) => {
-	if (!req.body || typeof req.body !== 'object') return res.status(400).json({ error: 'Invalid request body' })
-	const outcome = saveFromBody(req.accountId, req.body)
-	if (outcome.rejection) return res.status(400).json({ error: outcome.rejection })
+	const body = saveBody(req)
+	if (!body) return res.status(400).json({ error: refusedSave(req, 'Invalid request body') })
+	const outcome = saveFromBody(req.accountId, body)
+	if (outcome.rejection) return res.status(400).json({ error: refusedSave(req, outcome.rejection) })
 	res.json(saveResult(outcome.invention))
 })
 
 inventions.post('/api/inventions/v9/save', requireAccount, (req, res) => {
-	if (!req.body || typeof req.body !== 'object') return res.json(failV9('Invalid request body'))
-	const outcome = saveFromBody(req.accountId, req.body)
-	res.json(outcome.rejection ? failV9(outcome.rejection) : saveResultV9(outcome.invention, outcome.tags, outcome.tagResult))
+	const body = saveBody(req)
+	if (!body) return res.json(failV9(refusedSave(req, 'Invalid request body')))
+	const outcome = saveFromBody(req.accountId, body)
+	res.json(outcome.rejection ? failV9(refusedSave(req, outcome.rejection)) : saveResultV9(outcome.invention, outcome.tags, outcome.tagResult))
 })
 
 // The older edit: everything in the query string.

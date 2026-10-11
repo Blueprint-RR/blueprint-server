@@ -256,6 +256,7 @@ export function updateAccount(id, fields) {
 /** Replaces everything in the account's free-form data, as the admin panel's editor does. */
 export function setAccountData(id, data) {
 	db.prepare('UPDATE accounts SET data = ? WHERE id = ?').run(JSON.stringify(data), id)
+	changed(id, data)
 	return getAccount(id)
 }
 

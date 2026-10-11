@@ -11,6 +11,7 @@ import { staticJson } from '../config.js'
 import { db, getSetting, now } from '../db.js'
 import { field, requireAccount } from './common.js'
 import { notifyPlayer } from './notify.js'
+import { catalog, hasDevLocker } from './catalog.js'
 
 export const wallet = Router()
 
@@ -165,7 +166,14 @@ const toV4 = (item) => ({
 })
 
 // Everything the player can wear: what they own, then the defaults everyone has.
-wallet.get('/api/avatar/v4/items', requireAccount, (req, res) => res.json([...ownedAvatarItems(req.accountId), ...defaultAvatarItems].map(toV4)))
+wallet.get('/api/avatar/v4/items', requireAccount, (req, res) => {
+	const items = [...ownedAvatarItems(req.accountId), ...defaultAvatarItems]
+	if (hasDevLocker(req.accountId)) {
+		const have = new Set(items.map((i) => i.AvatarItemDesc))
+		for (const i of catalog.avatarItems) if (!have.has(i.AvatarItemDesc)) items.push({ ...i, PlatformMask: -1 })
+	}
+	res.json(items.map(toV4))
+})
 
 // Custom avatar items they bought, plus the ones they made.
 wallet.get('/econ/customAvatarItems/v1/owned', requireAccount, (req, res) => {
@@ -175,14 +183,29 @@ wallet.get('/econ/customAvatarItems/v1/owned', requireAccount, (req, res) => {
 	res.json({ Results: items, TotalResults: items.length })
 })
 
-wallet.get('/api/equipment/v2/getUnlocked', requireAccount, (req, res) => res.json(ownedEquipment(req.accountId)))
+wallet.get('/api/equipment/v2/getUnlocked', requireAccount, (req, res) => {
+	const owned = ownedEquipment(req.accountId)
+	if (hasDevLocker(req.accountId)) {
+		const have = new Set(owned.map((e) => e.ModificationGuid))
+		for (const e of catalog.equipment) if (!have.has(e.ModificationGuid)) owned.push({ ...e, PlatformMask: -1, Favorited: false })
+	}
+	res.json(owned)
+})
 
 // Favouriting equipment: the client sends the entries it changed (PUT or POST, same body).
 wallet.all('/api/equipment/v1/update', requireAccount, (req, res) => {
 	if (!Array.isArray(req.body)) return res.status(400).end()
 	for (const e of req.body) {
 		if (!e || typeof e !== 'object' || typeof e.ModificationGuid !== 'string' || !e.ModificationGuid) continue
-		const row = db.prepare('SELECT data FROM owned_equipment WHERE account_id = ? AND modification_guid = ?').get(req.accountId, e.ModificationGuid)
+		let row = db.prepare('SELECT data FROM owned_equipment WHERE account_id = ? AND modification_guid = ?').get(req.accountId, e.ModificationGuid)
+		if (!row && hasDevLocker(req.accountId)) {
+			// favouriting a devlocker skin keeps it as really owned, so the favourite sticks
+			const skin = catalog.equipment.find((c) => c.ModificationGuid === e.ModificationGuid)
+			if (skin) {
+				grantEquipment(req.accountId, { ...skin, PlatformMask: -1 })
+				row = db.prepare('SELECT data FROM owned_equipment WHERE account_id = ? AND modification_guid = ?').get(req.accountId, e.ModificationGuid)
+			}
+		}
 		if (!row) continue
 		db.prepare('UPDATE owned_equipment SET data = ? WHERE account_id = ? AND modification_guid = ?')
 			.run(JSON.stringify({ ...JSON.parse(row.data), Favorited: e.Favorited === true }), req.accountId, e.ModificationGuid)

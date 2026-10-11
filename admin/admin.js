@@ -250,6 +250,7 @@ const pages = {
   rooms: { title: "Rooms", render: roomsPage, needs: "rooms" },
   audit: { title: "Audit log", render: auditPage, needs: "audit" },
   server: { title: "Server", render: serverPage, needs: "server", count: () => state.server.unanswered.length || null },
+  testing: { title: "Testing", render: testingPage, needs: "players" },
   logins: { title: "Panel logins", render: loginsPage, count: () => state.logins.length },
 };
 const allowed = (key) => !pages[key].needs || can(pages[key].needs);
@@ -277,6 +278,9 @@ async function loadRoute() {
       ui.room = /^\d+$/.test(sub ?? "") ? await call("GET", "/rooms/" + sub) : null;
     } catch (err) { ui.room = null; toast(err.message); }
   } else ui.room = null;
+  if (key === "testing" && can("players")) {
+    try { ui.testing = await call("GET", "/testing"); } catch (err) { toast(err.message); }
+  }
   const id = currentPlayerId();
   if (id === null) { ui.player = null; return; }
   if (ui.player?.account === id) return;
@@ -624,7 +628,37 @@ function playerPage(p) {
             <span id="p-ban-label">Banned</span>
             <span class="hint">A banned player is refused at login and thrown out of the game at once.</span>
           </div>`}
+          <div class="switch-row">
+            <button class="switch" type="button" role="switch" aria-checked="${p.devLocker}" aria-labelledby="p-devlocker-label" data-action="player-devlocker-toggle" ${off}></button>
+            <span id="p-devlocker-label">Devlocker</span>
+            <span class="hint">Every item in the game, without it being added to their inventory: switch it off and it's all gone again. Their game shows it after they change rooms.</span>
+          </div>
         </fieldset>
+
+        ${editable ? `<fieldset class="panel edit edit-wide">
+          <legend>Send a gift</legend>
+          <div class="pair">
+            <div class="field"><label for="g-kind">What</label>
+              <select class="select" id="g-kind" data-gift="kind">
+                <option value="avatar">Clothing and accessories</option>
+                <option value="equipment">Equipment skins</option>
+                <option value="consumable">Consumables</option>
+                <option value="tokens">Tokens</option>
+              </select></div>
+            <div class="field"><label for="g-search">Find an item</label>
+              <input class="input" id="g-search" data-gift="search" placeholder="Type part of a name" autocomplete="off"></div>
+          </div>
+          <div class="field" data-gift="pick-field"><label for="g-item">Item</label>
+            <select class="select select-tall" id="g-item" data-gift="item" size="6"><option disabled>Search for an item above</option></select></div>
+          <div class="pair">
+            <div class="field"><label for="g-amount">How many (tokens or consumables)</label>
+              <input class="input" id="g-amount" data-gift="amount" type="number" min="1" step="1" value="1"></div>
+            <div class="field"><label for="g-message">Message on the box</label>
+              <input class="input" id="g-message" data-gift="message" maxlength="150" placeholder="A gift for you <3"></div>
+          </div>
+          <button class="btn" type="button" data-action="player-gift" data-id="${p.account}">Send the gift box</button>
+          <span class="hint">It arrives as a gift box in their game straight away, or waits for them if they're offline.</span>
+        </fieldset>` : ""}
 
         <fieldset class="panel edit edit-wide">
           <legend>Advanced</legend>
@@ -845,6 +879,75 @@ function loginsPage() {
     </section>`;
 }
 
+
+function maintenancePanel(m) {
+  if (!m) return "";
+  const when = m.at ? new Date(m.at) : null;
+  if (m.active) {
+    return `
+      <div class="section-head"><div><h2>Maintenance is on</h2><p>Only developers and moderators can log in. Everyone else is told the server is down for maintenance.</p></div></div>
+      <button class="btn btn-primary" type="button" data-action="maintenance-end">End maintenance</button>`;
+  }
+  if (when) {
+    return `
+      <div class="section-head"><div><h2>Maintenance scheduled</h2><p>Starts ${esc(when.toLocaleString())}. Games online were warned and get reminders at 30, 15, 5 and 1 minutes; then everyone but developers and moderators is signed out until you end it.${m.message ? " Message: " + esc(m.message) : ""}</p></div></div>
+      <button class="btn btn-quiet" type="button" data-action="maintenance-cancel">Cancel it</button>
+      <button class="btn" type="button" data-action="maintenance-now">Start it now</button>`;
+  }
+  return `
+    <div class="section-head"><div><h2>Schedule maintenance</h2><p>Every game online gets the game's own "maintenance in N minutes" warning, with reminders as it gets close. At that time everyone but developers and moderators is signed out and can't log back in until you end it.</p></div></div>
+    <form class="add-form" data-form="maintenance" novalidate>
+      <div class="field"><label for="mt-min">Starts in (minutes)</label><input class="input" id="mt-min" name="inMinutes" type="number" min="1" max="10080" step="1" value="15"></div>
+      <div class="field"><label for="mt-msg">Message (optional)</label><input class="input" id="mt-msg" name="message" maxlength="300" placeholder="Back in about 20 minutes"></div>
+      <button class="btn btn-primary" type="submit">Schedule</button>
+    </form>`;
+}
+
+
+const TEST_ACTIONS = [
+  ["friend-request", "Send a friend request"], ["accept", "Accept their friend request"], ["unfriend", "Unfriend"],
+  ["block", "Block"], ["unblock", "Unblock"], ["mute", "Mute"], ["unmute", "Unmute"],
+  ["message", "Send a message"], ["gift", "Send a random gift"],
+];
+const REL = ["none", "request sent", "request received", "friends"];
+
+function testingPage() {
+  const t = ui.testing ?? { players: [], realPlayers: [] };
+  const targets = t.realPlayers.map((p) => `<option value="${p.account}">${esc(p.username)}</option>`).join("");
+  const rows = t.players.map((p) => {
+    const about = p.relationships.filter((r) => r.RelationshipType || r.Ignored || r.Muted).map((r) => {
+      const who = t.realPlayers.find((x) => x.account === r.PlayerID)?.username ?? "#" + r.PlayerID;
+      const bits = [REL[r.RelationshipType] ?? "", r.Ignored ? "blocked" : "", r.Muted ? "muted" : ""].filter((b) => b && b !== "none");
+      return `${esc(who)}: ${bits.join(", ")}`;
+    }).join(" · ");
+    return `
+      <form class="panel test-player" data-form="test-act" data-id="${p.account}" novalidate>
+        <div class="section-head"><div><h3>${esc(p.username)} <span class="hint">account ${p.account}${p.online ? " · online" : ""}</span></h3>
+          <p class="hint">${about || "No friends, blocks or mutes yet."}</p></div></div>
+        <div class="pair">
+          <div class="field"><label>Acts on</label><select class="select" name="who">${targets}</select></div>
+          <div class="field"><label>Do</label><select class="select" name="todo">${TEST_ACTIONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
+        </div>
+        <div class="field"><label>Message text (for "Send a message")</label><input class="input" name="text" maxlength="500" placeholder="Hi from a test player"></div>
+        <button class="btn btn-primary" type="submit">Do it</button>
+        <button class="btn btn-quiet" type="button" data-action="test-online" data-id="${p.account}" data-on="${!p.online}">${p.online ? "Show as offline" : "Show as online"}</button>
+        <button class="link" type="button" data-action="test-remove" data-id="${p.account}">Remove this test player</button>
+      </form>`;
+  }).join("");
+  return `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Testing</h1>
+      <p class="lede">Made-up players for trying things from a real game: they send you friend requests, block or mute you, message and gift you, and show up online. You act for them here.</p>
+    </header>
+    <section class="section">
+      <div class="section-head"><div><h2>Test players</h2><p>They're ordinary accounts nobody logs in to, named Test_1, Test_2 and so on. Removing one removes its friends, blocks and messages too.</p></div></div>
+      <button class="btn" type="button" data-action="test-make">Make a test player</button>
+      ${rows || '<p class="hint">None yet.</p>'}
+    </section>`;
+}
+
 function serverPage() {
   const s = state.server, owner = can("settings");
   const photonReady = s.photon.realtime && s.photon.voice;
@@ -863,11 +966,16 @@ function serverPage() {
     </header>
 
     <section class="section">
-      <div class="section-head"><div><h2>Announce to everyone online</h2><p>${s.hubConnected} ${s.hubConnected === 1 ? "game is" : "games are"} connected right now. It shows as a message from Coach, and nobody offline will see it.</p></div></div>
+      <div class="section-head"><div><h2>Coach announcement</h2><p>Shows as a message from Coach on the screen of the ${s.hubConnected} ${s.hubConnected === 1 ? "game" : "games"} connected right now, and lands in every player's inbox so whoever is offline reads it when they next log in.</p></div></div>
       <form class="add-form" data-form="broadcast" novalidate>
-        <div class="field"><label for="bc-text">Announcement</label><input class="input" id="bc-text" name="message" maxlength="500" autocomplete="off" placeholder="Server restarting in 5 minutes"></div>
+        <div class="field"><label for="bc-text">Announcement</label><input class="input" id="bc-text" name="message" maxlength="500" autocomplete="off" placeholder="New rooms are up in the Rec Center!"></div>
+        <label class="check"><input type="checkbox" name="keep" checked> Keep it in everyone's inbox</label>
         <button class="btn btn-primary" type="submit">Announce</button>
       </form>
+    </section>
+
+    <section class="section">
+      ${maintenancePanel(s.maintenance)}
     </section>
 
     <section class="section">
@@ -1108,6 +1216,8 @@ document.addEventListener("submit", (event) => {
     if (form.password && !form.password.disabled && form.password.value) body.password = form.password.value;
     body.banned = form.querySelector('[data-action="player-ban-toggle"]')?.getAttribute("aria-checked") === "true";
     if (!form.querySelector('[data-action="player-ban-toggle"]')) delete body.banned;
+    const dev = form.querySelector('[data-action="player-devlocker-toggle"]');
+    if (dev && !dev.disabled) body.devLocker = dev.getAttribute("aria-checked") === "true";
     try {
       if (!form.data.disabled) body.data = JSON.parse(form.data.value.trim() || "{}");
     } catch (err) {
@@ -1164,13 +1274,27 @@ document.addEventListener("submit", (event) => {
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
+  if (kind === "test-act") {
+    ui.busy = true;
+    return call("POST", "/testing/players/" + form.dataset.id + "/act", { action: form.todo.value, target: Number(form.who.value), text: form.text.value })
+      .then(async () => { ui.testing = await call("GET", "/testing"); render(); toast("Done"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "maintenance") {
+    ui.busy = true;
+    return call("POST", "/maintenance", { inMinutes: Number(form.inMinutes.value), message: form.message.value })
+      .then(async () => { await refresh(); render(); toast("Maintenance scheduled; everyone online was warned"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
   if (kind === "player-message" || kind === "broadcast") {
     const text = form.message.value.trim();
     if (!text) return toast("Type a message first.");
     ui.busy = true;
     const path = kind === "broadcast" ? "/broadcast" : "/players/" + form.dataset.id + "/message";
-    return call("POST", path, { message: text })
-      .then((r) => { form.message.value = ""; toast(kind === "broadcast" ? `Announced to ${r.sent} ${r.sent === 1 ? "game" : "games"}` : "Message sent"); })
+    return call("POST", path, kind === "broadcast" ? { message: text, keep: form.keep?.checked !== false } : { message: text })
+      .then((r) => { form.message.value = ""; toast(kind === "broadcast" ? `Announced (${r.sent} online now)` : "Message sent"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
@@ -1267,6 +1391,42 @@ document.addEventListener("click", (event) => {
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
+  if (action === "test-make" || action === "test-online" || action === "test-remove") {
+    const request = action === "test-make" ? call("POST", "/testing/players", { count: 1 })
+      : action === "test-online" ? call("POST", "/testing/players/" + id + "/act", { action: el.dataset.on === "true" ? "online" : "offline" })
+      : call("DELETE", "/testing/players/" + id);
+    ui.busy = true;
+    return request
+      .then(async () => { ui.testing = await call("GET", "/testing"); await refresh(); render(); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (action === "maintenance-end" || action === "maintenance-cancel" || action === "maintenance-now") {
+    ui.busy = true;
+    return call(action === "maintenance-now" ? "POST" : "DELETE", action === "maintenance-now" ? "/maintenance/start" : "/maintenance")
+      .then(async () => { await refresh(); render(); toast(action === "maintenance-now" ? "Maintenance is on" : action === "maintenance-end" ? "Maintenance is over" : "Maintenance cancelled"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (action === "player-devlocker-toggle") {   // part of the form: saved with everything else
+    return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
+  }
+  if (action === "player-gift") {
+    const box = el.closest("fieldset");
+    const get = (name) => box.querySelector(`[data-gift="${name}"]`);
+    const kind = get("kind").value;
+    const body = { kind, message: get("message").value, count: Number(get("amount").value) || 1 };
+    if (kind === "tokens") body.amount = Number(get("amount").value);
+    else {
+      body.key = get("item").value;
+      if (!body.key) return toast("Pick an item from the list first");
+    }
+    ui.busy = true;
+    return call("POST", "/players/" + id + "/gift", body)
+      .then(() => toast("Gift box sent"))
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
   if (action === "player-ban-toggle") {   // part of the form: saved with everything else
     return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
   }
@@ -1320,8 +1480,29 @@ document.addEventListener("click", (event) => {
   if (action === "filter") { ui.filter = id; return render(`[data-action="filter"][data-id="${id}"]`); }
 });
 
+// The gift box picker: searching the item catalog fills the list in place, without a redraw.
+let giftSearchTimer = null;
+function giftSearch(box) {
+  const get = (name) => box.querySelector(`[data-gift="${name}"]`);
+  const kind = get("kind").value;
+  get("pick-field").hidden = kind === "tokens";
+  if (kind === "tokens") return;
+  clearTimeout(giftSearchTimer);
+  giftSearchTimer = setTimeout(async () => {
+    try {
+      const items = await call("GET", "/catalog?kind=" + kind + "&q=" + encodeURIComponent(get("search").value));
+      const list = get("item");
+      list.innerHTML = items.length
+        ? items.map((i) => `<option value="${esc(i.key)}">${esc(i.name)}</option>`).join("")
+        : "<option disabled>Nothing by that name</option>";
+      if (items.length) list.selectedIndex = 0;
+    } catch (err) { toast(err.message); }
+  }, 200);
+}
+
 document.addEventListener("input", (event) => {
   const el = event.target;
+  if (el.dataset.gift === "search") return giftSearch(el.closest("fieldset"));
   if (el.dataset.input === "search") { ui.search = el.value; render('[data-input="search"]'); }
   if (el.dataset.input === "room-search") { ui.roomSearch = el.value; render('[data-input="room-search"]'); }
   if (el.id === "steam") ui.draftId = el.value;
@@ -1330,6 +1511,7 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("change", (event) => {
   const el = event.target;
+  if (el.dataset.gift === "kind") return giftSearch(el.closest("fieldset"));
   if (el.dataset.actionFile === "player-picture" && el.files?.[0]) {
     const file = el.files[0];
     if (!/^image\/(png|jpeg)$/.test(file.type)) return toast("Profile pictures have to be PNG or JPEG.");

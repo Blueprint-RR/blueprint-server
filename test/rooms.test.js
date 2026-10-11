@@ -56,6 +56,8 @@ test('roles: helpers are granted, co-owners are invited and accept', async () =>
 	assert.equal((await call(owner, 'PUT', `/rooms/${room.RoomId}/roles/${friend.id}`, { role: 30 })).success, false) // co-owner must be invited
 	assert.equal((await call(owner, 'PUT', `/rooms/${room.RoomId}/roles/${friend.id}`, { role: 20 })).success, true)
 	await call(owner, 'PUT', `/rooms/${room.RoomId}/roles/${friend.id}/invite`, { role: 30 })
+	const inbox = await (await friend.call('GET', '/svc/api/api/messages/v2/get')).json()
+	assert.ok(inbox.some((m) => m.Type === 62 && m.RoomId === room.RoomId && m.Data === '30'))
 	const accepted = await call(friend, 'PUT', `/rooms/${room.RoomId}/roles/${friend.id}`, { role: 30 })
 	assert.equal(accepted.success, true)
 	const roles = await call(owner, 'GET', `/rooms/${room.RoomId}/roles`)

@@ -18,16 +18,18 @@ import { allSettings, db, getBlob, now, setBlob, setSetting } from '../db.js'
 import { GAME_ROLES } from '../jwt.js'
 import { clearUnanswered, recentRequests, unansweredRequests, uptimeSeconds } from '../log.js'
 import { checkPassword, hashPassword } from '../passwords.js'
-import { allInstances, clearPresence, presenceOf } from '../presence.js'
+import { allInstances, clearPresence, presenceOf, touchPresence } from '../presence.js'
 import { allRoomSummaries, clearSubRoomSave, getRoomById, publishSave, subRoomSaves, updateRoom } from '../rooms.js'
-import { broadcast, connectedAccountIds, notifyPlayer } from '../recnet/notify.js'
-import { sendMessage } from '../recnet/social.js'
+import { broadcast, connectedAccountIds } from '../recnet/notify.js'
+import { acceptFriendRequest, relationshipsOf, removeFriend, sendFriendRequest, sendMessage, setRelationshipFlag } from '../recnet/social.js'
 import { IMAGE_DIR } from '../recnet/img.js'
-import { balanceOf, setBalance } from '../recnet/wallet.js'
-import { toAccountDto, toSelfAccountDto } from '../accounts.js'
+import { balanceOf, credit, pushGift, setBalance } from '../recnet/wallet.js'
+import { grantGiftDrop } from '../recnet/store.js'
+import { catalog, searchCatalog } from '../recnet/catalog.js'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
+import { cancelMaintenance, coachAnnounce, endMaintenance, maintenanceActive, maintenanceState, scheduleMaintenance, start } from '../maintenance.js'
 
 export const adminApi = Router()
 
@@ -246,6 +248,7 @@ function state(login) {
 			},
 			unanswered: unansweredRequests(),
 			hubConnected: connectedAccountIds().length,
+			maintenance: maintenanceState(),
 			recent: recentRequests(120),
 		}
 	}
@@ -388,6 +391,7 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		hasPassword: hasPassword(account), // whether one is set; the hash itself never leaves the server
 		data: accountData(account),
 		avatar: getBlob(account.id, 'avatar'),
+		devLocker: accountData(account).devLocker === true,
 	})
 })
 
@@ -458,6 +462,11 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 			changed.push('extra data')
 		}
 	}
+	let devLocker
+	if (typeof body.devLocker === 'boolean' && body.devLocker !== (accountData(account).devLocker === true)) {
+		devLocker = body.devLocker
+		changed.push(devLocker ? 'devlocker on' : 'devlocker off')
+	}
 	let avatar
 	if (body.avatar !== undefined) {
 		if (body.avatar !== null && (typeof body.avatar !== 'object' || Array.isArray(body.avatar))) return fail(res, 400, 'The avatar has to be a JSON object: { ... }')
@@ -483,6 +492,7 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 	else if (body.clearPassword === true && hasPassword(account)) clearPassword(account.id)
 	if (Object.keys(fields).length) updateAccount(account.id, fields)
 	if (data !== undefined) setAccountData(account.id, data)
+	if (devLocker !== undefined) mergeAccountData(account.id, { devLocker })
 	if (tokens !== undefined) setBalance(account.id, tokens)
 	if (avatar === null) db.prepare("DELETE FROM account_blobs WHERE account_id = ? AND kind = 'avatar'").run(account.id)
 	else if (avatar !== undefined) setBlob(account.id, 'avatar', avatar)
@@ -491,17 +501,9 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 		clearPresence(account.id)
 	}
 	audit('admin', 'edited ' + account.username + ': ' + changed.join(', '), { actor: req.login.username, accountId: account.id, data: { changed } })
-	pushProfile(account.id)
 	res.json({ ok: true, changed })
 })
 
-// Tells a player's game (and everyone else's) that their profile changed, so it shows without a restart.
-function pushProfile(accountId) {
-	const account = getAccount(accountId)
-	if (!account) return
-	notifyPlayer(account.id, 'SelfAccountUpdate', toSelfAccountDto(account))
-	broadcast('AccountUpdate', toAccountDto(account))
-}
 
 // A new profile picture, sent as the raw image bytes (PNG or JPEG). Each upload gets a new name so the
 // game, which caches pictures by name, fetches the new one.
@@ -518,7 +520,6 @@ adminApi.post('/players/:id/picture', need('players'), (req, res) => {
 	const name = 'profile_' + account.id + '_' + Date.now() + (png ? '.png' : '.jpg')
 	writeFileSync(join(IMAGE_DIR, name), bytes)
 	updateAccount(account.id, { profileImage: name })
-	pushProfile(account.id)
 	audit('admin', 'changed the profile picture of ' + account.username, { actor: req.login.username, accountId: account.id })
 	res.json({ profileImage: name })
 })
@@ -527,7 +528,6 @@ adminApi.delete('/players/:id/picture', need('players'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	updateAccount(account.id, { profileImage: 'DefaultProfileImage.jpg' })
-	pushProfile(account.id)
 	audit('admin', 'reset the profile picture of ' + account.username, { actor: req.login.username, accountId: account.id })
 	res.json({ profileImage: 'DefaultProfileImage.jpg' })
 })
@@ -687,13 +687,47 @@ adminApi.post('/players/:id/message', need('players'), (req, res) => {
 	res.json({ ok: true })
 })
 
-// An announcement to everyone in the game right now. Not kept: whoever is offline never sees it.
+// A Coach announcement: on the screen of everyone in the game now, and (keep, the default) in every
+// player's inbox too, so whoever is offline reads it at their next login.
 adminApi.post('/broadcast', need('server'), (req, res) => {
 	const text = String(req.body?.message ?? '').trim()
 	if (!text || text.length > 500) return fail(res, 400, 'A message is 1 to 500 characters.')
-	const sent = broadcast(2, { Id: Date.now(), FromPlayerId: COACH_ID, ToPlayerId: 0, SentTime: now(), Type: 100, Data: text })
-	audit('admin', 'announced to everyone online (' + sent + '): ' + text, { actor: req.login.username })
+	const online = new Set(connectedAccountIds())
+	let sent = online.size
+	if (req.body?.keep === false) sent = coachAnnounce(text)
+	else {
+		for (const { id } of db.prepare('SELECT id FROM accounts WHERE id != ?').all(COACH_ID)) {
+			sendMessage(COACH_ID, id, 100, text, null, null, { queue: false })
+		}
+	}
+	audit('admin', 'announced to everyone (' + sent + ' online): ' + text, { actor: req.login.username })
 	res.json({ sent })
+})
+
+// ---- maintenance ----
+
+adminApi.get('/maintenance', need('server'), (_req, res) => res.json(maintenanceState()))
+
+adminApi.post('/maintenance', need('server'), (req, res) => {
+	const minutes = Number(req.body?.inMinutes)
+	const at = typeof req.body?.at === 'string' && req.body.at ? Date.parse(req.body.at) : Date.now() + minutes * 60_000
+	if (Number.isNaN(at) || at < Date.now() - 60_000 || at > Date.now() + 7 * 24 * 3600_000) return fail(res, 400, 'Pick a time within the next week.')
+	const message = String(req.body?.message ?? '').trim().slice(0, 300)
+	scheduleMaintenance(new Date(Math.max(at, Date.now())).toISOString(), message)
+	audit('admin', 'scheduled maintenance for ' + new Date(at).toISOString() + (message ? ': ' + message : ''), { actor: req.login.username })
+	res.json(maintenanceState())
+})
+
+adminApi.post('/maintenance/start', need('server'), (req, res) => {
+	start()
+	res.json(maintenanceState())
+})
+
+adminApi.delete('/maintenance', need('server'), (req, res) => {
+	if (maintenanceActive()) endMaintenance()
+	else cancelMaintenance()
+	audit('admin', 'ended or cancelled maintenance', { actor: req.login.username })
+	res.json(maintenanceState())
 })
 
 // ---- Photon (owner only; the ids are never sent back) ----
@@ -716,6 +750,119 @@ adminApi.put('/photon', need('settings'), (req, res) => {
 
 adminApi.delete('/unanswered', need('server'), (req, res) => {
 	clearUnanswered()
+	res.json({ ok: true })
+})
+
+// ---- gifts: an item (or tokens) in a gift box, opened in game like any other ----
+
+adminApi.get('/catalog', need('players'), (req, res) => {
+	const kind = ['avatar', 'equipment', 'consumable'].includes(req.query.kind) ? req.query.kind : 'avatar'
+	res.json(searchCatalog(kind, req.query.q, 60).map((i) => ({
+		kind, key: i.AvatarItemDesc ?? i.ModificationGuid ?? i.ConsumableItemDesc, name: i.FriendlyName || '(unnamed)', rarity: i.Rarity,
+	})))
+})
+
+adminApi.post('/players/:id/gift', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account) return fail(res, 404, 'No such player.')
+	const body = req.body ?? {}
+	const message = typeof body.message === 'string' && body.message.trim() ? body.message.trim().slice(0, 150) : 'A gift for you <3'
+	let drop
+	let what
+	if (body.kind === 'tokens') {
+		const amount = Number(body.amount)
+		if (!Number.isInteger(amount) || amount <= 0 || amount > 1_000_000_000) return fail(res, 400, 'Tokens have to be a whole number above 0.')
+		drop = { Currency: amount, CurrencyType: 2, Rarity: 0, Context: 0 }
+		what = amount + ' tokens'
+	} else {
+		const list = body.kind === 'equipment' ? catalog.equipment : body.kind === 'consumable' ? catalog.consumables : catalog.avatarItems
+		const item = list.find((i) => (i.AvatarItemDesc ?? i.ModificationGuid ?? i.ConsumableItemDesc) === body.key)
+		if (!item) return fail(res, 400, 'Pick an item from the list first.')
+		drop = {
+			AvatarItemDesc: item.AvatarItemDesc ?? '', AvatarItemType: item.AvatarItemType ?? 0, EquipmentPrefabName: item.PrefabName ?? '',
+			EquipmentModificationGuid: item.ModificationGuid ?? '', ConsumableItemDesc: item.ConsumableItemDesc ?? '',
+			FriendlyName: item.FriendlyName, Tooltip: item.Tooltip, Rarity: item.Rarity ?? 0, Context: 0,
+		}
+		what = item.FriendlyName || 'an item'
+	}
+	const count = Math.min(Math.max(Number(body.count) || 1, 1), 999)
+	const granted = grantGiftDrop(account.id, drop, message, { copies: count })
+	if (body.kind === 'tokens') credit(account.id, drop.Currency)
+	pushGift(account.id, granted.id, granted.content)
+	audit('admin', `gifted ${account.username} ${what}${count > 1 && body.kind === 'consumable' ? ' x' + count : ''}`, { actor: req.login.username, accountId: account.id })
+	res.json({ ok: true, giftId: granted.id })
+})
+
+// ---- testing: made-up players the panel acts for, to try friends, blocking and the like from a real game ----
+
+const testOnline = new Set() // test players shown as online; their presence is kept fresh below
+setInterval(() => { for (const id of testOnline) touchPresence(id) }, 30_000).unref()
+
+const isTestPlayer = (account) => !!account && accountData(account).testPlayer === true
+const testPlayers = () => listAccounts().filter(isTestPlayer)
+
+adminApi.get('/testing', need('players'), (_req, res) => {
+	res.json({
+		players: testPlayers().map((a) => ({ account: a.id, username: a.username, online: testOnline.has(a.id), relationships: relationshipsOf(a.id) })),
+		realPlayers: listAccounts().filter((a) => !isTestPlayer(a) && a.id !== COACH_ID).map((a) => ({ account: a.id, username: a.username })),
+	})
+})
+
+adminApi.post('/testing/players', need('players'), (req, res) => {
+	const count = Math.min(Math.max(Number(req.body?.count) || 1, 1), 10)
+	const made = []
+	for (let i = 0; i < count; i++) {
+		let n = 1
+		while (db.prepare('SELECT 1 FROM accounts WHERE username = ?').get('Test_' + n)) n++
+		const account = createAccount({ username: 'Test_' + n, displayName: 'Test ' + n, steamId: null, role: 'Player' })
+		mergeAccountData(account.id, { testPlayer: true })
+		made.push(account.username)
+	}
+	audit('admin', 'made test players ' + made.join(', '), { actor: req.login.username })
+	res.json({ made })
+})
+
+const TEST_ACTIONS = {
+	'friend-request': (me, other) => sendFriendRequest(me, other),
+	accept: (me, other) => acceptFriendRequest(me, other),
+	unfriend: (me, other) => removeFriend(me, other),
+	block: (me, other) => setRelationshipFlag(me, other, 'ignored', true),
+	unblock: (me, other) => setRelationshipFlag(me, other, 'ignored', false),
+	mute: (me, other) => setRelationshipFlag(me, other, 'muted', true),
+	unmute: (me, other) => setRelationshipFlag(me, other, 'muted', false),
+	message: (me, other, text) => sendMessage(me, other, 30, text || 'Hi from a test player'),
+	gift: (me, other) => {
+		const item = catalog.avatarItems[Math.floor(Math.random() * catalog.avatarItems.length)]
+		const granted = grantGiftDrop(other, { ...item, Context: 0 }, 'From a test player', { fromPlayerId: me })
+		pushGift(other, granted.id, granted.content)
+	},
+}
+
+adminApi.post('/testing/players/:id/act', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!isTestPlayer(account)) return fail(res, 404, 'No such test player.')
+	const action = String(req.body?.action ?? '')
+	if (action === 'online' || action === 'offline') {
+		if (action === 'online') { testOnline.add(account.id); touchPresence(account.id) } else { testOnline.delete(account.id); clearPresence(account.id) }
+		return res.json({ ok: true })
+	}
+	const fn = TEST_ACTIONS[action]
+	if (!fn) return fail(res, 400, 'Unknown action.')
+	const other = getAccount(Number(req.body?.target))
+	if (!other || other.id === account.id) return fail(res, 400, 'Pick a player for the test player to act on.')
+	fn(account.id, other.id, String(req.body?.text ?? '').slice(0, 500))
+	res.json({ ok: true })
+})
+
+adminApi.delete('/testing/players/:id', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!isTestPlayer(account)) return fail(res, 404, 'No such test player.')
+	testOnline.delete(account.id)
+	clearPresence(account.id)
+	db.prepare('DELETE FROM relationships WHERE owner_id = ? OR other_id = ?').run(account.id, account.id)
+	db.prepare('DELETE FROM messages WHERE from_player_id = ? OR to_player_id = ?').run(account.id, account.id)
+	deleteAccount(account.id)
+	audit('admin', 'removed test player ' + account.username, { actor: req.login.username })
 	res.json({ ok: true })
 })
 

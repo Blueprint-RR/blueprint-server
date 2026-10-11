@@ -29,8 +29,8 @@ test('an invention is saved against its uploaded file, with that file\'s hash, a
 
 	const save = (body) => maker.call('POST', '/svc/api/api/inventions/v6/save', body)
 	assert.equal((await save({ name: 'Hook' })).status, 400) // no file named
-	assert.equal((await save({ inventionDataFilename: filename, name: 'ab' })).status, 400) // too short
-	assert.equal((await save({ inventionDataFilename: filename, name: 'Hook!' })).status, 400) // ! not allowed
+	// a name the rules don't allow is tidied, never a lost upload
+	assert.equal((await (await save({ inventionDataFilename: filename, name: "lunar's [Holotar]!" })).json()).Invention.Name, 'lunars Holotar')
 	const saved = await (await save({ inventionDataFilename: filename, name: 'Grappling Hook', description: 'swing about', chipsCost: 3 })).json()
 	assert.equal(saved.Status, 0)
 	inventionId = saved.Invention.InventionId

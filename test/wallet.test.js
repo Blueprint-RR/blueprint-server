@@ -80,3 +80,26 @@ test('a player can support an influencer the panel has marked as one', async () 
 	await a.call('POST', '/svc/econ/api/influencerpartnerprogram/remove', body({ influencerAccountId: b.id }), FORM)
 	assert.equal(await get(a, '/svc/econ/api/influencerpartnerprogram/myinfluencer'), 0)
 })
+
+test('the panel sends gift boxes and switches devlocker on and off', async () => {
+	const items = (await panel('GET', '/catalog?kind=avatar&q=helmet')).body
+	assert.ok(items.length > 0)
+	assert.equal((await panel('POST', `/players/${a.id}/gift`, { kind: 'avatar', key: 'not-an-item' })).status, 400)
+	assert.equal((await panel('POST', `/players/${a.id}/gift`, { kind: 'avatar', key: items[0].key, message: 'from the panel' })).status, 200)
+	const before = await get(a, '/svc/econ/api/storefronts/v4/balance/2')
+	await panel('POST', `/players/${a.id}/gift`, { kind: 'tokens', amount: 250 })
+	const gifts = await get(a, '/svc/econ/api/avatar/v2/gifts')
+	assert.ok(gifts.some((g) => g.Message === 'from the panel' && g.AvatarItemDesc === items[0].key))
+	assert.equal((await get(a, '/svc/econ/api/storefronts/v4/balance/2'))[0].Balance, before[0].Balance + 250)
+	assert.ok((await get(a, '/svc/econ/api/avatar/v4/items')).some((i) => i.avatarItemDesc === items[0].key))
+
+	const count = async () => (await get(a, '/svc/econ/api/avatar/v4/items')).length
+	const normal = await count()
+	assert.ok((await panel('PATCH', `/players/${a.id}`, { devLocker: true })).body.changed.includes('devlocker on'))
+	assert.equal((await panel('GET', `/players/${a.id}`)).body.devLocker, true)
+	assert.ok(await count() > normal + 1000)
+	assert.ok((await get(a, '/svc/econ/api/equipment/v2/getUnlocked')).length > 200)
+	assert.deepEqual(await (await a.call('POST', '/svc/econ/api/avatar/v1/lockeditems/bulk', { AvatarItemDescriptions: [items[1]?.key ?? items[0].key] })).json(), [])
+	await panel('PATCH', `/players/${a.id}`, { devLocker: false })
+	assert.equal(await count(), normal)
+})
