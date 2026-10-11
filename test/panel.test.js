@@ -171,3 +171,30 @@ test('a test player cheers you for real, and the panel sets the cheers a player 
 	assert.deepEqual([(await rep()).CheerHelpful, (await rep()).CheerCreative, (await rep()).CheerGreatHost], [12, 3, 1])
 	assert.equal((await panel('GET', `/players/${fan.id}`)).body.cheers.helpful, 12)
 })
+
+test('the panel posts photos to a player\'s photo wall and sets their picture, only as PNG or JPEG', async () => {
+	const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1])
+	const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 ')])
+	// the game can't show a WebP: the panel converts it in the browser, and the server takes only what the game reads
+	assert.equal((await panel.upload(`/players/${me.id}/photos`, webp, 'image/webp')).status, 400)
+	assert.equal((await panel.upload(`/players/${me.id}/picture`, webp, 'image/webp')).status, 400)
+
+	const posted = await panel.upload(`/players/${me.id}/photos?description=${encodeURIComponent('from the panel')}`, jpeg, 'image/jpeg')
+	assert.equal(posted.status, 200)
+	assert.match(posted.body.name, /^sharecamera\/.+\.jpg$/)
+	const hidden = await panel.upload(`/players/${me.id}/photos?private=1`, jpeg, 'image/jpeg')
+	const other = await player('76561190000000994')
+	const theirView = await (await other.call('GET', `/svc/api/api/images/v4/player/${me.id}`)).json()
+	const shown = theirView.find((ph) => ph.SavedImageId === posted.body.id)
+	assert.equal(shown.Description, 'from the panel')
+	assert.ok(!theirView.some((ph) => ph.SavedImageId === hidden.body.id), 'a private photo shows only to them')
+	assert.equal((await fetch(GAME + '/svc/img/' + posted.body.name)).headers.get('content-type'), 'image/jpeg')
+
+	assert.equal((await panel('DELETE', `/players/${me.id}/photos/${posted.body.id}`)).status, 200)
+	assert.equal((await panel('DELETE', `/players/${other.id}/photos/${hidden.body.id}`)).status, 404) // not theirs
+	const after = await (await other.call('GET', `/svc/api/api/images/v4/player/${me.id}`)).json()
+	assert.ok(!after.some((ph) => ph.SavedImageId === posted.body.id))
+
+	const pic = await panel.upload(`/players/${me.id}/picture`, jpeg, 'image/jpeg')
+	assert.match(pic.body.profileImage, /^profile_\d+_\d+\.jpg$/)
+})

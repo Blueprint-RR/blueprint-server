@@ -23,6 +23,8 @@ import { allRoomSummaries, answerRoomRoleInvite, clearSubRoomSave, getRoomById, 
 import { broadcast, connectedAccountIds } from '../recnet/notify.js'
 import { acceptFriendRequest, relationshipsOf, removeFriend, sendFriendRequest, sendMessage, sendPlayerMessage, setRelationshipFlag } from '../recnet/social.js'
 import { IMAGE_DIR } from '../recnet/img.js'
+import { IMAGE_TYPE, deleteImage, gameImageExtension, imageById, saveImage } from '../recnet/images.js'
+import { censorSlurs } from '../slurs.js'
 import { sendDirectChat } from '../recnet/chat.js'
 import { acceptLatestInvite, joinPlayerInstance } from '../recnet/match.js'
 import { balanceOf, credit, pushGift, setBalance } from '../recnet/wallet.js'
@@ -569,23 +571,52 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 })
 
 
-// A new profile picture, sent as the raw image bytes (PNG or JPEG). Each upload gets a new name so the
-// game, which caches pictures by name, fetches the new one.
+// A new profile picture, sent as the raw image bytes. The game shows only PNG and JPEG, so that's what's
+// taken here: the panel turns a WebP (or anything else the browser opens) into a JPEG before sending it.
+// Each upload gets a new name so the game, which caches pictures by name, fetches the new one.
 const MAX_PICTURE = 8 * 1024 * 1024
+const NOT_GAME_IMAGE = 'The game shows only PNG and JPEG. Upload through the panel, which converts WebP and other images.'
 adminApi.post('/players/:id/picture', need('players'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	const bytes = req.body
 	if (!Buffer.isBuffer(bytes) || bytes.length === 0) return fail(res, 400, 'Choose an image file first.')
 	if (bytes.length > MAX_PICTURE) return fail(res, 400, 'That image is over 8 MB.')
-	const png = bytes.length > 8 && bytes.readUInt32BE(0) === 0x89504e47
-	const jpeg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
-	if (!png && !jpeg) return fail(res, 400, 'Profile pictures have to be PNG or JPEG.')
-	const name = 'profile_' + account.id + '_' + Date.now() + (png ? '.png' : '.jpg')
+	const extension = gameImageExtension(bytes)
+	if (!extension) return fail(res, 400, NOT_GAME_IMAGE)
+	const name = 'profile_' + account.id + '_' + Date.now() + extension
 	writeFileSync(join(IMAGE_DIR, name), bytes)
 	updateAccount(account.id, { profileImage: name })
 	audit('admin', 'changed the profile picture of ' + account.username, { actor: req.login.username, accountId: account.id })
 	res.json({ profileImage: name })
+})
+
+// A photo on a player's photo wall (their profile's photos in the game), as if they'd taken it with the
+// share camera. Raw PNG or JPEG bytes; ?description= and ?private=1 are optional.
+const MAX_PHOTO = 20 * 1024 * 1024
+adminApi.post('/players/:id/photos', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account) return fail(res, 404, 'No such player.')
+	const bytes = req.body
+	if (!Buffer.isBuffer(bytes) || bytes.length === 0) return fail(res, 400, 'Choose an image file first.')
+	if (bytes.length > MAX_PHOTO) return fail(res, 400, 'That image is over 20 MB.')
+	const extension = gameImageExtension(bytes)
+	if (!extension) return fail(res, 400, NOT_GAME_IMAGE)
+	const description = String(req.query.description ?? '').trim().slice(0, 500)
+	const image = saveImage({
+		bytes, extension, playerId: account.id, type: IMAGE_TYPE.ShareCamera, accessibility: req.query.private === '1' ? 0 : 1,
+		description: description ? censorSlurs(description) : null,
+	})
+	audit('admin', 'posted a photo to the photo wall of ' + account.username, { actor: req.login.username, accountId: account.id })
+	res.json({ id: image.Id, name: image.ImageName })
+})
+
+adminApi.delete('/players/:id/photos/:photoId', need('players'), (req, res) => {
+	const image = imageById(Number(req.params.photoId))
+	if (!image || image.PlayerId !== Number(req.params.id)) return fail(res, 404, 'No such photo.')
+	deleteImage(image)
+	audit('admin', 'deleted a photo of account ' + image.PlayerId, { actor: req.login.username, accountId: image.PlayerId })
+	res.json({ ok: true })
 })
 
 adminApi.delete('/players/:id/picture', need('players'), (req, res) => {

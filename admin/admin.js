@@ -659,9 +659,9 @@ function playerPage(p) {
             <span class="pfp-row">
               <img class="pfp pfp-big" src="../svc/img/${encodeURIComponent(p.profileImage)}" alt="" width="96" height="96">
               <span class="pfp-actions">
-                ${editable ? `<label class="btn btn-quiet file-btn">Upload a picture<input type="file" accept="image/png,image/jpeg" data-action-file="player-picture" data-id="${p.account}" hidden></label>
+                ${editable ? `<label class="btn btn-quiet file-btn">Upload a picture<input type="file" accept="image/*" data-action-file="player-picture" data-id="${p.account}" hidden></label>
                 ${p.profileImage !== "DefaultProfileImage.jpg" ? `<button class="link" type="button" data-action="player-picture-reset" data-id="${p.account}">Back to the Blueprint logo</button>` : ""}` : ""}
-                <span class="hint">PNG or JPEG, square works best. It shows in the game straight away.</span>
+                <span class="hint">JPEG, PNG, WebP or any image your browser opens. It's cropped to a square from the middle and shows in the game straight away.</span>
               </span>
             </span>
             <input type="hidden" name="profileImage" value="${esc(p.profileImage)}"></div>
@@ -757,7 +757,7 @@ function playerPage(p) {
       </div>` : ""}
     </form>
 
-    ${statsSection(ui.stats)}
+    ${statsSection(ui.stats, p)}
 
     <section class="section">
       <div class="section-head"><div><h2>Linked Steam accounts</h2>
@@ -843,7 +843,7 @@ const PLAYER_FLAGS = [
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 // What a player has made and done (GET /players/:id/stats), under their profile.
-function statsSection(st) {
+function statsSection(st, p) {
   if (!st) return "";
   const n = (v) => Number(v).toLocaleString();
   const list = (items, row, empty) => items.length ? `<ul class="stat-list">${items.map(row).join("")}</ul>` : `<p class="hint">${empty}</p>`;
@@ -867,7 +867,19 @@ function statsSection(st) {
         <div class="panel edit"><h3>Events</h3>${list(st.made.events, (e) => `<li>${esc(e.name)} <span class="secondary inline">${esc(when(e.startsAt))} · ${n(e.attendees)} going</span></li>`, "None yet.")}</div>
         <div class="panel edit"><h3>Avatar items and clubs</h3>${list([...st.made.avatarItems.map((i) => ({ ...i, kind: "Item" })), ...st.made.clubs.map((cl) => ({ ...cl, kind: "Club" }))], (i) => `<li>${esc(i.name)} <span class="secondary inline">${i.kind}</span></li>`, "None yet.")}</div>
       </div>
-      ${st.made.photos.length ? `<div class="photo-strip">${st.made.photos.map((ph) => `<img src="../svc/img/${encodeURIComponent(ph.name)}" alt="" loading="lazy" title="${esc(when(ph.createdAt))}">`).join("")}</div>` : ""}
+      <div class="panel edit photo-wall">
+        <h3>Photos</h3>
+        ${can("players") ? `<div class="photo-post">
+          <input class="input" name="photo-description" maxlength="500" placeholder="Description (optional)">
+          <label class="check"><input type="checkbox" name="photo-private"> Only they can see it</label>
+          <label class="btn btn-quiet file-btn">Post photos to their wall<input type="file" accept="image/*" multiple data-action-file="player-photos" data-id="${p.account}" hidden></label>
+        </div>
+        <p class="hint">JPEG, PNG, WebP or any image your browser opens; several at once is fine. They show on their profile in the game as if they'd taken them.</p>` : ""}
+        ${st.made.photos.length ? `<div class="photo-strip">${st.made.photos.map((ph) => `<figure class="photo-tile">
+          <img src="../svc/img/${encodeURIComponent(ph.name)}" alt="" loading="lazy" title="${esc(when(ph.createdAt))}${ph.accessibility === 0 ? " · private" : ""}">
+          ${can("players") ? `<button class="photo-del" type="button" data-action="player-photo-delete" data-id="${p.account}" data-photo="${ph.id}" aria-label="Delete this photo" title="Delete">×</button>` : ""}
+        </figure>`).join("")}</div>` : '<p class="hint">No photos yet.</p>'}
+      </div>
       <div class="panel edit stat-lines">
         <p><strong>Social:</strong> ${n(st.social.friends)} friends, ${n(st.social.pendingRequests)} requests waiting, blocked ${n(st.social.blocked)}, blocked by ${n(st.social.blockedBy)}, ${n(st.social.chatMessagesSent)} chat messages sent.</p>
         <p><strong>Influencer program:</strong> ${st.social.supports ? `supports <a class="person-link" href="#/players/${st.social.supports.id}">${esc(st.social.supports.displayName)}</a>` : "supports nobody"}${st.social.supporters.length ? `; ${st.social.supporters.length} ${st.social.supporters.length === 1 ? "supporter" : "supporters"}: ${st.social.supporters.slice(0, 20).map((s) => `<a class="person-link" href="#/players/${s.id}">${esc(s.displayName)}</a>`).join(", ")}${st.social.supporters.length > 20 ? " and more" : ""}` : ""}.</p>
@@ -958,7 +970,7 @@ function boardPage() {
             <li>${img(i.imageName)}
               <input class="input" data-board="image-url" data-index="${n}" value="${esc(i.url)}" placeholder="Link when it's clicked (optional)" aria-label="Photo link">
               <button class="link" type="button" data-action="board-remove" data-kind="images" data-index="${n}">Remove</button></li>`).join("") || '<li class="hint">No photos yet.</li>'}</ul>
-          <label class="btn btn-quiet file-btn">Add a photo<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-action-file="board-photo" hidden></label>
+          <label class="btn btn-quiet file-btn">Add a photo<input type="file" accept="image/*" data-action-file="board-photo" hidden></label>
         </fieldset>
         <fieldset class="panel edit edit-wide">
           <legend>Videos (the #RecRoom on YouTube wall)</legend>
@@ -971,7 +983,7 @@ function boardPage() {
                 <span class="hint">${esc(v.blobName)}${v.thumbnail ? "" : " · no thumbnail yet"}</span>
               </span>
               <span class="board-video-actions">
-                <label class="btn btn-quiet file-btn">${v.thumbnail ? "Change" : "Add"} thumbnail<input type="file" accept="image/png,image/jpeg" data-action-file="board-thumb" data-index="${n}" hidden></label>
+                <label class="btn btn-quiet file-btn">${v.thumbnail ? "Change" : "Add"} thumbnail<input type="file" accept="image/*" data-action-file="board-thumb" data-index="${n}" hidden></label>
                 <button class="link" type="button" data-action="board-remove" data-kind="videos" data-index="${n}">Remove</button>
               </span></li>`).join("") || '<li class="hint">No videos yet.</li>'}</ul>
           <label class="btn btn-quiet file-btn">Add a video (MP4 or WebM)<input type="file" accept="video/mp4,video/webm" data-action-file="board-video" hidden></label>
@@ -1400,6 +1412,32 @@ function caseCall(id, payload, done) {
     .catch((err) => toast(err.message))
     .finally(() => { ui.busy = false; });
 }
+
+// An image the game can show. Unity reads only PNG and JPEG, so anything else the browser opens (WebP,
+// GIF, AVIF, BMP...) is redrawn here as a JPEG before it's uploaded. JPEGs are redrawn too, which bakes in
+// a phone photo's EXIF rotation (the game ignores it); PNGs stay PNG. `square` crops to the middle, for
+// profile pictures; `max` caps the longest side.
+async function gameImage(file, { square = false, max = 4096 } = {}) {
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); } catch { throw new Error((file.name || "That file") + " isn't an image this browser can open."); }
+  let sx = 0, sy = 0, sw = bitmap.width, sh = bitmap.height;
+  if (square) { const side = Math.min(sw, sh); sx = (sw - side) / 2; sy = (sh - side) / 2; sw = sh = side; }
+  const scale = Math.min(1, max / Math.max(sw, sh));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(sw * scale)); canvas.height = Math.max(1, Math.round(sh * scale));
+  const ctx = canvas.getContext("2d");
+  const png = file.type === "image/png";
+  if (!png) { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height); } // a JPEG has no transparency
+  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, png ? "image/png" : "image/jpeg", 0.92));
+  if (!blob) throw new Error("Couldn't convert " + (file.name || "that image") + ".");
+  return blob;
+}
+
+const panelUpload = (url, blob) =>
+  fetch(url, { method: "POST", credentials: "same-origin", headers: { "content-type": blob.type, "x-blueprint-panel": "1" }, body: blob })
+    .then(async (r) => { const data = await r.json().catch(() => null); if (!r.ok) throw new Error(data?.error || "The upload failed."); return data; });
 
 // A video's first frame, as a JPEG, drawn in the browser: the thumbnail the board shows for it.
 function firstFrame(file) {
@@ -1937,6 +1975,13 @@ document.addEventListener("click", (event) => {
   if (action === "player-ban-toggle") {   // part of the form: saved with everything else
     return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
   }
+  if (action === "player-photo-delete") {
+    if (!confirm("Delete this photo? It's gone from their photo wall for good.")) return;
+    return act(async () => {
+      await call("DELETE", "/players/" + id + "/photos/" + el.dataset.photo);
+      ui.stats = await call("GET", "/players/" + id + "/stats").catch(() => ui.stats);
+    }, { done: "Photo deleted" });
+  }
   if (action === "player-picture-reset") {
     ui.busy = true;
     return call("DELETE", "/players/" + id + "/picture")
@@ -2024,16 +2069,33 @@ document.addEventListener("change", (event) => {
   if (el.dataset.gift === "kind") return giftSearch(el.closest("fieldset"));
   if (el.dataset.actionFile === "player-picture" && el.files?.[0]) {
     const file = el.files[0];
-    if (!/^image\/(png|jpeg)$/.test(file.type)) return toast("Profile pictures have to be PNG or JPEG.");
-    if (file.size > 8 * 1024 * 1024) return toast("That image is over 8 MB.");
     ui.busy = true;
-    fetch("api/players/" + el.dataset.id + "/picture", {
-      method: "POST", credentials: "same-origin", headers: { "content-type": file.type, "x-blueprint-panel": "1" }, body: file,
-    })
-      .then(async (r) => { const data = await r.json().catch(() => null); if (!r.ok) throw new Error(data?.error || "The upload failed."); })
+    gameImage(file, { square: true, max: 1024 })
+      .then((blob) => panelUpload("api/players/" + el.dataset.id + "/picture", blob))
       .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); toast("Profile picture changed"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
+    return;
+  }
+  if (el.dataset.actionFile === "player-photos" && el.files?.length) {
+    const files = [...el.files], id = el.dataset.id;
+    const box = el.closest(".photo-post");
+    const description = box?.querySelector('[name="photo-description"]')?.value ?? "";
+    const hidden = box?.querySelector('[name="photo-private"]')?.checked ? "&private=1" : "";
+    ui.busy = true;
+    toast(files.length > 1 ? `Posting ${files.length} photos...` : "Posting...");
+    (async () => {
+      let posted = 0; const problems = [];
+      for (const file of files) {
+        try {
+          await panelUpload(`api/players/${id}/photos?description=${encodeURIComponent(description)}${hidden}`, await gameImage(file));
+          posted++;
+        } catch (err) { problems.push(err.message); }
+      }
+      ui.stats = await call("GET", "/players/" + id + "/stats").catch(() => ui.stats);
+      render();
+      toast((posted ? `Posted ${posted} ${posted === 1 ? "photo" : "photos"} to their photo wall.` : "Nothing was posted.") + (problems.length ? " " + problems.join(" ") : ""));
+    })().finally(() => { ui.busy = false; });
     return;
   }
   if (["board-photo", "board-video", "board-thumb"].includes(el.dataset.actionFile) && el.files?.[0]) {
@@ -2042,7 +2104,9 @@ document.addEventListener("change", (event) => {
     readBoardForm(el.closest("form"));
     ui.busy = true;
     toast(kind === "board-video" ? "Uploading the video..." : "Uploading...");
-    uploadBoardMedia(file, file.type)
+    // photos and thumbnails are converted to what the game can show; videos go up as they are
+    (kind === "board-video" ? Promise.resolve(file) : gameImage(file))
+      .then((body) => uploadBoardMedia(body, body.type))
       .then(async (name) => {
         if (kind === "board-photo") ui.board.images.push({ imageName: name, url: "" });
         else if (kind === "board-video") {

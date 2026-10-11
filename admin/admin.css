@@ -703,7 +703,13 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 .stat-lines { margin-top: 16px; }
 .stat-lines p { margin: 6px 0; }
 .photo-strip { display: flex; gap: 8px; overflow-x: auto; margin: 16px 0 0; padding-bottom: 4px; }
-.photo-strip img { width: 120px; height: 80px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); flex: none; }
+.photo-strip img { width: 120px; height: 80px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); flex: none; display: block; }
+.photo-tile { position: relative; margin: 0; flex: none; }
+.photo-del { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border: 0; border-radius: 50%; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 16px; line-height: 24px; cursor: pointer; padding: 0; }
+.photo-del:hover, .photo-del:focus-visible { background: var(--danger, #c0392b); }
+.photo-wall { margin-top: 16px; }
+.photo-post { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.photo-post .input { flex: 1 1 220px; }
 .ban-field { flex-wrap: wrap; }
 .case { margin-top: 14px; padding: 16px 18px; }
 .case p { margin: 4px 0; }

@@ -143,12 +143,27 @@ function ownImage(req, res) {
 	return image
 }
 
-images.post('/api/images/v1/deletesaved', requireAccount, (req, res) => {
-	const image = ownImage(req, res)
-	if (!image) return
+/** Removes a photo: its record, its cheers and its file. */
+export function deleteImage(image) {
 	db.prepare('DELETE FROM images WHERE id = ?').run(image.Id)
 	db.prepare('DELETE FROM image_cheers WHERE image_id = ?').run(image.Id)
 	rmSync(join(IMAGE_DIR, image.ImageName), { force: true })
+}
+
+export const imageById = (id) => byId(id)
+
+/** '.png' or '.jpg' for the bytes of a PNG or JPEG, else null. The game (Unity) can show only those two. */
+export function gameImageExtension(bytes) {
+	if (!Buffer.isBuffer(bytes) || bytes.length < 4) return null
+	if (bytes.readUInt32BE(0) === 0x89504e47) return '.png'
+	if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return '.jpg'
+	return null
+}
+
+images.post('/api/images/v1/deletesaved', requireAccount, (req, res) => {
+	const image = ownImage(req, res)
+	if (!image) return
+	deleteImage(image)
 	res.json({ success: true })
 })
 
