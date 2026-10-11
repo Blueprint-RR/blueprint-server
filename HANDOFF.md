@@ -52,6 +52,7 @@ Client side is a BepInEx 6 IL2CPP patch in a separate folder (not in this repo).
 4. Client-side, not this repo:
    - Board videos sit on "downloading" forever (deferred by the user). The patch's VideoPlayer hook never installs:
      `UnityEngine.Video.VideoPlayer` isn't loaded when the plugin starts. Hook it lazily (retry on scene load) or reference UnityEngine.VideoModule.
+   - Theme/skin: removed from the patch because it was too broken. It comes back in the modding stage, after the backend is completely done.
    - Error `code: name` on the first connect: the nameserver lookup fell back to g2xz.
 
 ## Gotchas
