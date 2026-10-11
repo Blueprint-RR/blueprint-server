@@ -9,10 +9,14 @@ import { GAME_ROLES } from './jwt.js'
 import { say } from './log.js'
 import { clearPresence } from './presence.js'
 import { broadcast, connectedAccountIds, notifyPlayer } from './recnet/notify.js'
+import { sendMessage } from './recnet/social.js'
 
 const NOTIFY = { ServerMaintenance: 25, Logout: 6, MessageReceived: 2 }
 const LOGOUT_FORCED = 3
-const COACH_MESSAGE = 100
+// A text message from Coach, the kind the game shows as a popup (and keeps in the Messages inbox).
+const TEXT_MESSAGE = 30
+// "Now" still gives the game a moment to play its maintenance warning before everyone is signed out.
+const NOW_GRACE_MS = 15_000
 const REMINDERS_MIN = [30, 15, 5, 1]
 let timers = []
 
@@ -24,15 +28,28 @@ export function maintenanceState() {
 	return { active: maintenanceActive(), at: at || null, message: getSetting('maintenanceMessage') || '' }
 }
 
-/** A Coach message on the screen of everyone in the game right now. */
-export function coachAnnounce(text) {
-	return broadcast(NOTIFY.MessageReceived, { Id: Date.now(), FromPlayerId: COACH_ID, ToPlayerId: 0, SentTime: now(), Type: COACH_MESSAGE, Data: text })
+/**
+ * A message from Coach to everyone in the game right now, Coach's own account included, sent to each
+ * player as an ordinary message to them (the way a one-to-one Coach message goes, which the game shows).
+ * keep: it stays in every player's inbox too, so whoever is offline reads it at their next login.
+ * Returns how many accounts were in the game.
+ */
+export function coachAnnounce(text, { keep = false } = {}) {
+	const online = connectedAccountIds()
+	const ids = keep ? db.prepare('SELECT id FROM accounts').all().map((r) => r.id) : online
+	for (const id of ids) {
+		const message = sendMessage(COACH_ID, id, TEXT_MESSAGE, text, null, null, { queue: false })
+		if (!keep) db.prepare('DELETE FROM messages WHERE id = ?').run(message.Id)
+	}
+	return online.length
 }
 
+/** The game's own maintenance warning (ServerMaintenance), and the same in words from Coach. */
 function warn(minutes) {
 	const message = getSetting('maintenanceMessage')
 	broadcast(NOTIFY.ServerMaintenance, { StartsInMinutes: minutes })
-	coachAnnounce(`Blueprint is going down for maintenance in ${minutes} minute${minutes === 1 ? '' : 's'}.${message ? ' ' + message : ''}`)
+	const when = minutes <= 0 ? 'now' : `in ${minutes} minute${minutes === 1 ? '' : 's'}`
+	coachAnnounce(`Blueprint is going down for maintenance ${when}.${message ? ' ' + message : ''}`)
 }
 
 function arm() {
@@ -57,6 +74,15 @@ export function scheduleMaintenance(atIso, message = '') {
 	const minutes = Math.max(1, Math.round((Date.parse(atIso) - Date.now()) / 60_000))
 	warn(minutes)
 	say('maintenance', `scheduled for ${atIso} (in ${minutes} min)`)
+}
+
+/** Maintenance right away: the game's warning goes out, and everyone is signed out a few seconds later. */
+export function startMaintenanceNow(message = '') {
+	setSetting('maintenanceAt', new Date(Date.now() + NOW_GRACE_MS).toISOString())
+	setSetting('maintenanceMessage', message)
+	arm()
+	warn(0)
+	say('maintenance', `starting now (players are signed out in ${NOW_GRACE_MS / 1000}s)`)
 }
 
 export function cancelMaintenance() {

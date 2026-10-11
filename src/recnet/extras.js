@@ -3,6 +3,7 @@
 // with a fixed answer for now. Shapes follow RecFlare's api and econ workers (MIT, djdevin).
 import { Router } from 'express'
 import { accountData, getAccount } from '../accounts.js'
+import { db, now } from '../db.js'
 import { staticJson } from '../config.js'
 import { boardForGame } from '../board.js'
 import { currentWeek, recordProgress } from '../challenges.js'
@@ -179,8 +180,25 @@ econExtras.get(['/econ/roomInventory/room/:roomId', '/econ/roomInventory/room/:r
 	'/api/roomconsumables/v1/roomConsumable/room/:roomId/me', '/api/ugcPurchasables/v1/items/room/:roomId'], (_req, res) => res.json([]))
 econExtras.get('/econ/roomOffer/room/:roomId/purchaseCounts', (_req, res) => res.json([]))
 econExtras.get('/econ/roomEconConfig/:roomId', (_req, res) => res.json({}))
-econExtras.post('/api/objectives/v1/updateobjective', (_req, res) => res.json({ success: true, error: '' }))
-econExtras.post('/api/objectives/v1/cleargroup', (_req, res) => res.json([]))
+// A daily objective's progress, as the client now sees it. Kept per player (myprogress serves it back);
+// the reply is the objective's group in the client's camelCase. A group is never completed here, so the
+// client's reward-claim flow (whose rewards aren't known) doesn't start.
+econExtras.post('/api/objectives/v1/updateobjective', requireAccount, (req, res) => {
+	const num = (name) => Number.parseInt(field(req, name), 10) || 0
+	const yes = (name) => /^true$/i.test(field(req, name))
+	const group = num('Group')
+	db.prepare(`INSERT INTO objective_progress (account_id, grp, idx, progress, visual_progress, completed, claimed, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (account_id, grp, idx) DO UPDATE SET progress = excluded.progress, visual_progress = excluded.visual_progress,
+			completed = MAX(objective_progress.completed, excluded.completed), claimed = MAX(objective_progress.claimed, excluded.claimed), updated_at = excluded.updated_at`)
+		.run(req.accountId, group, num('Index'), num('Progress'), num('VisualProgress'), yes('IsCompleted') ? 1 : 0, yes('HasClaimedReward') ? 1 : 0, now())
+	res.json({ group, isCompleted: false, clearedAt: new Date().toISOString() })
+})
+// Clearing a group starts its objectives over.
+econExtras.all('/api/objectives/v1/cleargroup', requireAccount, (req, res) => {
+	const group = Number.parseInt(field(req, 'group') || field(req, 'Group') || String(req.query.group ?? ''), 10)
+	if (Number.isInteger(group)) db.prepare('DELETE FROM objective_progress WHERE account_id = ? AND grp = ?').run(req.accountId, group)
+	res.json([])
+})
 econExtras.post(['/api/checklist/v1/complete', '/api/checklist/v2/complete'], requireAccount, (_req, res) =>
 	res.json({ BalanceUpdates: [{ UpdateResponse: 303, Data: [] }], Balance: 0, CurrencyType: 2, BalanceType: -2 })
 )

@@ -21,7 +21,15 @@ test('built-in rooms have their own photos and load behind them', async () => {
 	}
 	const rec = await (await me.call('GET', '/svc/rooms/rooms/2')).json()
 	assert.equal(rec.ImageName, 'RecCenter.jpg')
-	assert.deepEqual(rec.LoadScreens, [{ ImageName: 'RecCenter.jpg', Title: '', Subtitle: '' }])
+	// no load screen of its own: it loads behind the tips, each with its own photo
+	assert.deepEqual(rec.LoadScreens, [])
+	const tips = await (await me.call('GET', '/svc/cdn/config/LoadingScreenTipData')).json()
+	assert.ok(tips.length >= 20)
+	assert.ok(new Set(tips.map((t) => t.ImageName)).size >= 10, 'the photos change with the tips')
+	for (const t of tips.slice(0, 6)) {
+		const res = await me.call('GET', '/svc/img/' + t.ImageName)
+		assert.ok(!Buffer.from(await res.arrayBuffer()).equals(fallback), t.ImageName + ' is a real photo')
+	}
 })
 
 test('nobody but Coach owns the built-in rooms, so nobody else can save over them', async () => {
@@ -99,4 +107,32 @@ test('a test player joins you, takes up your invite, and accepts a room role', a
 	const roles = await (await me.call('GET', `/svc/rooms/rooms/${room.RoomId}/roles`)).json()
 	assert.equal(roles.find((r) => r.AccountId === tester.account).Role, 30)
 	await wait()
+})
+
+test('the loading screen tips are edited from the panel, with built-in or uploaded photos', async () => {
+	const start = (await panel('GET', '/tips')).body
+	assert.ok(start.tips.length >= 10 && start.images.includes('RecCenter.jpg'))
+	assert.equal((await panel('PUT', '/tips', { tips: [{ title: 'x', message: '' }] })).status, 400)
+	const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1])
+	assert.equal((await panel.upload('/tips/image', Buffer.from('RIFF....WEBP'), 'image/webp')).status, 400)
+	const up = await panel.upload('/tips/image', jpeg, 'image/jpeg')
+	assert.match(up.body.name, /^tips\/.+\.jpg$/)
+	const saved = await panel('PUT', '/tips', { tips: [
+		{ title: 'Hello', message: 'First tip', image: 'Park.jpg' },
+		{ title: '', message: 'Second tip', image: up.body.name },
+		{ title: 'Off', message: 'Hidden one', image: 'Bowling.jpg', on: false },
+		{ title: 'Bad photo', message: 'Falls back', image: '../../etc/passwd' },
+	] })
+	assert.equal(saved.status, 200)
+	assert.equal(saved.body.tips[3].image, 'tip.jpg')
+	const game = await (await me.call('GET', '/svc/cdn/config/LoadingScreenTipData')).json()
+	assert.deepEqual([...new Set(game.map((t) => t.Message))], ['First tip', 'Second tip', 'Falls back'])
+	assert.equal(game.find((t) => t.Message === 'Second tip').ImageName, up.body.name)
+	assert.ok(game.every((t) => t.AllowCycling && t.PlatformMask === -1))
+	assert.equal((await me.call('GET', '/svc/img/' + up.body.name)).headers.get('content-type'), 'image/jpeg')
+	// dropping the uploaded one deletes its file
+	await panel('PUT', '/tips', { tips: [{ message: 'Only one' }] })
+	assert.ok(!Buffer.from(await (await me.call('GET', '/svc/img/' + up.body.name)).arrayBuffer()).equals(jpeg))
+	const reset = await panel('POST', '/tips/reset')
+	assert.deepEqual(reset.body.tips.map((t) => t.title), start.tips.map((t) => t.title))
 })

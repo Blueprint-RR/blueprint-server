@@ -66,8 +66,15 @@ test('a Coach announcement shows now and stays in the inbox', async () => {
 	me.notes.length = 0
 	assert.equal((await panel('POST', '/broadcast', { message: 'Party in the Rec Center' })).status, 200)
 	await wait()
-	assert.ok(me.notes.some((n) => n.Id === '2' && n.Msg.Type === 100 && n.Msg.Data === 'Party in the Rec Center'))
-	assert.ok((await (await me.call('GET', '/svc/api/api/messages/v2/get')).json()).some((m) => m.Type === 100 && m.FromPlayerId === 1))
+	// sent to each player as a message from Coach to them, like a one-to-one Coach message
+	assert.ok(me.notes.some((n) => n.Id === '2' && n.Msg.Type === 30 && n.Msg.FromPlayerId === 1 && n.Msg.ToPlayerId === me.id && n.Msg.Data === 'Party in the Rec Center'))
+	assert.ok((await (await me.call('GET', '/svc/api/api/messages/v2/get')).json()).some((m) => m.Type === 30 && m.FromPlayerId === 1 && m.Data === 'Party in the Rec Center'))
+	// without keep, it's shown and not kept
+	me.notes.length = 0
+	await panel('POST', '/broadcast', { message: 'just a heads up', keep: false })
+	await wait()
+	assert.ok(me.notes.some((n) => n.Id === '2' && n.Msg.Data === 'just a heads up'))
+	assert.ok(!(await (await me.call('GET', '/svc/api/api/messages/v2/get')).json()).some((m) => m.Data === 'just a heads up'))
 })
 
 test('maintenance warns, signs players out, refuses logins and ends', async () => {
@@ -91,9 +98,15 @@ test('maintenance warns, signs players out, refuses logins and ends', async () =
 	const back = await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000993', ver: '20230616' }))
 	assert.equal(back.status, 200)
 
-	// left empty, it starts now
-	assert.equal((await panel('POST', '/maintenance', { in: '', message: 'quick fix' })).body.active, true)
-	assert.equal((await panel('DELETE', '/maintenance')).body.active, false)
+	// left empty, it starts now: the game's own maintenance warning goes out, and players are signed out
+	// a few seconds later
+	const listener = await player('76561190000000995')
+	const now = (await panel('POST', '/maintenance', { in: '', message: 'quick fix' })).body
+	assert.ok(now.at && Date.parse(now.at) - Date.now() <= 15_000)
+	await wait()
+	assert.equal(listener.notes.find((n) => n.Id === '25')?.Msg.StartsInMinutes, 0)
+	assert.ok(listener.notes.some((n) => n.Id === '2' && /maintenance now\. quick fix/.test(n.Msg.Data)))
+	assert.equal((await panel('DELETE', '/maintenance')).body.at, null)
 })
 
 test('owners: several, all equal; only an owner changes who logs in as Coach', async () => {
@@ -197,4 +210,18 @@ test('the panel posts photos to a player\'s photo wall and sets their picture, o
 
 	const pic = await panel.upload(`/players/${me.id}/picture`, jpeg, 'image/jpeg')
 	assert.match(pic.body.profileImage, /^profile_\d+_\d+\.jpg$/)
+})
+
+test('BlueNet lists the photos players take, newest first, with who took them', async () => {
+	const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1])
+	const snapper = await player('76561190000000996')
+	for (const d of ['one', 'two', 'three']) await panel.upload(`/players/${snapper.id}/photos?description=${d}`, jpeg, 'image/jpeg')
+	const page = (await panel('GET', '/bluenet?limit=2')).body
+	assert.deepEqual(page.photos.map((p) => p.description), ['three', 'two'])
+	assert.equal(page.photos[0].player.id, snapper.id)
+	assert.equal(page.photos[0].player.username.length > 0, true)
+	assert.equal(page.more, true)
+	const older = (await panel('GET', '/bluenet?limit=2&before=' + page.photos[1].id)).body
+	assert.equal(older.photos[0].description, 'one')
+	assert.ok((await panel('GET', '/bluenet?player=' + snapper.id)).body.photos.every((p) => p.player.id === snapper.id))
 })

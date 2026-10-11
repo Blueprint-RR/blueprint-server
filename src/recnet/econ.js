@@ -4,7 +4,7 @@
 import { Router } from 'express'
 import { getAccount } from '../accounts.js'
 import { staticJson } from '../config.js'
-import { getBlob, setBlob } from '../db.js'
+import { db, getBlob, setBlob } from '../db.js'
 import { requireAccount } from './common.js'
 
 export const econ = Router()
@@ -86,7 +86,17 @@ econ.get('/api/avatar/v2/:id', (req, res, next) => {
 
 // ---- things read at login that are empty until they are built ----
 
-econ.get('/api/objectives/v1/myprogress', requireAccount, (_req, res) => res.json(myProgress))
+// Daily objectives. The client knows what they are; the server keeps how far each player has got, as
+// the client reports it (updateobjective), and serves it back here. A player with none gets the default.
+econ.get('/api/objectives/v1/myprogress', requireAccount, (req, res) => {
+	const rows = db.prepare('SELECT * FROM objective_progress WHERE account_id = ? ORDER BY grp, idx').all(req.accountId)
+	if (!rows.length) return res.json(myProgress)
+	const groups = [...new Set(rows.map((r) => r.grp))]
+	res.json({
+		Objectives: rows.map((r) => ({ Index: r.idx, Group: r.grp, Progress: r.progress, VisualProgress: r.visual_progress, IsCompleted: r.completed === 1, HasClaimedReward: r.claimed === 1 })),
+		ObjectiveGroups: groups.map((g) => ({ Group: g, IsCompleted: false, ClearedAt: rows.find((r) => r.grp === g).updated_at.replace(/Z$/, '') })),
+	})
+})
 
 // The five-step new player checklist, as RecFlare serves it.
 econ.get(['/api/checklist/v1/current', '/api/checklist/v2/current'], requireAccount, (_req, res) =>

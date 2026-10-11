@@ -49,8 +49,11 @@ function hydrate(row) {
 	room.Tags ??= []
 	room.Roles ??= []
 	room.RankingContext ??= ''
-	// With no load screen of its own, a room loads behind its own picture rather than a blank one.
-	if (!room.LoadScreens?.length && room.ImageName) room.LoadScreens = [{ ImageName: room.ImageName, Title: '', Subtitle: '' }]
+	// A room with no load screen of its own loads behind the loading tips, whose photos change with each
+	// tip (src/tips.js). Rooms saved while every room was given its own picture as its load screen lose it.
+	const only = room.LoadScreens?.length === 1 ? room.LoadScreens[0] : null
+	if (only && only.ImageName === room.ImageName && !only.Title && !only.Subtitle) room.LoadScreens = []
+	room.LoadScreens ??= []
 	return room
 }
 

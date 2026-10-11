@@ -36,6 +36,7 @@ import { parseSteamId } from '../steam.js'
 import { boardSettings, dropBoardMedia, importYouTube, saveBoard, storeBoardMedia } from '../board.js'
 import { playerStats } from './stats.js'
 import { challengeOverview, saveChallengeSettings } from '../challenges.js'
+import { builtInImages, resetTips, saveTips, storeTipImage, tipSettings } from '../tips.js'
 import { AREAS, MAX_PLAYERS, MAX_SECONDS, startStress, stopStress, stressStatus } from '../stress.js'
 import { stressAccounts } from '../stressids.js'
 import { addXp, cheerCategoryOf, cheerCounts, giveCheer, setCheerCounts } from '../recnet/progression.js'
@@ -44,7 +45,7 @@ import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
 import { subscriberCounts } from '../recnet/clubs.js'
 import { signOutNow } from '../cases.js'
 import { actOnCase, banPlayer, fileReport, getCase, listCases, openCaseCount } from '../cases.js'
-import { cancelMaintenance, coachAnnounce, endMaintenance, maintenanceActive, maintenanceState, scheduleMaintenance, start } from '../maintenance.js'
+import { cancelMaintenance, coachAnnounce, endMaintenance, maintenanceActive, maintenanceState, scheduleMaintenance, start, startMaintenanceNow } from '../maintenance.js'
 
 export const adminApi = Router()
 
@@ -808,14 +809,7 @@ adminApi.post('/players/:id/message', need('players'), (req, res) => {
 adminApi.post('/broadcast', need('server'), (req, res) => {
 	const text = String(req.body?.message ?? '').trim()
 	if (!text || text.length > 500) return fail(res, 400, 'A message is 1 to 500 characters.')
-	const online = new Set(connectedAccountIds())
-	let sent = online.size
-	if (req.body?.keep === false) sent = coachAnnounce(text)
-	else {
-		for (const { id } of db.prepare('SELECT id FROM accounts WHERE id != ?').all(COACH_ID)) {
-			sendMessage(COACH_ID, id, 100, text, null, null, { queue: false })
-		}
-	}
+	const sent = coachAnnounce(text, { keep: req.body?.keep !== false })
 	audit('admin', 'announced to everyone (' + sent + ' online): ' + text, { actor: req.login.username })
 	res.json({ sent })
 })
@@ -829,9 +823,7 @@ adminApi.post('/maintenance', need('server'), (req, res) => {
 	if (req.body?.in !== undefined) {
 		if (String(req.body.in).trim() === '') {
 			const message = String(req.body?.message ?? '').trim().slice(0, 300)
-			if (message) setSetting('maintenanceMessage', message)
-			coachAnnounce('Blueprint is going down for maintenance now.' + (message ? ' ' + message : ''))
-			start()
+			startMaintenanceNow(message)
 			audit('admin', 'started maintenance now' + (message ? ': ' + message : ''), { actor: req.login.username })
 			return res.json(maintenanceState())
 		}
@@ -1026,6 +1018,55 @@ adminApi.delete('/testing/players/:id', need('players'), (req, res) => {
 })
 
 
+// ---- BlueNet: every photo players take, newest first ----
+
+// Share-camera photos by default; ?all=1 adds outfit, room, profile and invention pictures. ?player= one
+// player's, ?before= the id to page back from.
+adminApi.get('/bluenet', need('cases'), (req, res) => {
+	const limit = Math.min(Math.max(Number(req.query.limit) || 60, 1), 200)
+	const where = []
+	const args = []
+	if (req.query.all !== '1') where.push('i.type = 1')
+	if (Number(req.query.player) > 0) { where.push('i.player_id = ?'); args.push(Number(req.query.player)) }
+	if (Number(req.query.before) > 0) { where.push('i.id < ?'); args.push(Number(req.query.before)) }
+	const rows = db.prepare(`SELECT i.*, a.username, a.display_name, a.profile_image, r.name AS room_name FROM images i
+		LEFT JOIN accounts a ON a.id = i.player_id LEFT JOIN rooms r ON r.id = i.room_id
+		${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY i.id DESC LIMIT ?`).all(...args, limit + 1)
+	const tagged = new Set(rows.flatMap((r) => JSON.parse(r.tagged_player_ids || '[]')))
+	const names = new Map(tagged.size ? db.prepare(`SELECT id, display_name FROM accounts WHERE id IN (${[...tagged].map(() => '?').join(',')})`).all(...tagged).map((a) => [a.id, a.display_name]) : [])
+	res.json({
+		photos: rows.slice(0, limit).map((r) => ({
+			id: r.id, name: r.name, type: r.type, private: r.accessibility === 0, description: r.description ?? '', cheers: r.cheer_count, createdAt: r.created_at,
+			player: { id: r.player_id, username: r.username ?? null, displayName: r.display_name ?? null, profileImage: r.profile_image ?? 'DefaultProfileImage.jpg' },
+			room: r.room_id ? { id: r.room_id, name: r.room_name ?? null } : null,
+			tagged: JSON.parse(r.tagged_player_ids || '[]').map((id) => ({ id, displayName: names.get(id) ?? null })),
+		})),
+		more: rows.length > limit,
+		total: db.prepare('SELECT COUNT(*) AS n FROM images WHERE type = 1').get().n,
+	})
+})
+
+// ---- the loading screen's tips ----
+
+adminApi.get('/tips', need('server'), (_req, res) => res.json({ tips: tipSettings(), images: builtInImages() }))
+adminApi.put('/tips', need('server'), (req, res) => {
+	const saved = saveTips(req.body?.tips)
+	if (saved.error) return fail(res, 400, saved.error)
+	audit('admin', 'changed the loading screen tips', { actor: req.login.username })
+	res.json({ tips: saved.tips, images: builtInImages() })
+})
+adminApi.post('/tips/reset', need('server'), (req, res) => {
+	const reset = resetTips()
+	audit('admin', 'put the default loading screen tips back', { actor: req.login.username })
+	res.json({ ...reset, images: builtInImages() })
+})
+adminApi.post('/tips/image', need('server'), (req, res) => {
+	if (Buffer.isBuffer(req.body) && req.body.length > 20 * 1024 * 1024) return fail(res, 400, 'That image is over 20 MB.')
+	const stored = storeTipImage(req.body)
+	if (stored.error) return fail(res, 400, stored.error)
+	res.json(stored)
+})
+
 // ---- the weekly challenge ----
 
 adminApi.get('/challenge', need('server'), (_req, res) => res.json(challengeOverview()))
@@ -1034,10 +1075,11 @@ adminApi.put('/challenge', need('server'), (req, res) => {
 	const result = saveChallengeSettings({
 		reward: body.reward === null ? null : body.reward ? { kind: String(body.reward.kind), key: String(body.reward.key) } : undefined,
 		required: body.required,
+		challenges: body.challenges === null ? null : Array.isArray(body.challenges) ? body.challenges : undefined,
 	})
 	if (result.error) return fail(res, 400, result.error)
 	const view = challengeOverview()
-	audit('admin', 'set the weekly challenge reward to ' + (view.reward?.random ? 'a random skin each week' : view.reward?.name) + ' (' + view.required + ' of 5 challenges)', { actor: req.login.username })
+	audit('admin', 'changed the weekly challenge: ' + (view.chosen ? view.week.challenges.map((c) => c.description).join('; ') : 'random challenges') + '; reward ' + (view.reward?.random ? 'a random skin each week' : view.reward?.name) + ' for ' + view.required, { actor: req.login.username })
 	res.json(view)
 })
 

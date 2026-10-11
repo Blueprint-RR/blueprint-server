@@ -85,3 +85,42 @@ test('the panel sets the reward to clothing or a skin, and how many challenges e
 	assert.equal(back.body.reward.random, true)
 	assert.ok((await getWeek(me)).Gift.EquipmentModificationGuid)
 })
+
+test('the panel picks the week\'s challenges and how many each takes, and can go back to random ones', async () => {
+	const overview = (await panel('GET', '/challenge')).body
+	const games = overview.options.find((o) => o.kind === 'games')
+	const win = overview.options.find((o) => o.kind === 'win')
+	assert.equal((await panel('PUT', '/challenge', { challenges: [{ id: 99999 }] })).status, 400)
+	assert.equal((await panel('PUT', '/challenge', { challenges: [{ id: games.id }, { id: games.id }] })).status, 400)
+	assert.equal((await panel('PUT', '/challenge', { challenges: [{ id: games.id, count: 0 }] })).status, 400)
+	const saved = await panel('PUT', '/challenge', { challenges: [{ id: games.id, count: 2 }, { id: win.id }] })
+	assert.equal(saved.status, 200)
+	assert.equal(saved.body.chosen, true)
+	const shown = await getWeek(me)
+	assert.deepEqual(shown.Challenges.map((c) => c.ChallengeId), [games.id, win.id])
+	assert.equal(JSON.parse(shown.Challenges[0].Config).t, 2)
+	assert.match(shown.Challenges[0].Description, /^Complete 2 games in /)
+	// a stored tree with the old target isn't served over the new one
+	const fresh = await player('76561190000000805')
+	week = shown
+	await report(fresh, games.id, false, JSON.stringify({ ...JSON.parse(shown.Challenges[0].Config), t: 5, cc: 1 }))
+	assert.equal(JSON.parse((await getWeek(fresh)).Challenges[0].Config).t, 2)
+
+	assert.equal((await panel('PUT', '/challenge', { challenges: null })).body.chosen, false)
+	assert.equal((await getWeek(me)).Challenges.length, 5)
+})
+
+test('daily objectives keep each player\'s progress and answer in the client\'s shape', async () => {
+	const fresh = await player('76561190000000806')
+	const first = await (await fresh.call('GET', '/svc/econ/api/objectives/v1/myprogress')).json()
+	assert.ok(Array.isArray(first.Objectives) && Array.isArray(first.ObjectiveGroups))
+	const r = await (await fresh.call('POST', '/svc/econ/api/objectives/v1/updateobjective', { Index: 1, Group: 2, Progress: 3, VisualProgress: 3, IsCompleted: false, HasClaimedReward: false })).json()
+	assert.equal(r.group, 2)
+	assert.equal(r.isCompleted, false)
+	assert.ok(!Number.isNaN(Date.parse(r.clearedAt)))
+	const after = await (await fresh.call('GET', '/svc/econ/api/objectives/v1/myprogress')).json()
+	assert.deepEqual(after.Objectives, [{ Index: 1, Group: 2, Progress: 3, VisualProgress: 3, IsCompleted: false, HasClaimedReward: false }])
+	assert.equal(after.ObjectiveGroups[0].Group, 2)
+	assert.deepEqual(await (await fresh.call('POST', '/svc/econ/api/objectives/v1/cleargroup', { group: 2 })).json(), [])
+	assert.deepEqual((await (await fresh.call('GET', '/svc/econ/api/objectives/v1/myprogress')).json()).Objectives, first.Objectives)
+})

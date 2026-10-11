@@ -92,25 +92,34 @@ function shuffle(items, random) {
 const sceneNode = (scenes) => ({ ct: 7, vs: scenes.map((l) => ({ l })) })
 
 /** The rule tree the client evaluates: finish games in a room, win one, or defeat enemies in it. */
-function configFor(kind, room) {
+const defaultCount = (kind) => (kind === 'games' ? GAMES_TARGET : kind === 'ai' ? AI_TARGET : 1)
+
+function configFor(kind, room, count = defaultCount(kind)) {
 	const scene = sceneNode(room.scenes)
-	if (kind === 'games') return { ct: 1, ipc: false, ctc: [{ ct: 0, ipc: false, wc: [{ ct: 6, vs: [EVENT_GAME_END] }, scene] }], t: GAMES_TARGET }
+	if (kind === 'games') return { ct: 1, ipc: false, ctc: [{ ct: 0, ipc: false, wc: [{ ct: 6, vs: [EVENT_GAME_END] }, scene] }], t: count }
 	if (kind === 'win') return { ct: 0, ipc: false, wc: [{ ct: 6, vs: [EVENT_GAME_END] }, { ct: 9, vs: [true], v: 'won' }, scene] }
-	return { ct: 1, ipc: false, ctc: [{ ct: 0, ipc: false, wc: [{ ct: 6, vs: [EVENT_ELIMINATED_AI] }, scene] }], t: AI_TARGET }
+	return { ct: 1, ipc: false, ctc: [{ ct: 0, ipc: false, wc: [{ ct: 6, vs: [EVENT_ELIMINATED_AI] }, scene] }], t: count }
 }
 
-function copyFor(kind, room, plain = false) {
+function copyFor(kind, room, plain = false, count = defaultCount(kind)) {
 	const where = plain ? room.name : room.link ?? room.name
-	if (kind === 'games') return { Description: `Complete ${GAMES_TARGET} games in ${where}`, Tooltip: `Play ${GAMES_TARGET} games of ${room.name} through to the end. Winning is optional.` }
+	const games = count === 1 ? 'game' : 'games'
+	if (kind === 'games') return { Description: `Complete ${count} ${games} in ${where}`, Tooltip: `Play ${count} ${games} of ${room.name} through to the end. Winning is optional.` }
 	if (kind === 'win') {
 		return room.quest
 			? { Description: plain ? `Complete ${room.name}` : `Complete the ${where} quest`, Tooltip: `See ${room.name} through to a win.` }
 			: { Description: `Win a game in ${where}`, Tooltip: `Come out on top of a game of ${room.name}.` }
 	}
-	return { Description: `Defeat ${AI_TARGET} enemies in ${where}`, Tooltip: `Take out ${AI_TARGET} enemies in ${room.name}. They don't have to be in one run.` }
+	const enemies = count === 1 ? 'enemy' : 'enemies'
+	return { Description: `Defeat ${count} ${enemies} in ${where}`, Tooltip: `Take out ${count} ${enemies} in ${room.name}. They don't have to be in one run.` }
 }
 
-const nameFor = (kind, room) => (kind === 'games' ? `Complete${GAMES_TARGET}Games${room.key}` : kind === 'win' ? `Win${room.key}` : `Defeat${AI_TARGET}AI${room.key}`)
+const nameFor = (kind, room, count = defaultCount(kind)) => (kind === 'games' ? `Complete${count}Games${room.key}` : kind === 'win' ? `Win${room.key}` : `Defeat${count}AI${room.key}`)
+
+/** One challenge as the week serves it. */
+const toChallenge = ({ challengeId, kind, room }, count = defaultCount(kind)) => ({
+	ChallengeId: challengeId, Name: nameFor(kind, room, count), Config: JSON.stringify(configFor(kind, room, count)), ...copyFor(kind, room, false, count), Complete: false,
+})
 
 /** Five challenges: no room twice, and no more than two of one kind (relaxed only if it must be). */
 function pickChallenges(random) {
@@ -128,17 +137,43 @@ function pickChallenges(random) {
 			kinds.set(c.kind, (kinds.get(c.kind) ?? 0) + 1)
 		}
 	}
-	return picked.map(({ challengeId, kind, room }) => ({
-		ChallengeId: challengeId, Name: nameFor(kind, room), Config: JSON.stringify(configFor(kind, room)), ...copyFor(kind, room), Complete: false,
-	}))
+	return picked.map((c) => toChallenge(c))
 }
+
+const MAX_COUNT = 100
+/** The panel's picks ([{ id, count }]) that still name a challenge, with counts in range. */
+function chosenChallenges() {
+	const list = getSetting('weeklyChallenge')?.challenges
+	if (!Array.isArray(list)) return null
+	const seen = new Set()
+	const out = []
+	for (const pick of list) {
+		const c = CANDIDATES[Number(pick?.id) - 1]
+		if (!c || seen.has(c.challengeId)) continue
+		seen.add(c.challengeId)
+		const count = c.kind === 'win' ? 1 : Math.min(Math.max(Number.parseInt(pick.count, 10) || defaultCount(c.kind), 1), MAX_COUNT)
+		out.push({ c, count })
+	}
+	return out.length ? out.slice(0, CHALLENGES_PER_WEEK) : null
+}
+
+/** This week's challenges: the panel's picks, or five chosen by the week. */
+function weekChallenges(mapId) {
+	const chosen = chosenChallenges()
+	return chosen ? chosen.map(({ c, count }) => toChallenge(c, count)) : pickChallenges(mulberry32(seedFor(mapId, 0)))
+}
+
+/** Every challenge the panel can pick from. */
+export const challengeOptions = () => CANDIDATES.map((c) => ({
+	id: c.challengeId, kind: c.kind, room: c.room.name, quest: !!c.room.quest, description: copyFor(c.kind, c.room, true).Description, defaultCount: defaultCount(c.kind),
+}))
 
 // ---- the reward ----
 
 export function challengeSettings() {
 	const s = getSetting('weeklyChallenge') ?? {}
 	const required = Number.isInteger(s.required) ? Math.min(Math.max(s.required, 1), CHALLENGES_PER_WEEK) : 3
-	return { reward: s.reward ?? null, required }
+	return { reward: s.reward ?? null, required, challenges: Array.isArray(s.challenges) ? s.challenges : null }
 }
 
 /** The catalog entry a reward names ({ kind: 'avatar' | 'equipment', key }), or null. */
@@ -194,6 +229,10 @@ function statuses(accountId, mapId) {
 	return new Map(rows.map((r) => [r.challenge_id, { complete: r.complete === 1, config: r.config }]))
 }
 
+function sameTarget(stored, authored) {
+	try { return JSON.parse(stored).t === JSON.parse(authored).t } catch { return false }
+}
+
 const isoNoZone = (ms) => new Date(ms).toISOString().slice(0, 19)
 
 /** The week as GET /api/challenge/v2/getCurrent serves it, with this player's progress if there is one. */
@@ -209,9 +248,11 @@ export function currentWeek(accountId = null, at = new Date()) {
 		StartAt: isoNoZone(start),
 		EndAt: isoNoZone(start + WEEK_MS),
 		ServerTime: at.toISOString().slice(0, -1) + '0000Z',
-		Challenges: pickChallenges(mulberry32(seedFor(mapId, 0))).map((c) => {
+		Challenges: weekChallenges(mapId).map((c) => {
 			const s = mine.get(c.ChallengeId)
-			return s ? { ...c, Complete: s.complete, Config: s.config ?? c.Config } : c
+			if (!s) return c
+			// the player's running counts, unless the panel has changed how many it takes since
+			return { ...c, Complete: s.complete, Config: s.config && sameTarget(s.config, c.Config) ? s.config : c.Config }
 		}),
 		Gift: giftBlock(reward),
 		FallbackGiftName: FALLBACK_NAME,
@@ -273,8 +314,11 @@ export function challengeOverview(at = new Date()) {
 	return {
 		week: { mapId: week.ChallengeMapId, startAt: week.StartAt + 'Z', endAt: week.EndAt + 'Z', challenges: week.Challenges.map((c) => {
 			const { kind, room } = CANDIDATES[c.ChallengeId - 1]
-			return { id: c.ChallengeId, description: copyFor(kind, room, true).Description, tooltip: c.Tooltip }
+			const count = JSON.parse(c.Config).t ?? 1
+			return { id: c.ChallengeId, count, description: copyFor(kind, room, true, count).Description, tooltip: c.Tooltip }
 		}) },
+		chosen: chosenChallenges() !== null,
+		options: challengeOptions(),
 		reward: reward ? { kind: reward.kind, key: reward.key, name: reward.name, random: reward.random } : null,
 		required: challengeSettings().required,
 		started,
@@ -283,7 +327,7 @@ export function challengeOverview(at = new Date()) {
 }
 
 /** Sets the reward ({ kind, key } or null for a random skin each week) and how many challenges earn it. */
-export function saveChallengeSettings({ reward, required }) {
+export function saveChallengeSettings({ reward, required, challenges }) {
 	const next = { ...challengeSettings() }
 	if (reward !== undefined) {
 		if (reward === null) next.reward = null
@@ -291,6 +335,19 @@ export function saveChallengeSettings({ reward, required }) {
 			const item = catalogItem(reward)
 			if (!item) return { error: 'Pick a piece of clothing or an equipment skin from the list.' }
 			next.reward = { kind: reward.kind, key: reward.key }
+		}
+	}
+	if (challenges !== undefined) {
+		if (challenges === null) next.challenges = null
+		else {
+			if (!Array.isArray(challenges) || !challenges.length) return { error: 'Pick at least one challenge, or go back to random ones.' }
+			if (challenges.length > CHALLENGES_PER_WEEK) return { error: `Up to ${CHALLENGES_PER_WEEK} challenges a week.` }
+			const ids = challenges.map((c) => Number(c?.id))
+			if (ids.some((id) => !CANDIDATES[id - 1])) return { error: 'One of those challenges is unknown.' }
+			if (new Set(ids).size !== ids.length) return { error: 'The same challenge is in there twice.' }
+			const counts = challenges.map((c) => (c?.count === undefined || c?.count === '' ? null : Number(c.count)))
+			if (counts.some((n) => n !== null && (!Number.isInteger(n) || n < 1 || n > MAX_COUNT))) return { error: `Counts are whole numbers from 1 to ${MAX_COUNT}.` }
+			next.challenges = challenges.map((c, i) => ({ id: ids[i], ...(counts[i] !== null ? { count: counts[i] } : {}) }))
 		}
 	}
 	if (required !== undefined) {

@@ -696,6 +696,20 @@ const MIGRATIONS = [
 		PRIMARY KEY (account_id, challenge_map_id)
 	);
 	`,
+	`
+	-- Daily objectives: each player's progress on each objective, as the client last reported it.
+	CREATE TABLE objective_progress (
+		account_id      INTEGER NOT NULL,
+		grp             INTEGER NOT NULL,
+		idx             INTEGER NOT NULL,
+		progress        INTEGER NOT NULL DEFAULT 0,
+		visual_progress INTEGER NOT NULL DEFAULT 0,
+		completed       INTEGER NOT NULL DEFAULT 0,
+		claimed         INTEGER NOT NULL DEFAULT 0,
+		updated_at      TEXT NOT NULL,
+		PRIMARY KEY (account_id, grp, idx)
+	);
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
@@ -763,7 +777,9 @@ const DEFAULTS = {
 	communityBoard: null,
 	// The weekly challenge, as the panel's Weekly challenge page sets it: the reward (null: a random
 	// equipment skin each week) and how many of the week's challenges earn it.
-	weeklyChallenge: { reward: null, required: 3 },
+	weeklyChallenge: { reward: null, required: 3, challenges: null },
+	// The loading screen's tips, as the panel's Loading screen page sets them (null: the default set).
+	loadingTips: null,
 }
 
 export function getSetting(key) {

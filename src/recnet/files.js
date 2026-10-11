@@ -8,9 +8,10 @@ import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from
 import { dirname, extname, join, normalize, sep } from 'node:path'
 import { Router } from 'express'
 import { BOARD_DIR } from '../board.js'
-import { DATA_DIR, ROOT, staticJson } from '../config.js'
+import { DATA_DIR, ROOT } from '../config.js'
 import { db } from '../db.js'
 import { field, multipart, requireAccount } from './common.js'
+import { tipsForGame } from '../tips.js'
 
 // ---------------------------------------------------------------- player settings
 
@@ -99,7 +100,6 @@ storage.post('/upload', requireAccount, async (req, res) => {
 
 export const cdn = Router()
 
-const tips = staticJson('loading-screen-tip-data.json')
 const CONFIG_DIR = join(ROOT, 'static', 'cdn-config')
 
 /** Streams a stored file, honouring a single Range: the client downloads big files in pieces. */
@@ -128,7 +128,8 @@ function storedPath(folder, name) {
 }
 
 cdn.get('/', (_req, res) => res.json({ service: 'cdn', status: 'ok' }))
-cdn.get('/config/LoadingScreenTipData', (_req, res) => res.json(tips))
+// The loading screen's tips, as the panel sets them (src/tips.js).
+cdn.get('/config/LoadingScreenTipData', (_req, res) => res.json(tipsForGame()))
 cdn.get('/config/:name', (req, res) => {
 	const name = String(req.params.name).replace(/\.json$/i, '')
 	if (!/^[A-Za-z0-9_.-]+$/.test(name)) return res.status(404).end()

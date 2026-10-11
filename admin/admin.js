@@ -263,11 +263,13 @@ const pages = {
   overview: { title: "Overview", render: overviewPage },
   whitelist: { title: "Whitelist", render: whitelistPage, needs: "whitelist", count: () => state.whitelist.length },
   players: { title: "Players", render: playersPage, count: () => state.players.length },
+  bluenet: { title: "BlueNet", render: blueNetPage, needs: "cases", icon: true },
   rooms: { title: "Rooms", render: roomsPage, needs: "rooms" },
   audit: { title: "Audit log", render: auditPage, needs: "audit" },
   cases: { title: "Cases", render: casesPage, needs: "cases", count: () => state.openCases || null },
   board: { title: "Board", render: boardPage, needs: "server" },
   challenge: { title: "Weekly challenge", render: challengePage, needs: "server" },
+  tips: { title: "Loading screen", render: tipsPage, needs: "server" },
   server: { title: "Server", render: serverPage, needs: "server", count: () => state.server.unanswered.length || null },
   testing: { title: "Testing", render: testingPage, needs: "players" },
   stress: { title: "Stress test", render: stressPage, needs: "server" },
@@ -312,6 +314,12 @@ async function loadRoute() {
   if (key === "board" && can("server")) {
     try { ui.board = await call("GET", "/board"); } catch (err) { toast(err.message); }
   }
+  if (key === "bluenet" && can("cases")) {
+    try { ui.bluenet = await call("GET", "/bluenet?all=" + (ui.bluenetAll ? 1 : 0)); } catch (err) { toast(err.message); }
+  }
+  if (key === "tips" && can("server") && !ui.tipsDirty) {
+    try { ui.tips = await call("GET", "/tips"); } catch (err) { toast(err.message); }
+  }
   if (key === "challenge" && can("server")) {
     try { ui.challenge = await call("GET", "/challenge"); } catch (err) { toast(err.message); }
   }
@@ -334,7 +342,7 @@ function shell(pageKey, body, entering) {
     const count = page.count ? page.count() : null;
     return `
     <a href="#/${key}" ${key === pageKey ? 'aria-current="page"' : ""}>
-      <span>${page.title}</span>${count !== null ? `<span class="count">${count}</span>` : ""}
+      <span class="nav-label">${page.icon ? '<svg class="nav-icon" viewBox="0 0 889 599" aria-hidden="true"><use href="#blueprint-mark"/></svg>' : ""}${page.title}</span>${count !== null ? `<span class="count">${count}</span>` : ""}
     </a>`;
   }).join("");
   return `
@@ -959,6 +967,28 @@ function challengePage() {
       ${c.finished.length ? `<p class="hint finished-list">Finished: ${c.finished.map((f) => `<a class="person-link" href="#/players/${f.id}">${esc(f.displayName ?? "#" + f.id)}</a>`).join(", ")}</p>` : ""}
     </section>
     <section class="section">
+      <div class="section-head"><div><h2>Choose the challenges</h2>
+        <p>${c.chosen ? "You've picked these, so they stay the same every week until you change them." : "Right now they're picked at random, five new ones every week. Choose your own here."} Up to five; leave a row on "Nothing" to have fewer. Progress players already made on a challenge you keep is kept.</p></div></div>
+      <fieldset class="panel edit challenge-picks">
+        <legend>Challenges</legend>
+        ${[0, 1, 2, 3, 4].map((i) => {
+          const cur = c.week.challenges[i];
+          const kinds = [["games", "Finish games"], ["win", "Win (quests: complete them)"], ["ai", "Defeat enemies (quests)"]];
+          return `<div class="pick-row">
+            <select class="select" data-challenge-pick="${i}" aria-label="Challenge ${i + 1}">
+              <option value="">Nothing</option>
+              ${kinds.map(([k, label]) => `<optgroup label="${label}">${c.options.filter((o) => o.kind === k).map((o) => `<option value="${o.id}" data-kind="${o.kind}" data-default="${o.defaultCount}" ${cur?.id === o.id ? "selected" : ""}>${esc(o.room)}</option>`).join("")}</optgroup>`).join("")}
+            </select>
+            <input class="input input-short" type="number" min="1" max="100" step="1" data-challenge-count="${i}" aria-label="How many for challenge ${i + 1}" value="${cur && cur.id && c.options.find((o) => o.id === cur.id)?.kind !== "win" ? cur.count : ""}" ${!cur || c.options.find((o) => o.id === cur.id)?.kind === "win" ? "disabled" : ""} placeholder="How many">
+          </div>`;
+        }).join("")}
+        <div class="edit-actions">
+          <button class="btn btn-primary" type="button" data-action="challenge-pick-save">Use these challenges</button>
+          ${c.chosen ? '<button class="btn btn-quiet" type="button" data-action="challenge-pick-random">Go back to random challenges each week</button>' : ""}
+        </div>
+      </fieldset>
+    </section>
+    <section class="section">
       <div class="section-head"><div><h2>Reward</h2>
         <p>Right now: <strong>${r ? esc(r.name) : "nothing"}</strong>${r?.random ? " (a random skin, a different one each week)" : r ? (r.kind === "avatar" ? " (clothing)" : " (equipment skin)") : ""}. Anyone who already owns it gets a 4-star box instead.</p></div></div>
       <fieldset class="panel edit">
@@ -982,6 +1012,144 @@ function challengePage() {
         </div>
         <p class="hint">A change shows on the watch the next time a player opens it. Anyone who already got this week's reward keeps what they got.</p>
       </fieldset>
+    </section>`;
+}
+
+// BlueNet: every photo players take, newest first, like RecNet's photo feed. Click one to see it big.
+const PHOTO_KINDS = { 1: "Photo", 2: "Outfit", 3: "Room picture", 4: "Profile picture", 5: "Invention picture" };
+function blueNetPage() {
+  const b = ui.bluenet;
+  const head = `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>BlueNet</h1>
+      <p class="lede">Every photo players take with the Share Camera, newest first, with who took it and where. Click one to see it full size.</p>
+      ${b ? `<dl class="facts"><div><dt>Photos</dt><dd>${Number(b.total).toLocaleString()}</dd></div></dl>` : ""}
+    </header>`;
+  if (!b) return head + '<section class="section"><p class="hint">Loading...</p></section>';
+  const tiles = b.photos.map((ph, i) => `
+    <figure class="bn-tile">
+      <button class="bn-photo" type="button" data-action="bn-open" data-index="${i}" aria-label="Open ${esc(ph.player.displayName ?? "this")}'s photo">
+        <img src="../svc/img/${encodeURI(ph.name)}" alt="" loading="lazy">
+        ${ph.private ? '<span class="pill bn-pill">Private</span>' : ph.type !== 1 ? `<span class="pill bn-pill">${PHOTO_KINDS[ph.type] ?? "Picture"}</span>` : ""}
+      </button>
+      <figcaption>
+        <img class="bn-pfp" src="../svc/img/${encodeURI(ph.player.profileImage)}" alt="" loading="lazy">
+        <span class="bn-who">${ph.player.username ? `<a class="person-link" href="#/players/${ph.player.id}">${esc(ph.player.displayName)}</a>` : `<span>Account ${ph.player.id} (deleted)</span>`}
+          <span class="secondary inline">${ph.room ? esc(ph.room.name ?? "a room") + " · " : ""}${esc(ago(Date.parse(ph.createdAt)))}${ph.cheers ? ` · ${ph.cheers} ${ph.cheers === 1 ? "cheer" : "cheers"}` : ""}</span></span>
+      </figcaption>
+    </figure>`).join("");
+  return head + `
+    <section class="section">
+      <div class="section-head"><div><h2>Recent photos</h2></div>
+        <span class="switch-row"><button class="switch" type="button" role="switch" aria-checked="${!!ui.bluenetAll}" aria-labelledby="bn-all-label" data-action="bn-all"></button><span id="bn-all-label">Outfit, room and profile pictures too</span></span></div>
+      ${tiles ? `<div class="bn-grid">${tiles}</div>` : '<div class="panel"><div class="empty"><strong>No photos yet</strong>They show up here as soon as someone takes one in the game.</div></div>'}
+      ${b.more ? '<div class="edit-actions"><button class="btn" type="button" data-action="bn-more">Show older photos</button></div>' : ""}
+    </section>`;
+}
+
+// The enlarged photo, over the page. Arrow keys go to the next and previous ones.
+function openPhoto(index) {
+  const list = ui.bluenet?.photos ?? [];
+  const ph = list[index];
+  if (!ph) return;
+  let dialog = document.querySelector(".bn-dialog");
+  if (!dialog) {
+    dialog = document.createElement("dialog");
+    dialog.className = "bn-dialog";
+    document.body.append(dialog);
+    dialog.addEventListener("close", () => dialog.remove());
+    dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowRight") openPhoto(Number(dialog.dataset.index) + 1);
+      if (event.key === "ArrowLeft") openPhoto(Number(dialog.dataset.index) - 1);
+    });
+  }
+  dialog.dataset.index = index;
+  const tagged = ph.tagged.filter((t) => t.displayName);
+  dialog.innerHTML = `
+    <div class="bn-big">
+      <img src="../svc/img/${encodeURI(ph.name)}" alt="${esc(ph.description || "Photo by " + (ph.player.displayName ?? "a player"))}">
+      ${index > 0 ? '<button class="bn-nav bn-prev" type="button" aria-label="Newer photo" data-step="-1">‹</button>' : ""}
+      ${index < list.length - 1 ? '<button class="bn-nav bn-next" type="button" aria-label="Older photo" data-step="1">›</button>' : ""}
+    </div>
+    <div class="bn-info">
+      <div class="bn-who">
+        <img class="bn-pfp" src="../svc/img/${encodeURI(ph.player.profileImage)}" alt="">
+        <span>${ph.player.username ? `<a class="person-link" href="#/players/${ph.player.id}" data-close>${esc(ph.player.displayName)}</a> <span class="secondary inline">@${esc(ph.player.username)}</span>` : `Account ${ph.player.id}`}
+          <span class="secondary">${esc(when(ph.createdAt))}${ph.room ? " in " + esc(ph.room.name ?? "a room") : ""}${ph.private ? " · private" : ""} · ${ph.cheers} ${ph.cheers === 1 ? "cheer" : "cheers"}</span></span>
+      </div>
+      ${ph.description ? `<p class="bn-desc">${esc(ph.description)}</p>` : ""}
+      ${tagged.length ? `<p class="hint">With ${tagged.map((t) => `<a class="person-link" href="#/players/${t.id}" data-close>${esc(t.displayName)}</a>`).join(", ")}</p>` : ""}
+      <div class="dialog-actions">
+        <a class="btn btn-quiet" href="../svc/img/${encodeURI(ph.name)}" target="_blank" rel="noopener">Open full size</a>
+        ${can("players") ? `<button class="btn btn-danger" type="button" data-delete>Delete</button>` : ""}
+        <button class="btn btn-quiet" type="button" data-close>Close</button>
+      </div>
+    </div>`;
+  for (const el of dialog.querySelectorAll("[data-close]")) el.addEventListener("click", () => dialog.close());
+  for (const el of dialog.querySelectorAll("[data-step]")) el.addEventListener("click", () => openPhoto(index + Number(el.dataset.step)));
+  dialog.querySelector("[data-delete]")?.addEventListener("click", async () => {
+    if (!confirm("Delete this photo? It's gone from their profile for good.")) return;
+    try {
+      await call("DELETE", `/players/${ph.player.id}/photos/${ph.id}`);
+      list.splice(index, 1);
+      ui.bluenet.total = Math.max(0, ui.bluenet.total - (ph.type === 1 ? 1 : 0));
+      render();
+      toast("Photo deleted");
+      if (list.length) openPhoto(Math.min(index, list.length - 1)); else dialog.close();
+    } catch (err) { toast(err.message); }
+  });
+  if (!dialog.open) dialog.showModal();
+}
+
+// The loading screen's tips: edited here as a list, then saved together.
+const photoLabel = (name) => name.startsWith("tips/") ? "Uploaded photo" : name === "tip.jpg" ? "Hangout (default)" : name.replace(/\.(jpe?g|png)$/i, "").replace(/([a-z])([A-Z])/g, "$1 $2");
+function tipsPage() {
+  const t = ui.tips;
+  const head = `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Loading screen</h1>
+      <p class="lede">The tips at the bottom of the loading screen, and the photo behind each one. The game goes through them while a room loads, the photo changing with the tip.</p>
+    </header>`;
+  if (!t) return head + '<section class="section"><p class="hint">Loading...</p></section>';
+  const cards = t.tips.map((tip, i) => `
+    <div class="panel tip-card${tip.on ? "" : " is-off"}" data-tip-index="${i}">
+      <div class="tip-preview" style="background-image:url('../svc/img/${encodeURI(tip.image)}')">
+        <div class="tip-preview-text"><strong data-preview="title">${esc(tip.title)}</strong><span data-preview="message">${esc(tip.message)}</span></div>
+      </div>
+      <div class="tip-fields">
+        <div class="field"><label>Title</label><input class="input" data-tip-field="title" data-index="${i}" maxlength="60" value="${esc(tip.title)}" placeholder="Optional"></div>
+        <div class="field"><label>Message</label><textarea class="input area" rows="2" data-tip-field="message" data-index="${i}" maxlength="240">${esc(tip.message)}</textarea></div>
+        <div class="field"><label>Photo</label>
+          <span class="tip-photo-row">
+            <select class="select" data-tip-field="image" data-index="${i}">
+              ${tip.image.startsWith("tips/") ? `<option value="${esc(tip.image)}" selected>Uploaded photo</option>` : ""}
+              ${t.images.map((n) => `<option value="${esc(n)}" ${n === tip.image ? "selected" : ""}>${esc(photoLabel(n))}</option>`).join("")}
+            </select>
+            <label class="btn btn-quiet file-btn">Upload<input type="file" accept="image/*" data-action-file="tip-image" data-index="${i}" hidden></label>
+          </span></div>
+        <div class="tip-actions">
+          <span class="switch-row"><button class="switch" type="button" role="switch" aria-checked="${tip.on}" aria-label="Show this tip" data-action="tip-on" data-index="${i}"></button><span>Shown</span></span>
+          <button class="btn btn-quiet" type="button" data-action="tip-move" data-index="${i}" data-dir="-1" ${i === 0 ? "disabled" : ""} aria-label="Move up">↑</button>
+          <button class="btn btn-quiet" type="button" data-action="tip-move" data-index="${i}" data-dir="1" ${i === t.tips.length - 1 ? "disabled" : ""} aria-label="Move down">↓</button>
+          <button class="link" type="button" data-action="tip-remove" data-index="${i}">Remove</button>
+        </div>
+      </div>
+    </div>`).join("");
+  return head + `
+    <section class="section">
+      <div class="section-head"><div><h2>${t.tips.length} ${t.tips.length === 1 ? "tip" : "tips"}</h2>
+        <p>Photos can be a built-in room photo or one you upload (any image: it's converted for the game). Changes reach players the next time their game loads the tips.${ui.tipsDirty ? " <strong>You have unsaved changes.</strong>" : ""}</p></div></div>
+      <div class="tip-list">${cards || '<p class="hint">No tips. The loading screen shows none.</p>'}</div>
+      <div class="edit-actions">
+        <button class="btn" type="button" data-action="tip-add">Add a tip</button>
+        <button class="btn btn-primary" type="button" data-action="tips-save">Save tips</button>
+        <button class="btn btn-quiet" type="button" data-action="tips-reset">Back to the default tips</button>
+      </div>
     </section>`;
 }
 
@@ -2046,6 +2214,53 @@ document.addEventListener("click", (event) => {
   if (action === "player-devlocker-toggle") {   // part of the form: saved with everything else
     return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
   }
+  if (action === "bn-open") return openPhoto(Number(el.dataset.index));
+  if (action === "bn-all") {
+    ui.bluenetAll = !ui.bluenetAll;
+    return act(async () => { ui.bluenet = await call("GET", "/bluenet?all=" + (ui.bluenetAll ? 1 : 0)); });
+  }
+  if (action === "bn-more") {
+    const last = ui.bluenet.photos.at(-1);
+    return act(async () => {
+      const older = await call("GET", "/bluenet?all=" + (ui.bluenetAll ? 1 : 0) + "&before=" + last.id);
+      ui.bluenet = { ...older, photos: [...ui.bluenet.photos, ...older.photos] };
+    });
+  }
+  if (action && action.startsWith("tip")) {
+    const t = ui.tips, i = Number(el.dataset.index);
+    const changed = () => { ui.tipsDirty = true; render(); };
+    if (action === "tip-on") { t.tips[i].on = !t.tips[i].on; return changed(); }
+    if (action === "tip-move") {
+      const j = i + Number(el.dataset.dir);
+      [t.tips[i], t.tips[j]] = [t.tips[j], t.tips[i]];
+      return changed();
+    }
+    if (action === "tip-remove") { t.tips.splice(i, 1); return changed(); }
+    if (action === "tip-add") {
+      t.tips.push({ title: "", message: "", image: t.images.find((n) => n === "tip.jpg") ?? t.images[0], on: true });
+      ui.tipsDirty = true; render();
+      return document.querySelector(`[data-tip-field="message"][data-index="${t.tips.length - 1}"]`)?.focus();
+    }
+    if (action === "tips-save") {
+      return act(async () => { ui.tips = await call("PUT", "/tips", { tips: t.tips }); ui.tipsDirty = false; }, { done: "Tips saved. Players get them next time the game loads them." });
+    }
+    if (action === "tips-reset") {
+      if (!confirm("Put the default tips back? Your own tips and uploaded photos are removed.")) return;
+      return act(async () => { ui.tips = await call("POST", "/tips/reset"); ui.tipsDirty = false; }, { done: "The default tips are back" });
+    }
+  }
+  if (action === "challenge-pick-save" || action === "challenge-pick-random") {
+    let challenges = null;
+    if (action === "challenge-pick-save") {
+      challenges = [...document.querySelectorAll("[data-challenge-pick]")].filter((sel) => sel.value).map((sel) => {
+        const count = document.querySelector(`[data-challenge-count="${sel.dataset.challengePick}"]`);
+        return { id: Number(sel.value), ...(count.disabled || count.value === "" ? {} : { count: Number(count.value) }) };
+      });
+      if (!challenges.length) return toast("Pick at least one challenge.");
+    }
+    return act(async () => { ui.challenge = await call("PUT", "/challenge", { challenges }); },
+      { done: challenges ? "Saved. Players see these the next time they open their watch." : "Back to random challenges each week" });
+  }
   if (action === "challenge-save" || action === "challenge-random") {
     const box = el.closest("fieldset");
     const body = { required: Number(box.querySelector('[data-challenge="required"]').value) };
@@ -2166,6 +2381,13 @@ function giftSearch(box) {
 
 document.addEventListener("input", (event) => {
   const el = event.target;
+  if (el.dataset.tipField === "title" || el.dataset.tipField === "message") {
+    ui.tips.tips[Number(el.dataset.index)][el.dataset.tipField] = el.value;
+    ui.tipsDirty = true;
+    const preview = el.closest(".tip-card")?.querySelector(`[data-preview="${el.dataset.tipField}"]`);
+    if (preview) preview.textContent = el.value;
+    return;
+  }
   if (el.dataset.gift === "search") return giftSearch(el.closest("fieldset"));
   if (el.dataset.input === "search") { ui.search = el.value; render('[data-input="search"]'); }
   if (el.dataset.input === "player-search") { ui.playerSearch = el.value; render('[data-input="player-search"]'); }
@@ -2177,6 +2399,29 @@ document.addEventListener("input", (event) => {
 document.addEventListener("change", (event) => {
   const el = event.target;
   if (el.dataset.gift === "kind") return giftSearch(el.closest("fieldset"));
+  if (el.dataset.challengePick !== undefined) {
+    const opt = el.selectedOptions[0], count = document.querySelector(`[data-challenge-count="${el.dataset.challengePick}"]`);
+    const counted = !!el.value && opt.dataset.kind !== "win";
+    count.disabled = !counted;
+    count.value = counted ? opt.dataset.default : "";
+    return;
+  }
+  if (el.dataset.tipField === "image") {
+    ui.tips.tips[Number(el.dataset.index)].image = el.value;
+    ui.tipsDirty = true;
+    return render();
+  }
+  if (el.dataset.actionFile === "tip-image" && el.files?.[0]) {
+    const i = Number(el.dataset.index);
+    ui.busy = true;
+    toast("Uploading...");
+    gameImage(el.files[0], { max: 1920 })
+      .then((blob) => panelUpload("api/tips/image", blob))
+      .then(({ name }) => { ui.tips.tips[i].image = name; ui.tipsDirty = true; render(); toast("Photo added. Save the tips to put it up."); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+    return;
+  }
   if (el.dataset.actionFile === "player-picture" && el.files?.[0]) {
     const file = el.files[0];
     ui.busy = true;
