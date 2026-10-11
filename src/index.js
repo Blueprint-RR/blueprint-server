@@ -29,6 +29,7 @@ import { events } from './recnet/events.js'
 import { inventions } from './recnet/inventions.js'
 import { wallet } from './recnet/wallet.js'
 import { store } from './recnet/store.js'
+import { testCaseManagement } from './testcases.js'
 import { roomEcon } from './recnet/roomecon.js'
 import { progression } from './recnet/progression.js'
 import { lists } from './recnet/lists.js'
@@ -91,7 +92,7 @@ app.use('/svc', (req, _res, next) => {
 app.get('/', nameServer)
 app.use('/svc/auth', auth)
 app.use('/svc/accounts', accounts)
-app.use('/svc/api', api, social, moderation, images, events, inventions, customItems, wallet, store, roomEcon, progression, apiExtras, playerSettings)
+app.use('/svc/api', api, social, moderation, images, events, inventions, customItems, wallet, store, roomEcon, progression, testCaseManagement, apiExtras, playerSettings)
 app.use('/svc/econ', wallet, store, roomEcon, progression, econ, econExtras, storefronts)
 app.use('/svc/chat', chat)
 app.use('/svc/clubs', clubs)

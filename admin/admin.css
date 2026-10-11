@@ -839,3 +839,7 @@ dd.bad { color: #ff6b6b; }
 
 /* the logo is a button for the falling-logos easter egg, not a link */
 button.brand { background: none; border: 0; margin: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+
+.tc-desc { white-space: pre-wrap; }
+.tc-comments { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
+.pill.good { color: #2e9d57; } .pill.bad { color: var(--danger); } .pill.warn { color: var(--warn); }

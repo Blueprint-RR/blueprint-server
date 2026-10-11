@@ -710,6 +710,47 @@ const MIGRATIONS = [
 		PRIMARY KEY (account_id, grp, idx)
 	);
 	`,
+	`
+	-- Test case management: the build's QA to-do list, made on the panel and worked through in the game.
+	-- A plan is a list of test cases; a pass is one run through a plan, with each case's result in it.
+	CREATE TABLE test_plans (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		name        TEXT NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		created_at  TEXT NOT NULL
+	);
+	CREATE TABLE test_cases (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		plan_id     INTEGER NOT NULL REFERENCES test_plans(id) ON DELETE CASCADE,
+		title       TEXT NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		room_name   TEXT NOT NULL DEFAULT '',
+		tags        TEXT NOT NULL DEFAULT '[]',
+		link        TEXT NOT NULL DEFAULT '',
+		created_at  TEXT NOT NULL
+	);
+	CREATE TABLE test_passes (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		plan_id     INTEGER NOT NULL REFERENCES test_plans(id) ON DELETE CASCADE,
+		name        TEXT NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		tags        TEXT NOT NULL DEFAULT '[]',
+		started_at  TEXT NOT NULL,
+		ended_at    TEXT,
+		closed      INTEGER NOT NULL DEFAULT 0
+	);
+	-- each case's state in a pass: status (0 untested, 1 claimed, 2 failed, 3 passed, 4 blocked), who has it, comments
+	CREATE TABLE test_results (
+		pass_id     INTEGER NOT NULL REFERENCES test_passes(id) ON DELETE CASCADE,
+		case_id     INTEGER NOT NULL REFERENCES test_cases(id) ON DELETE CASCADE,
+		status      INTEGER NOT NULL DEFAULT 0,
+		retest      INTEGER NOT NULL DEFAULT 0,
+		assigned    TEXT NOT NULL DEFAULT '[]',
+		comments    TEXT NOT NULL DEFAULT '[]',
+		updated_at  TEXT NOT NULL,
+		PRIMARY KEY (pass_id, case_id)
+	);
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')

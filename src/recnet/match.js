@@ -12,7 +12,7 @@ import { db, now } from '../db.js'
 import { accountIdFromRequest, signClaims, verify } from '../jwt.js'
 import { notifyPlayer, notifyPlayers } from './notify.js'
 import {
-	clearPresence, createInstance, getInstance, joinableInstance, onlineAccountIds, ownedInstance, playersIn, presenceOf, touchPresence,
+	allInstances, clearPresence, createInstance, getInstance, joinableInstance, onlineAccountIds, ownedInstance, playersIn, presenceOf, touchPresence,
 } from '../presence.js'
 import { ACCESSIBILITY, ROLE, findRoom, getOrCreateDorm, getRoomById, isBannedFromRoom, recordVisit } from '../rooms.js'
 import { field, idList, optionalAccount, requireAccount } from './common.js'
@@ -198,7 +198,7 @@ export function pushPresence(accountId) {
 		roomInstance: presence?.roomInstance && !hiddenInstance(presence.roomInstance) ? publicInstance(presence.roomInstance, false) : null,
 		isOnline: !!presence,
 		appVersion: presence?.appVersion || GAME_VERSION,
-	})
+	}, { except: accountId })
 }
 
 function matchmakeResult(req, res, errorCode, instance) {
@@ -505,5 +505,14 @@ match.put('/roominstance/:id/markprivate', requireAccount, (req, res) => {
 	res.status(200).end()
 })
 
-match.get('/room/:roomId/instances', requireAccount, (_req, res) => res.json([]))
+// The room's live instances, for the instance browser: everyone can see the public ones; a private one
+// only shows to the players in it. Fullest first.
+match.get('/room/:roomId/instances', requireAccount, (req, res) => {
+	const roomId = Number(req.params.roomId)
+	const mine = presenceOf(req.accountId)?.roomInstance?.roomInstanceId
+	res.json(allInstances()
+		.filter((i) => i.roomId === roomId && i.players.length > 0 && (!hiddenInstance(i) || i.roomInstanceId === mine))
+		.sort((a, b) => b.players.length - a.players.length || a.roomInstanceId - b.roomInstanceId)
+		.map((i) => ({ ...publicInstance(i), isFull: i.maxCapacity > 0 && i.players.length >= i.maxCapacity })))
+})
 match.get(['/rooms/requiring/developer', '/rooms/requiring/rrplus'], (_req, res) => res.json([]))

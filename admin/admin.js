@@ -270,6 +270,7 @@ const pages = {
   cases: { title: "Cases", render: casesPage, needs: "cases", count: () => state.openCases || null },
   board: { title: "Board", render: boardPage, needs: "server" },
   store: { title: "Store", render: storePage, needs: "server" },
+  testcases: { title: "Test cases", render: testCasesPage, needs: "server" },
   challenge: { title: "Weekly challenge", render: challengePage, needs: "server" },
   tips: { title: "Loading screen", render: tipsPage, needs: "server" },
   server: { title: "Server", render: serverPage, needs: "server", count: () => state.server.unanswered.length || null },
@@ -326,6 +327,9 @@ async function loadRoute() {
   if (key === "stress" && can("server")) {
     try { ui.stress = await call("GET", "/stress"); } catch (err) { toast(err.message); }
     watchStress();
+  }
+  if (key === "testcases" && can("server")) {
+    try { ui.testcases = await call("GET", "/testcases"); } catch (err) { toast(err.message); }
   }
   if (key === "store" && can("server")) {
     try {
@@ -966,9 +970,6 @@ function statsSection(st, p) {
 
 const CASE_ACTIONS = [["warn", "Warn"], ["kick", "Kick from room"], ["ban", "Ban"], ["dismiss", "Dismiss"]];
 
-// The game's report categories (the server's CATEGORY_NAMES), for a test case.
-const CASE_CATEGORIES = [[0, "Unspecified"], [6, "Game conduct"], [100, "Underage"], [101, "Sexual content"], [102, "Hate or harassment"], [103, "Griefing"], [104, "Cheating"], [105, "Impersonation"], [106, "Spam"], [-1, "Moderator"]];
-
 function casesPage() {
   const cases = ui.cases ?? [];
   const open = ui.caseStatus !== "closed";
@@ -1011,20 +1012,6 @@ function casesPage() {
         <div><dt>All time</dt><dd>${ui.caseCounts.total.toLocaleString()}</dd></div>
       </dl>` : ""}
     </header>
-    ${can("cases") ? `<form class="section" data-form="case-new" novalidate>
-      <div class="section-head"><div><h2>File a test case</h2><p>A report like one from the game, to try closing it. Coach is the reporter unless you name someone.</p></div></div>
-      <div class="panel edit">
-        <div class="pair">
-          <div class="field"><label for="cn-player">Reported player</label><input class="input" id="cn-player" name="player" autocomplete="off" spellcheck="false" placeholder="username or account id"></div>
-          <div class="field"><label for="cn-reporter">Reported by (optional)</label><input class="input" id="cn-reporter" name="reporter" autocomplete="off" spellcheck="false" placeholder="Coach"></div>
-        </div>
-        <div class="pair">
-          <div class="field"><label for="cn-category">Category</label><select class="select" id="cn-category" name="category">${CASE_CATEGORIES.map(([v, l]) => `<option value="${v}"${v === 103 ? " selected" : ""}>${l}</option>`).join("")}</select></div>
-          <div class="field"><label for="cn-details">Details</label><input class="input" id="cn-details" name="details" maxlength="2000" placeholder="Test case from the panel"></div>
-        </div>
-        <button class="btn btn-primary" type="submit">File it</button>
-      </div>
-    </form>` : ""}
     <section class="section">
       <div class="chips" role="group" aria-label="Show">
         <a class="chip" href="#/cases" aria-pressed="${open}">Open</a>
@@ -1032,6 +1019,80 @@ function casesPage() {
       </div>
       ${rows || `<div class="panel"><div class="empty"><strong>${open ? "No open cases" : "No closed cases yet"}</strong>${open ? "Reports from the game show up here." : ""}</div></div>`}
     </section>`;
+}
+
+// ---- test cases: the build's QA to-do list, worked through in the game's Test Case Management ----
+
+const TC_STATUS = ["Not tested", "Claimed", "Failed", "Passed", "Blocked"];
+const TC_CLASS = ["", "", "bad", "good", "warn"];
+function testCasesPage() {
+  const plans = ui.testcases;
+  const head = `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Test cases</h1>
+      <p class="lede">The build's bug and to-do list. Make a test plan, add what needs checking, then start a test pass: testers see it in the game's Test Case Management, claim cases, pass, fail or block them and leave comments. Their results show up here.</p>
+    </header>`;
+  if (!plans) return head + '<section class="section"><p class="hint">Loading...</p></section>';
+  const newPlan = `
+    <form class="section" data-form="tc-plan" novalidate>
+      <div class="section-head"><div><h2>New test plan</h2><p>A list of things to check, like "Rec Center" or "Store and gifts".</p></div></div>
+      <div class="panel edit">
+        <div class="pair">
+          <div class="field"><label for="tp-name">Name</label><input class="input" id="tp-name" name="name" maxlength="120"></div>
+          <div class="field"><label for="tp-desc">Description</label><input class="input" id="tp-desc" name="description" maxlength="4000"></div>
+        </div>
+        <button class="btn btn-primary" type="submit">Make the plan</button>
+      </div>
+    </form>`;
+  const planBlock = (p) => {
+    const pass = p.passes.find((x) => !x.WasManuallyClosed) ?? p.passes[0];
+    const results = new Map((pass?.TestCases ?? []).map((c) => [Number(c.Id), c]));
+    const rows = p.cases.map((c) => {
+      const r = results.get(c.id);
+      return `<tr>
+        <td><strong>${esc(c.key)} ${esc(c.title)}</strong>
+          <span class="secondary">${c.roomName ? esc(c.roomName) + " · " : ""}${c.tags.map(esc).join(", ")}${c.link ? ` · <a href="${esc(c.link)}" target="_blank" rel="noopener">link</a>` : ""}</span>
+          ${c.description ? `<span class="secondary tc-desc">${esc(c.description)}</span>` : ""}
+          ${r?.Comments?.length ? `<ul class="tc-comments">${r.Comments.map((m) => `<li>${esc(m.Comment)} <span class="hint">${esc(ago(Date.parse(m.CreatedAt)))}</span></li>`).join("")}</ul>` : ""}</td>
+        <td>${r ? `<span class="pill ${TC_CLASS[r.Status]}">${TC_STATUS[r.Status] ?? r.Status}</span>${r.AssignedPlayerNames.length ? `<span class="secondary">${r.AssignedPlayerNames.map(esc).join(", ")}</span>` : ""}` : '<span class="hint">Not in a pass</span>'}</td>
+        <td><button class="btn btn-quiet" type="button" data-action="tc-case-delete" data-id="${c.id}">Remove</button></td>
+      </tr>`;
+    }).join("");
+    const k = pass?.counts;
+    return `
+    <section class="section">
+      <div class="section-head"><div><h2>${esc(p.Name)}</h2><p>${esc(p.Description || "")}</p>
+        ${pass ? `<p><strong>${esc(pass.Name)}</strong> ${pass.WasManuallyClosed ? "(closed)" : "(open)"}: ${k.NumPassedTestCases} passed, ${k.NumFailedTestCases} failed, ${k.NumBlockedTestCases} blocked, ${k.NumUntestedTestCases} to go of ${k.NumTestCases}</p>` : '<p class="hint">No test pass yet: start one so testers see these in the game.</p>'}</div>
+        <div class="edit-actions">
+          <button class="btn btn-primary" type="button" data-action="tc-pass-start" data-id="${p.Id}">Start a test pass</button>
+          ${pass && !pass.WasManuallyClosed ? `<button class="btn" type="button" data-action="tc-pass-close" data-id="${pass.Id}">Close the pass</button>` : ""}
+          <button class="btn btn-danger" type="button" data-action="tc-plan-delete" data-id="${p.Id}">Delete plan</button>
+        </div></div>
+      <div class="panel"><table class="table">
+        <thead><tr><th>Test case</th><th>Status</th><th></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="3"><span class="secondary">No test cases yet.</span></td></tr>'}</tbody>
+      </table></div>
+      <form class="panel edit" data-form="tc-case" data-id="${p.Id}" novalidate>
+        <div class="pair">
+          <div class="field"><label>New test case</label><input class="input" name="title" maxlength="200" placeholder="What to check, e.g. Private Rec Center loads"></div>
+          <div class="field"><label>Room</label><input class="input" name="roomName" maxlength="120" placeholder="Optional"></div>
+        </div>
+        <div class="field"><label>Steps and what should happen</label><textarea class="input" name="description" rows="2" maxlength="4000"></textarea></div>
+        <div class="pair">
+          <div class="field"><label>Tags</label><input class="input" name="tags" placeholder="bug, store, rooms"></div>
+          <div class="field"><label>Link</label><input class="input" name="link" maxlength="500" placeholder="Optional"></div>
+        </div>
+        <button class="btn" type="submit">Add test case</button>
+      </form>
+    </section>`;
+  };
+  return head + newPlan + (plans.length ? plans.map(planBlock).join("") : '<section class="section"><div class="panel"><div class="empty"><strong>No test plans yet</strong>Make one above.</div></div></section>');
+}
+
+async function tcCall(method, path, body, done) {
+  try { await call(method, path, body); ui.testcases = await call("GET", "/testcases"); render(); if (done) toast(done); } catch (err) { toast(err.message); }
 }
 
 // ---- the store: each storefront's items, prices and what's featured ----
@@ -2192,6 +2253,14 @@ document.addEventListener("submit", (event) => {
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
+  if (kind === "tc-plan") {
+    if (!form.name.value.trim()) return toast("Give the plan a name.");
+    return tcCall("POST", "/testcases/plans", { name: form.name.value, description: form.description.value }, "Test plan made");
+  }
+  if (kind === "tc-case") {
+    if (!form.title.value.trim()) return toast("Say what to check.");
+    return tcCall("POST", `/testcases/plans/${form.dataset.id}/cases`, { title: form.title.value, roomName: form.roomName.value, description: form.description.value, tags: form.tags.value, link: form.link.value }, "Test case added");
+  }
   if (kind === "store-item") {
     const price = Number(form.price.value);
     if (!Number.isInteger(price) || price < 0) return toast("A price is a whole number from 0 up.");
@@ -2208,18 +2277,6 @@ document.addEventListener("submit", (event) => {
     ui.busy = true;
     return call("POST", `/store/${ui.storefront.type}/items`, { kind: form.kind.value, key: form.key.value, price, currencyType: Number(form.currencyType.value), featured: form.featured.checked })
       .then(async (row) => { await reloadStore(); toast(`${row.name} is for sale`); })
-      .catch((err) => toast(err.message))
-      .finally(() => { ui.busy = false; });
-  }
-  if (kind === "case-new") {
-    if (!form.player.value.trim()) return toast("Type who is being reported.");
-    ui.busy = true;
-    return call("POST", "/cases", { player: form.player.value, reporter: form.reporter.value.trim() || undefined, category: Number(form.category.value), details: form.details.value })
-      .then(async (made) => {
-        const got = await call("GET", "/cases?status=" + ui.caseStatus);
-        ui.cases = got.cases; ui.caseCounts = got.counts; render();
-        toast(`Filed case ${made.id}`);
-      })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
@@ -2489,6 +2546,16 @@ document.addEventListener("click", (event) => {
     }
     return act(async () => { ui.challenge = await call("PUT", "/challenge", body); },
       { done: () => action === "challenge-random" ? "The reward is a random skin each week again" : "Saved. The reward is " + (ui.challenge.reward?.name ?? "set") });
+  }
+  if (action === "tc-pass-start") return tcCall("POST", `/testcases/plans/${id}/passes`, {}, "Test pass started: testers see it in the game");
+  if (action === "tc-pass-close") return tcCall("POST", `/testcases/passes/${id}/close`, {}, "Test pass closed");
+  if (action === "tc-case-delete") {
+    if (!confirm("Remove this test case?")) return;
+    return tcCall("DELETE", `/testcases/cases/${id}`, undefined, "Removed");
+  }
+  if (action === "tc-plan-delete") {
+    if (!confirm("Delete this whole plan, its test cases and every pass of it?")) return;
+    return tcCall("DELETE", `/testcases/plans/${id}`, undefined, "Plan deleted");
   }
   if (action === "store-remove") {
     if (!confirm("Take this item out of the store? Anyone who bought it keeps it.")) return;

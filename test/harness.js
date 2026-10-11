@@ -75,7 +75,9 @@ export function useServer(name) {
 		})
 		ws.send(JSON.stringify({ protocol: 'json', version: 1 }) + '\u001e')
 		await wait(100)
-		return { token, id, call, notes }
+		/** Calls a hub method the way the game does, e.g. hub('SubscribeToPlayers', [[2, 3]]). */
+		const hub = (target, args = []) => ws.send(JSON.stringify({ type: 1, target, arguments: args }) + '')
+		return { token, id, call, notes, hub }
 	}
 
 	/**

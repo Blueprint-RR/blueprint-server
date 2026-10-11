@@ -1,0 +1,47 @@
+// Presence as friends see it, and the one connection that must never get it: the player's own. The game
+// subscribes to its friends on the hub, so an update about you that is meant for a friend reaches you too
+// unless the server holds it back, and a private room hidden from friends then reads as "in no room".
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { useServer, wait } from './harness.js'
+
+const { player } = useServer('presence')
+
+test('going to a private instance never sends you your own hidden presence', async () => {
+	const me = await player('76561190000000971')
+	const friend = await player('76561190000000972')
+	await me.call('POST', '/svc/api/api/relationships/v2/sendfriendrequest?id=' + friend.id)
+	await friend.call('POST', '/svc/api/api/relationships/v2/acceptfriendrequest?id=' + me.id)
+	me.hub('SubscribeToPlayers', [[friend.id]])
+	friend.hub('SubscribeToPlayers', [[me.id]])
+	await wait()
+
+	const rec = await (await me.call('GET', '/svc/rooms/rooms?name=RecCenter')).json()
+	me.notes.length = 0
+	friend.notes.length = 0
+	const alone = (await (await me.call('POST', '/svc/match/matchmake/room/' + rec.RoomId, 'JoinMode=2', 'application/x-www-form-urlencoded')).json()).roomInstance
+	assert.equal(alone.isPrivate, true)
+	await wait()
+
+	const aboutMe = (notes) => notes.filter((n) => n.Id === 'PresenceUpdate' && n.Msg.playerId === me.id)
+	assert.deepEqual(aboutMe(me.notes), [], 'my own game hears nothing that says I am in no room')
+	const seen = aboutMe(friend.notes)
+	assert.equal(seen.length, 1)
+	assert.equal(seen[0].Msg.roomInstance ?? null, null) // (nulls are dropped) the friend sees me online, the private room hidden
+	assert.equal(seen[0].Msg.isOnline, true)
+})
+
+test('the instance browser lists live public instances, and a private one only to whoever is in it', async () => {
+	const a = await player('76561190000000973')
+	const b = await player('76561190000000974')
+	const rec = await (await a.call('GET', '/svc/rooms/rooms?name=RecCenter')).json()
+	const shared = (await (await a.call('POST', '/svc/match/matchmake/room/' + rec.RoomId)).json()).roomInstance
+	const list = async (p) => (await (await p.call('GET', `/svc/match/room/${rec.RoomId}/instances`)).json()).map((i) => i.roomInstanceId)
+	assert.ok((await list(b)).includes(shared.roomInstanceId))
+	const alone = (await (await b.call('POST', '/svc/match/matchmake/room/' + rec.RoomId, 'JoinMode=2', 'application/x-www-form-urlencoded')).json()).roomInstance
+	assert.ok((await list(b)).includes(alone.roomInstanceId))
+	assert.ok(!(await list(a)).includes(alone.roomInstanceId))
+	const row = (await (await a.call('GET', `/svc/match/room/${rec.RoomId}/instances`)).json()).find((i) => i.roomInstanceId === shared.roomInstanceId)
+	assert.equal(row.name, '^RecCenter')
+	assert.equal(typeof row.photonRoomId, 'string')
+})

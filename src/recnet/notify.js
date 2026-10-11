@@ -38,9 +38,10 @@ function socketsFor(accountId) {
 	return [...sockets].filter((s) => s.ready && (s.accountId === accountId || s.subscriptions.has(accountId)))
 }
 
-function deliver(accountId, text) {
+function deliver(accountId, text, except = null) {
 	let delivered = 0
 	for (const s of socketsFor(accountId)) {
+		if (except !== null && s.accountId === except) continue
 		s.ws.send(invocation('Notification', [text]))
 		delivered++
 	}
@@ -57,10 +58,15 @@ export function notifyPlayer(accountId, type, data) {
 	queued.set(accountId, list)
 }
 
-/** Tell several players something, only if they are connected right now (presence and the like). */
-export function notifyPlayers(accountIds, type, data) {
+/**
+ * Tell several players something, only if they are connected right now (presence and the like).
+ * except: an account whose own connections must not get it, even through a subscription. A player's
+ * presence as their friends see it hides a private room; their own game, subscribed to those friends,
+ * would read that as "in no room" and fall back to the dorm.
+ */
+export function notifyPlayers(accountIds, type, data, { except = null } = {}) {
 	const text = payload(type, data)
-	for (const id of accountIds) deliver(id, text)
+	for (const id of accountIds) deliver(id, text, except)
 }
 
 /** Tell everyone who is connected. */

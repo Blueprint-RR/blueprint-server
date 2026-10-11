@@ -30,6 +30,7 @@ import { acceptLatestInvite, joinPlayerInstance } from '../recnet/match.js'
 import { balanceOf, credit, pushGift, setBalance } from '../recnet/wallet.js'
 import { grantGiftDrop } from '../recnet/store.js'
 import { catalog, searchCatalog } from '../recnet/catalog.js'
+import * as tcm from '../testcases.js'
 import { STOREFRONT_NAMES, isEdited, resetStorefront, saveStorefront, storefront, storefrontTypes } from '../storefronts.js'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -45,7 +46,7 @@ import { banLength, parseDuration } from '../duration.js'
 import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
 import { subscriberCounts } from '../recnet/clubs.js'
 import { signOutNow } from '../cases.js'
-import { CATEGORY_NAMES, actOnCase, banPlayer, caseCounts, fileReport, getCase, listCases, openCaseCount } from '../cases.js'
+import { actOnCase, banPlayer, caseCounts, fileReport, getCase, listCases, openCaseCount } from '../cases.js'
 import { cancelMaintenance, coachAnnounce, endMaintenance, maintenanceActive, maintenanceState, scheduleMaintenance, start, startMaintenanceNow } from '../maintenance.js'
 
 export const adminApi = Router()
@@ -886,6 +887,66 @@ adminApi.delete('/unanswered', need('server'), (req, res) => {
 	res.json({ ok: true })
 })
 
+// ---- test case management: the build's QA to-do list, worked through in the game ----
+
+const planDetail = (plan) => ({
+	...tcm.planView(plan),
+	cases: tcm.casesOf(plan.id).map((c) => ({ id: c.id, key: `BP-${c.id}`, title: c.title, description: c.description, roomName: c.room_name, tags: JSON.parse(c.tags), link: c.link })),
+	passes: tcm.passesOf(plan.id).map(tcm.panelPass),
+})
+const idOf = (req, name = 'id') => Number(req.params[name])
+
+adminApi.get('/testcases', need('server'), (_req, res) => res.json(tcm.plans().map(planDetail)))
+adminApi.post('/testcases/plans', need('server'), (req, res) => {
+	const id = tcm.createPlan(req.body ?? {})
+	if (!id) return fail(res, 400, 'Give the plan a name.')
+	audit('admin', `made test plan ${id}`, { actor: req.login.username })
+	res.json(planDetail(tcm.planById(id)))
+})
+adminApi.patch('/testcases/plans/:id', need('server'), (req, res) => {
+	if (!tcm.updatePlan(idOf(req), req.body ?? {})) return fail(res, 404, 'No such plan.')
+	res.json(planDetail(tcm.planById(idOf(req))))
+})
+adminApi.delete('/testcases/plans/:id', need('server'), (req, res) => {
+	if (!tcm.deletePlan(idOf(req))) return fail(res, 404, 'No such plan.')
+	audit('admin', `deleted test plan ${idOf(req)}`, { actor: req.login.username })
+	res.json({ ok: true })
+})
+adminApi.post('/testcases/plans/:id/cases', need('server'), (req, res) => {
+	const id = tcm.createCase(idOf(req), req.body ?? {})
+	if (!id) return fail(res, 400, tcm.planById(idOf(req)) ? 'Give the test case a title.' : 'No such plan.')
+	res.json(planDetail(tcm.planById(idOf(req))))
+})
+adminApi.patch('/testcases/cases/:id', need('server'), (req, res) => {
+	const c = tcm.caseById(idOf(req))
+	if (!c || !tcm.updateCase(c.id, req.body ?? {})) return fail(res, 404, 'No such test case.')
+	res.json(planDetail(tcm.planById(c.plan_id)))
+})
+adminApi.delete('/testcases/cases/:id', need('server'), (req, res) => {
+	const c = tcm.caseById(idOf(req))
+	if (!c) return fail(res, 404, 'No such test case.')
+	tcm.deleteCase(c.id)
+	res.json(planDetail(tcm.planById(c.plan_id)))
+})
+adminApi.post('/testcases/plans/:id/passes', need('server'), (req, res) => {
+	const id = tcm.startPass(idOf(req), req.body ?? {})
+	if (!id) return fail(res, 404, 'No such plan.')
+	audit('admin', `started test pass ${id}`, { actor: req.login.username })
+	res.json(planDetail(tcm.planById(idOf(req))))
+})
+adminApi.post('/testcases/passes/:id/close', need('server'), (req, res) => {
+	const pass = tcm.passById(idOf(req))
+	if (!pass) return fail(res, 404, 'No such test pass.')
+	tcm.closePass(pass.id)
+	res.json(planDetail(tcm.planById(pass.plan_id)))
+})
+adminApi.delete('/testcases/passes/:id', need('server'), (req, res) => {
+	const pass = tcm.passById(idOf(req))
+	if (!pass) return fail(res, 404, 'No such test pass.')
+	tcm.deletePass(pass.id)
+	res.json(planDetail(tcm.planById(pass.plan_id)))
+})
+
 // ---- the store: what each storefront sells, and for how much ----
 
 const STORE_CURRENCIES = { 2: 'Tokens', 0: 'Tickets', 3: 'Gold', 4: 'Silver' }
@@ -1226,26 +1287,6 @@ adminApi.put('/challenge', need('server'), (req, res) => {
 adminApi.get('/cases', need('cases'), (req, res) => {
 	const playerId = req.query.player ? Number(req.query.player) : null
 	res.json({ cases: listCases({ status: req.query.status === 'closed' ? 'closed' : 'open', playerId: Number.isSafeInteger(playerId) ? playerId : null }), open: openCaseCount(), counts: caseCounts() })
-})
-
-// A test case, filed from the panel: { player (username or id), category, details, reporter (optional,
-// Coach by default) }. It is an ordinary report, so it can be closed with any outcome to try it out.
-adminApi.post('/cases', need('cases'), (req, res) => {
-	const find = (v) => {
-		const s = String(v ?? '').trim().replace(/^@/, '')
-		return /^\d+$/.test(s) ? getAccount(Number(s)) : s ? getAccountByUsername(s) : null
-	}
-	const reported = find(req.body?.player)
-	if (!reported) return fail(res, 404, 'No player by that name or id.')
-	const reporter = req.body?.reporter ? find(req.body.reporter) : getAccount(COACH_ID)
-	if (!reporter) return fail(res, 404, 'No reporting player by that name or id.')
-	if (reporter.id === reported.id) return fail(res, 400, 'A player cannot report themselves.')
-	const category = Number(req.body?.category ?? 0)
-	if (!(String(category) in CATEGORY_NAMES)) return fail(res, 400, 'Pick a report category.')
-	const id = fileReport(reporter.id, { reportedId: reported.id, category, details: String(req.body?.details ?? '').trim() || 'Test case from the panel' })
-	if (id === null) return fail(res, 400, 'That report could not be filed.')
-	audit('admin', `filed test case ${id} against ${reported.username}`, { actor: req.login.username, accountId: reported.id })
-	res.json(getCase(id))
 })
 
 adminApi.get('/cases/:id', need('cases'), (req, res) => {
