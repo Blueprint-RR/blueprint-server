@@ -19,26 +19,31 @@ import { GAME_ROLES } from '../jwt.js'
 import { clearUnanswered, recentRequests, unansweredRequests, uptimeSeconds } from '../log.js'
 import { checkPassword, hashPassword } from '../passwords.js'
 import { allInstances, clearPresence, presenceOf, touchPresence } from '../presence.js'
-import { allRoomSummaries, clearSubRoomSave, getRoomById, publishSave, subRoomSaves, updateRoom } from '../rooms.js'
+import { allRoomSummaries, answerRoomRoleInvite, clearSubRoomSave, getRoomById, publishSave, subRoomSaves, updateRoom } from '../rooms.js'
 import { broadcast, connectedAccountIds } from '../recnet/notify.js'
-import { acceptFriendRequest, relationshipsOf, removeFriend, sendFriendRequest, sendMessage, setRelationshipFlag } from '../recnet/social.js'
+import { acceptFriendRequest, relationshipsOf, removeFriend, sendFriendRequest, sendMessage, sendPlayerMessage, setRelationshipFlag } from '../recnet/social.js'
 import { IMAGE_DIR } from '../recnet/img.js'
+import { sendDirectChat } from '../recnet/chat.js'
+import { acceptLatestInvite, joinPlayerInstance } from '../recnet/match.js'
 import { balanceOf, credit, pushGift, setBalance } from '../recnet/wallet.js'
 import { grantGiftDrop } from '../recnet/store.js'
 import { catalog, searchCatalog } from '../recnet/catalog.js'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
+import { boardSettings, dropBoardMedia, saveBoard, storeBoardMedia } from '../board.js'
+import { playerStats } from './stats.js'
+import { actOnCase, banPlayer, fileReport, getCase, listCases, openCaseCount } from '../cases.js'
 import { cancelMaintenance, coachAnnounce, endMaintenance, maintenanceActive, maintenanceState, scheduleMaintenance, start } from '../maintenance.js'
 
 export const adminApi = Router()
 
 export const PANEL_ROLES = {
-	Owner: ['whitelist', 'players', 'rooms', 'audit', 'server', 'settings', 'logins'],
+	Owner: ['whitelist', 'players', 'rooms', 'audit', 'server', 'settings', 'logins', 'cases'],
 	// Everything an owner does, except making anyone an owner (or touching an owner's login).
-	CoOwner: ['whitelist', 'players', 'rooms', 'audit', 'server', 'settings', 'logins'],
-	Admin: ['whitelist', 'players', 'rooms', 'audit', 'server'],
-	Moderator: ['whitelist', 'audit'],
+	CoOwner: ['whitelist', 'players', 'rooms', 'audit', 'server', 'settings', 'logins', 'cases'],
+	Admin: ['whitelist', 'players', 'rooms', 'audit', 'server', 'cases'],
+	Moderator: ['whitelist', 'audit', 'cases'],
 }
 const GRANTABLE = ['Admin', 'Moderator']
 /** An owner may also make other owners: the server can have several, all equal. */
@@ -227,6 +232,8 @@ function playerRows() {
 			role: account.id === COACH_ID ? 'Built in' : account.role,
 			level: account.level,
 			banned: !!account.banned,
+			banReason: account.ban_reason ?? '',
+			bannedUntil: account.banned_until ?? null,
 			lastSeen: account.last_login_at,
 			online: !!presence,
 			room: presence?.room ?? null,
@@ -240,6 +247,7 @@ function state(login) {
 	out.whitelist = can('whitelist') ? whitelistRows() : []
 	out.turnedAway = can('whitelist') ? turnedAway() : []
 	out.players = playerRows()
+	out.openCases = can('cases') ? openCaseCount() : 0
 	out.audit = can('audit') ? readAudit({ limit: 300 }) : []
 	out.logins = db
 		.prepare('SELECT username, role, created_at, last_sign_in_at, must_change FROM panel_logins ORDER BY created_at')
@@ -391,6 +399,8 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		}),
 		role: account.role,
 		banned: !!account.banned,
+		banReason: account.ban_reason ?? '',
+		bannedUntil: account.banned_until ?? null,
 		level: account.level,
 		xp: account.xp,
 		tokens: balanceOf(account.id),
@@ -862,7 +872,13 @@ const TEST_ACTIONS = {
 	unblock: (me, other) => setRelationshipFlag(me, other, 'ignored', false),
 	mute: (me, other) => setRelationshipFlag(me, other, 'muted', true),
 	unmute: (me, other) => setRelationshipFlag(me, other, 'muted', false),
-	message: (me, other, text) => sendMessage(me, other, 30, text || 'Hi from a test player'),
+	// A chat message, in the Messages app, like a real player's (not a Coach-style popup).
+	message: (me, other, text) => sendDirectChat(me, other, text || 'Hi from a test player'),
+	join: (me, other) => joinPlayerInstance(me, other),
+	'accept-invite': (me, other) => acceptLatestInvite(me, other),
+	'accept-role': (me) => acceptRoleInvites(me),
+	report: (me, other, text) => fileReport(me, { reportedId: other, category: 103, details: text || 'Reported by a test player', roomId: presenceOf(other)?.roomInstance?.roomId ?? null }),
+	introduce: (me, other, text) => sendPlayerMessage(me, other, 130, text),
 	gift: (me, other) => {
 		const item = catalog.avatarItems[Math.floor(Math.random() * catalog.avatarItems.length)]
 		const granted = grantGiftDrop(other, { ...item, Context: 0 }, 'From a test player', { fromPlayerId: me })
@@ -882,8 +898,11 @@ adminApi.post('/testing/players/:id/act', need('players'), (req, res) => {
 	if (!fn) return fail(res, 400, 'Unknown action.')
 	const other = getAccount(Number(req.body?.target))
 	if (!other || other.id === account.id) return fail(res, 400, 'Pick a player for the test player to act on.')
-	fn(account.id, other.id, String(req.body?.text ?? '').slice(0, 500))
-	res.json({ ok: true })
+	// Joining someone puts the test player online (it has to be, to be in a room).
+	if (['join', 'accept-invite'].includes(action)) { testOnline.add(account.id); touchPresence(account.id) }
+	const result = fn(account.id, other.id, String(req.body?.text ?? '').slice(0, 500))
+	if (result?.error) return fail(res, 400, result.error)
+	res.json({ ok: true, ...(typeof result?.accepted === 'number' ? { accepted: result.accepted } : {}) })
 })
 
 adminApi.delete('/testing/players/:id', need('players'), (req, res) => {
@@ -898,4 +917,100 @@ adminApi.delete('/testing/players/:id', need('players'), (req, res) => {
 	res.json({ ok: true })
 })
 
+
+// ---- cases: reports from the game ----
+
+adminApi.get('/cases', need('cases'), (req, res) => {
+	const playerId = req.query.player ? Number(req.query.player) : null
+	res.json({ cases: listCases({ status: req.query.status === 'closed' ? 'closed' : 'open', playerId: Number.isSafeInteger(playerId) ? playerId : null }), open: openCaseCount() })
+})
+
+adminApi.get('/cases/:id', need('cases'), (req, res) => {
+	const found = getCase(Number(req.params.id))
+	return found ? res.json(found) : fail(res, 404, 'No such case.')
+})
+
+adminApi.post('/cases/:id', need('cases'), (req, res) => {
+	const body = req.body ?? {}
+	const action = String(body.action ?? '')
+	const result = actOnCase(Number(req.params.id), { action, reason: body.reason, notes: body.notes, hours: body.hours, closeOthers: body.closeOthers === true }, req.login.username)
+	if (result.error) return fail(res, 400, result.error)
+	if (action !== 'note') {
+		audit('admin', `${action === 'reopen' ? 'reopened' : 'closed'} case ${req.params.id}` + (action === 'reopen' ? '' : ` (${result.case.outcome})`) + (result.closed.length > 1 ? ` and ${result.closed.length - 1} more` : ''),
+			{ actor: req.login.username, accountId: result.case.reported?.id ?? null })
+	}
+	res.json(result)
+})
+
+// ---- the dorm's community board ----
+
+adminApi.get('/board', need('server'), (_req, res) => res.json(boardSettings()))
+
+adminApi.put('/board', need('server'), (req, res) => {
+	const before = boardSettings()
+	const saved = saveBoard(req.body ?? {})
+	if (saved.error) return fail(res, 400, saved.error)
+	// Files the board no longer shows are deleted, unless they're also uploads still waiting to be used.
+	const used = new Set([...saved.images.map((i) => i.imageName), ...saved.videos.flatMap((v) => [v.blobName, v.thumbnail])])
+	dropBoardMedia([...before.images.map((i) => i.imageName), ...before.videos.flatMap((v) => [v.blobName, v.thumbnail])].filter((n) => n && !used.has(n)))
+	audit('admin', 'changed the community board', { actor: req.login.username })
+	res.json(saved)
+})
+
+// A photo or video for the board, as raw bytes with its own content type. Answers the name to put in
+// the board's images or videos; it shows once the board is saved with it.
+const MAX_BOARD_MEDIA = 200 * 1024 * 1024
+adminApi.post('/board/media', need('server'), (req, res) => {
+	if (Buffer.isBuffer(req.body) && req.body.length > MAX_BOARD_MEDIA) return fail(res, 400, 'That file is over 200 MB.')
+	const stored = storeBoardMedia(req.body, req.headers['content-type'] ?? '')
+	if (stored.error) return fail(res, 400, stored.error)
+	res.json(stored)
+})
+
+/** A test player says yes to every room role it's been invited to (co-owner, moderator, host). */
+function acceptRoleInvites(accountId) {
+	const rooms = db.prepare('SELECT id FROM rooms WHERE data LIKE ?').all('%"InvitedRole"%').map((r) => getRoomById(r.id))
+	let accepted = 0
+	for (const room of rooms) {
+		const entry = (room?.Roles ?? []).find((r) => r.AccountId === accountId && r.InvitedRole)
+		if (entry && answerRoomRoleInvite(room.RoomId, accountId, entry.InvitedRole)) accepted++
+	}
+	return accepted ? { accepted } : { error: 'No room role invites to accept.' }
+}
+
+// ---- what a player has made and done ----
+
+adminApi.get('/players/:id/stats', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account) return fail(res, 404, 'No such player.')
+	res.json(playerStats(account.id))
+})
+
+// ---- bans with a reason and a length ----
+
+// { reason, hours }: hours 0 or missing bans for good. Signs them out of the game at once.
+adminApi.post('/players/:id/ban', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account) return fail(res, 404, 'No such player.')
+	if (account.id === COACH_ID) return fail(res, 400, "The built-in account can't be banned.")
+	const hours = Number(req.body?.hours ?? 0)
+	if (!Number.isFinite(hours) || hours < 0 || hours > 24 * 365 * 10) return fail(res, 400, 'The ban length has to be a number of hours (0 for permanent).')
+	banPlayer(account.id, { reason: String(req.body?.reason ?? ''), hours })
+	const after = getAccount(account.id)
+	audit('admin', `banned ${account.username} ${after.banned_until ? 'until ' + after.banned_until : 'permanently'}` + (after.ban_reason ? ` (${after.ban_reason})` : ''),
+		{ actor: req.login.username, accountId: account.id })
+	res.json({ ok: true, bannedUntil: after.banned_until ?? null, banReason: after.ban_reason ?? '' })
+})
+
+adminApi.delete('/players/:id/ban', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account) return fail(res, 404, 'No such player.')
+	if (account.banned) {
+		updateAccount(account.id, { banned: false })
+		audit('admin', 'unbanned ' + account.username, { actor: req.login.username, accountId: account.id })
+	}
+	res.json({ ok: true })
+})
+
+// Must stay last.
 adminApi.use((_req, res) => fail(res, 404, 'No such panel route.'))

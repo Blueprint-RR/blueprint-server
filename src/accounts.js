@@ -33,7 +33,16 @@ if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(COACH_ID)) {
 	}
 }
 
-export const getAccount = (id) => db.prepare('SELECT * FROM accounts WHERE id = ?').get(id) ?? null
+/** A timed ban that has run out is lifted the first time the account is read after it. */
+function current(row) {
+	if (row?.banned && row.banned_until && Date.parse(row.banned_until) <= Date.now()) {
+		db.prepare('UPDATE accounts SET banned = 0, ban_reason = NULL, banned_until = NULL WHERE id = ?').run(row.id)
+		return { ...row, banned: 0, ban_reason: null, banned_until: null }
+	}
+	return row
+}
+
+export const getAccount = (id) => current(db.prepare('SELECT * FROM accounts WHERE id = ?').get(id)) ?? null
 
 // ---- Steam links ----
 
@@ -42,7 +51,7 @@ export const accountsForSteam = (steamId) =>
 	db.prepare(
 		'SELECT a.* FROM steam_links l JOIN accounts a ON a.id = l.account_id WHERE l.steam_id = ? ' +
 			'ORDER BY COALESCE(a.last_login_at, a.created_at) DESC, a.id'
-	).all(steamId)
+	).all(steamId).map(current)
 
 /** The Steam accounts that can log in as this account, in the order they were linked. */
 export const steamIdsOf = (accountId) =>
@@ -58,13 +67,13 @@ export function linkSteam(accountId, steamId) {
 export function unlinkSteam(accountId, steamId) {
 	return db.prepare('DELETE FROM steam_links WHERE account_id = ? AND steam_id = ?').run(accountId, steamId).changes > 0
 }
-export const listAccounts = () => db.prepare('SELECT * FROM accounts ORDER BY id').all()
+export const listAccounts = () => db.prepare('SELECT * FROM accounts ORDER BY id').all().map(current)
 
 export function searchAccounts(name, limit = 20) {
 	const like = String(name).replace(/[\\%_]/g, (ch) => '\\' + ch) + '%'
 	return db
 		.prepare("SELECT * FROM accounts WHERE username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' ORDER BY id LIMIT ?")
-		.all(like, like, limit)
+		.all(like, like, limit).map(current)
 }
 
 // ---- whitelist ----
@@ -90,6 +99,13 @@ export function accountAllowed(account) {
 	if (links.length === 0) return { allowed: true }
 	const checks = links.map(checkAccess)
 	return checks.find((c) => c.allowed) ?? checks[0]
+}
+
+/** What a banned player is told: for how long, and why. */
+export function banMessage(account) {
+	const until = account?.banned_until ? new Date(account.banned_until) : null
+	const when = until ? `until ${until.toUTCString().replace(/:\d\d GMT$/, ' UTC')}` : 'permanently'
+	return `This account is banned from Blueprint ${when}.` + (account?.ban_reason ? ` Reason: ${account.ban_reason}` : '')
 }
 
 /** A Steam account with a banned account can't make more: a ban would mean nothing otherwise. */
@@ -163,7 +179,7 @@ export function clearPassword(accountId) {
 
 export const passwordMatches = (account, password) => hasPassword(account) && checkPassword(password, account.password_hash)
 
-export const getAccountByUsername = (username) => db.prepare('SELECT * FROM accounts WHERE username = ?').get(username) ?? null
+export const getAccountByUsername = (username) => current(db.prepare('SELECT * FROM accounts WHERE username = ?').get(username)) ?? null
 
 export function touchLogin(accountId) {
 	db.prepare('UPDATE accounts SET last_login_at = ? WHERE id = ?').run(now(), accountId)
@@ -237,8 +253,9 @@ function changed(id, fields) {
 export function updateAccount(id, fields) {
 	const columns = {
 		username: 'username', displayName: 'display_name', bio: 'bio', profileImage: 'profile_image',
-		role: 'role', banned: 'banned', level: 'level', xp: 'xp',
+		role: 'role', banned: 'banned', level: 'level', xp: 'xp', banReason: 'ban_reason', bannedUntil: 'banned_until',
 	}
+	if (fields.banned === false) fields = { ...fields, banReason: null, bannedUntil: null }
 	const sets = []
 	const args = []
 	for (const [key, value] of Object.entries(fields)) {

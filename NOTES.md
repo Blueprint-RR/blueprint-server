@@ -42,6 +42,26 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   `-logFile Player-Blueprint.log` so the next crash keeps its own log.
 
 ## Done
+- 2026-10-11, panel and social round:
+  - Self in People/Friends: `cachedlogin/forplatformids` (the game's Steam-friends lookup) returned every account on
+    the caller's Steam ids, including the caller. It now skips the caller and any account sharing their Steam ids.
+  - Built-in rooms were seeded (RecFlare's ImportRooms.json) with account 2 as co-owner of every one, so the first
+    player could save over the Rec Center. Seed now keeps only the creator; a migration removes the seeded rows.
+  - Room photos: static/room-images (RecFlare's img static, MIT). img serves uploads first, then these, with
+    aliases (LaserTagCyberJunk, PaintballVR, Registration). A room with no load screen loads behind its picture.
+  - Friend introductions (message 130) checked; blocks stop friend requests, messages and new chats both ways, and
+    blocking ends a friendship.
+  - Reports (PlayerReporting/v3/create, chatreport) are stored as cases (src/cases.js); panel Cases page closes them
+    by warning (player_warnings + Coach message), kicking (staffKick), banning, or dismissing.
+  - Bans carry ban_reason and banned_until (lifted on first read after expiry); the login refusal and
+    moderationBlockDetails tell the player both. Panel: POST/DELETE /players/:id/ban.
+  - Community board (src/board.js, setting communityBoard): panel Board page with photo/video uploads to
+    data/images/board/; videos are served with ranges from img and cdn/video. Which URL the game fetches videos
+    from is unconfirmed: watch the log for 404s after adding one.
+  - Player stats on the panel (src/admin/stats.js, GET /players/:id/stats).
+  - Test players: chat messages are real DMs; join you, accept your room invite, accept room role invites,
+    introduce, report.
+  - Tests: test/reports.test.js, test/board.test.js. 103 pass.
 - Batch 1 (2026-10-10): src/recnet/moderation.js (instantKick, roomModKick, voteToKick, playerwarnings, verifyRole),
   match invites + /matchmake/invite/:id, emoji whitelist, charades, gifts/generate, friendOnlineStatus, voice config,
   commerce / platformnotifications / moderation services. Tests: test/moderation.test.js. 159 -> 134 missing.

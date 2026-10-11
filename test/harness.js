@@ -92,6 +92,13 @@ export function useServer(name) {
 			if (set) cookie = set.split(';')[0]
 			return { status: res.status, body: await res.json().catch(() => null) }
 		}
+		// Raw bytes with their own content type, as the panel uploads files.
+		call.upload = async (path, bytes, type) => {
+			const res = await fetch('http://localhost:' + port + '/admin/api' + path, {
+				method: 'POST', headers: { 'content-type': type, 'x-blueprint-panel': '1', ...(cookie ? { cookie } : {}) }, body: bytes,
+			})
+			return { status: res.status, body: await res.json().catch(() => null) }
+		}
 		if (cookie === null) await call('POST', '/setup', { username: 'owner', password: 'a long test password' })
 		return call
 	}

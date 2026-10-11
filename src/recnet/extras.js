@@ -4,6 +4,8 @@
 import { Router } from 'express'
 import { getAccount } from '../accounts.js'
 import { staticJson } from '../config.js'
+import { boardForGame } from '../board.js'
+import { fileChatReport, fileReport } from '../cases.js'
 import { presenceOf } from '../presence.js'
 import { canManageRoom, findRoom } from '../rooms.js'
 import { friendIds } from './social.js'
@@ -12,7 +14,6 @@ import { field, idList, optionalAccount, requireAccount } from './common.js'
 export const apiExtras = Router()
 export const econExtras = Router()
 
-const communityBoard = staticJson('community-board.json')
 const weeklyChallenge = staticJson('weekly-challenge.json')
 const adCarousel = staticJson('ad-carousel-items.json')
 
@@ -23,12 +24,7 @@ apiExtras.get('/api/progressionEvents/active', (_req, res) => res.status(204).en
 
 // ---- the watch and the menus ----
 
-apiExtras.get('/api/communityboard/v2/current', (_req, res) => res.json({
-	...communityBoard,
-	CurrentAnnouncement: { Message: 'Welcome to Blueprint', MoreInfoUrl: '' },
-	InstagramImages: [],
-	Videos: [],
-}))
+apiExtras.get('/api/communityboard/v2/current', (_req, res) => res.json(boardForGame()))
 apiExtras.get(['/api/announcement/v1/get', '/announcements/v2/mine/unread', '/announcements/v2/subscription/mine/unread'], (_req, res) => res.json([]))
 apiExtras.get('/api/rooms/v1/filters', (_req, res) => res.json({
 	PinnedFilters: ['recroomoriginal', 'community', 'featured'],
@@ -58,7 +54,11 @@ const NOT_BLOCKED = { ReportCategory: 0, Duration: 0, GameSessionId: 0, Message:
 // The 2023 client POSTs this with a deviceToken form field; anything but an answer fails login the same way.
 apiExtras.all('/api/PlayerReporting/v1/moderationBlockDetails', optionalAccount, (req, res) => {
 	const account = req.accountId ? getAccount(req.accountId) : null
-	if (account?.banned) return res.json({ ...NOT_BLOCKED, ReportCategory: -1, Duration: 2_000_000_000, IsBan: true, Message: 'Banned from Blueprint' })
+	if (account?.banned) {
+		// Duration is the seconds left, which the game counts down; a ban for good is the longest it takes.
+		const left = account.banned_until ? Math.max(1, Math.floor((Date.parse(account.banned_until) - Date.now()) / 1000)) : 2_147_483_647
+		return res.json({ ...NOT_BLOCKED, ReportCategory: -1, Duration: left, IsBan: true, Message: account.ban_reason || 'Banned from Blueprint' })
+	}
 	res.json(NOT_BLOCKED)
 })
 // The reasons the vote-to-kick menu offers (RecFlare's list).
@@ -119,7 +119,19 @@ apiExtras.post('/api/avatar/v2/gifts/generate', requireAccount, (req, res) => {
 // The cheat-flag checks. The game POSTs them (RecFlare's moderation routes); a bare false means not flagged.
 apiExtras.all(['/api/PlayerReporting/v1/hile', '/api/PlayerReporting/v1/referee'], (_req, res) => res.json(false))
 apiExtras.get('/api/referee/files', (_req, res) => res.json([]))
-apiExtras.post(['/api/PlayerReporting/v3/create', '/api/chatreport/createChatReport'], requireAccount, (_req, res) => res.json({ success: true, error: '' }))
+// Reports become cases on the panel's Cases page. The answer is the same either way, so a report of
+// nobody (or of yourself) isn't distinguishable from one that was filed.
+apiExtras.post('/api/PlayerReporting/v3/create', requireAccount, (req, res) => {
+	fileReport(req.accountId, {
+		reportedId: field(req, 'PlayerIdReported'), category: field(req, 'ReportCategory'), details: field(req, 'Details'),
+		roomId: field(req, 'RoomId'), roomInstanceType: field(req, 'RoomInstanceType'),
+	})
+	res.json({ success: true, error: '' })
+})
+apiExtras.post('/api/chatreport/createChatReport', requireAccount, (req, res) => {
+	fileChatReport(req.accountId, { messageId: field(req, 'ChatMessageId'), category: field(req, 'ReportCategory'), details: field(req, 'ReportDescription') })
+	res.json({ success: true, error: '' })
+})
 apiExtras.all('/api/PlayerReporting/v1/deviceId', (_req, res) => res.status(200).end())
 
 // ---- econ: money and the store ----

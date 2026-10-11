@@ -31,6 +31,9 @@ Client side is a BepInEx 6 IL2CPP patch in a separate folder (not in this repo).
 - The Photon Chat app id is set again. It was wrongly blamed for `doll`.
 - `store.js` has tests (test/store.test.js). Room economy is `roomecon.js` (test/roomecon.test.js).
 
+- Cheer badge still doesn't stick in game (2026-10-11). lunar said not to work on it until after their break.
+- Developers get the Maker Pen in every room (photon_access_token); saving still needs creator or co-owner.
+
 ## Next
 1. Write `test/store.test.js`. Cover:
    - buyItem for yourself and as a gift

@@ -265,6 +265,8 @@ const pages = {
   players: { title: "Players", render: playersPage, count: () => state.players.length },
   rooms: { title: "Rooms", render: roomsPage, needs: "rooms" },
   audit: { title: "Audit log", render: auditPage, needs: "audit" },
+  cases: { title: "Cases", render: casesPage, needs: "cases", count: () => state.openCases || null },
+  board: { title: "Board", render: boardPage, needs: "server" },
   server: { title: "Server", render: serverPage, needs: "server", count: () => state.server.unanswered.length || null },
   testing: { title: "Testing", render: testingPage, needs: "players" },
   logins: { title: "Panel logins", render: loginsPage, count: () => state.logins.length },
@@ -297,11 +299,19 @@ async function loadRoute() {
   if (key === "testing" && can("players")) {
     try { ui.testing = await call("GET", "/testing"); } catch (err) { toast(err.message); }
   }
+  if (key === "cases" && can("cases")) {
+    ui.caseStatus = sub === "closed" ? "closed" : "open";
+    try { ui.cases = (await call("GET", "/cases?status=" + ui.caseStatus)).cases; } catch (err) { toast(err.message); }
+  }
+  if (key === "board" && can("server")) {
+    try { ui.board = await call("GET", "/board"); } catch (err) { toast(err.message); }
+  }
   const id = currentPlayerId();
-  if (id === null) { ui.player = null; return; }
+  if (id === null) { ui.player = null; ui.stats = null; return; }
   if (ui.player?.account === id) return;
   try {
     ui.player = await call("GET", "/players/" + id);
+    ui.stats = await call("GET", "/players/" + id + "/stats").catch(() => null);
   } catch (err) {
     ui.player = null;
     location.hash = "#/players";
@@ -579,7 +589,7 @@ function playerPage(p) {
   const json = (value) => esc(JSON.stringify(value ?? {}, null, 2));
   const status = p.online ? `<span class="dot on"></span>${p.room ? "In " + esc(p.room) : "Online"}` : "Offline";
   const access = p.builtIn ? "Built in"
-    : p.banned ? "Banned"
+    : p.banned ? (p.bannedUntil ? "Banned until " + when(p.bannedUntil) : "Banned for good")
     : !state.settings.whitelistOn ? "Allowed (whitelist is off)"
     : !p.whitelist ? "Not on the whitelist"
     : p.whitelist.allowed ? "On the whitelist" : "Paused on the whitelist";
@@ -640,11 +650,7 @@ function playerPage(p) {
           <div class="field"><label for="p-password">Game password: ${p.hasPassword ? "one is set" : "none set"}</label>
             <input class="input" id="p-password" name="password" type="password" autocomplete="new-password" placeholder="${p.hasPassword ? "Type a new one to replace it" : "Type one to set it"}" ${off}>
             <span class="hint">Stored as a hash, so nobody can read it back, including you. ${p.hasPassword && editable ? `<button class="link" type="button" data-action="player-clear-password" data-id="${p.account}">Remove their password</button>` : "They can also set it themselves in the game."}</span></div>
-          <div class="switch-row">
-            <button class="switch" type="button" role="switch" aria-checked="${p.banned}" aria-labelledby="p-ban-label" data-action="player-ban-toggle" ${off}></button>
-            <span id="p-ban-label">Banned</span>
-            <span class="hint">A banned player is refused at login and thrown out of the game at once.</span>
-          </div>`}
+`}
           <div class="switch-row">
             <button class="switch" type="button" role="switch" aria-checked="${p.devLocker}" aria-labelledby="p-devlocker-label" data-action="player-devlocker-toggle" ${off}></button>
             <span id="p-devlocker-label">Devlocker</span>
@@ -698,6 +704,8 @@ function playerPage(p) {
       </div>` : ""}
     </form>
 
+    ${statsSection(ui.stats)}
+
     <section class="section">
       <div class="section-head"><div><h2>Linked Steam accounts</h2>
         <p>${p.builtIn ? "Everyone listed here can log in as Coach: it shows up in their account picker when the game starts. Only an owner or co-owner can change this list." : "Each one can log in as this player: it shows up in their account picker when the game starts. A Steam account can have several players, and a player can be shared."}</p></div></div>
@@ -727,6 +735,21 @@ function playerPage(p) {
     <section class="section">
       <div class="section-head"><div><h2>Remove access</h2></div></div>
       <div class="panel settings">
+        ${p.banned ? `
+        <div class="setting">
+          <div><strong>Banned ${p.bannedUntil ? "until " + esc(when(p.bannedUntil)) : "for good"}</strong>
+            <p>${p.banReason ? "Reason: " + esc(p.banReason) + ". " : ""}They're told this when the game refuses them. ${p.bannedUntil ? "The ban lifts by itself when it runs out." : ""}</p></div>
+          <button class="btn btn-quiet" type="button" data-action="player-unban" data-id="${p.account}">Unban</button>
+        </div>` : `
+        <form class="setting" data-form="player-ban" data-id="${p.account}" novalidate>
+          <div><strong>Ban</strong>
+            <p>Refused at login for as long as you pick, and signed out of the game at once. The reason is what they see.</p></div>
+          <span class="setting-field ban-field">
+            <input class="input" name="reason" maxlength="300" autocomplete="off" placeholder="Reason (they'll see this)" aria-label="Ban reason">
+            <select class="select" name="hours" aria-label="Ban length">${BAN_LENGTHS.map(([h, l]) => `<option value="${h}">${l}</option>`).join("")}</select>
+            <button class="btn btn-danger" type="submit">Ban</button>
+          </span>
+        </form>`}
         <div class="setting">
           <div><strong>Sign out of the game</strong>
             <p>Ends their session right away. They can log straight back in if they're still allowed to.</p></div>
@@ -745,6 +768,150 @@ function playerPage(p) {
 }
 
 const VISIBILITY = { 0: "Private", 1: "Public", 2: "Unlisted" };
+const BAN_LENGTHS = [[1, "1 hour"], [6, "6 hours"], [24, "1 day"], [72, "3 days"], [168, "1 week"], [720, "30 days"], [0, "Permanently"]];
+const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
+// What a player has made and done (GET /players/:id/stats), under their profile.
+function statsSection(st) {
+  if (!st) return "";
+  const n = (v) => Number(v).toLocaleString();
+  const list = (items, row, empty) => items.length ? `<ul class="stat-list">${items.map(row).join("")}</ul>` : `<p class="hint">${empty}</p>`;
+  const c = st.social.cheers;
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>What they've made and done</h2></div></div>
+      <dl class="facts stat-facts">
+        <div><dt>Rooms made</dt><dd>${n(st.made.rooms.filter((r) => !r.isDorm).length)}</dd></div>
+        <div><dt>Inventions</dt><dd>${n(st.made.inventions.length)}</dd></div>
+        <div><dt>Photos</dt><dd>${n(st.made.photoCount)}</dd></div>
+        <div><dt>Events</dt><dd>${n(st.made.events.length)}</dd></div>
+        <div><dt>Avatar items</dt><dd>${n(st.made.avatarItems.length)}</dd></div>
+        <div><dt>Friends</dt><dd>${n(st.social.friends)}</dd></div>
+        <div><dt>Rooms visited</dt><dd>${n(st.played.roomsVisited)}</dd></div>
+        <div><dt>Reports against</dt><dd>${n(st.record.reportsAgainst)}</dd></div>
+      </dl>
+      <div class="edit-grid">
+        <div class="panel edit"><h3>Rooms</h3>${list(st.made.rooms, (r) => `<li><a class="person-link" href="#/rooms/${r.id}">${esc(r.name)}</a> <span class="secondary inline">${r.isDorm ? "Dorm" : VISIBILITY[r.accessibility] ?? ""} · ${n(r.visits)} visits · ${n(r.cheers)} cheers</span></li>`, "None yet.")}</div>
+        <div class="panel edit"><h3>Inventions</h3>${list(st.made.inventions, (i) => `<li>${esc(i.name)} <span class="secondary inline">${i.published ? "Published" : "Not published"} · ${n(i.downloads)} downloads · ${n(i.cheers)} cheers</span></li>`, "None yet.")}</div>
+        <div class="panel edit"><h3>Events</h3>${list(st.made.events, (e) => `<li>${esc(e.name)} <span class="secondary inline">${esc(when(e.startsAt))} · ${n(e.attendees)} going</span></li>`, "None yet.")}</div>
+        <div class="panel edit"><h3>Avatar items and clubs</h3>${list([...st.made.avatarItems.map((i) => ({ ...i, kind: "Item" })), ...st.made.clubs.map((cl) => ({ ...cl, kind: "Club" }))], (i) => `<li>${esc(i.name)} <span class="secondary inline">${i.kind}</span></li>`, "None yet.")}</div>
+      </div>
+      ${st.made.photos.length ? `<div class="photo-strip">${st.made.photos.map((ph) => `<img src="../svc/img/${encodeURIComponent(ph.name)}" alt="" loading="lazy" title="${esc(when(ph.createdAt))}">`).join("")}</div>` : ""}
+      <div class="panel edit stat-lines">
+        <p><strong>Social:</strong> ${n(st.social.friends)} friends, ${n(st.social.pendingRequests)} requests waiting, blocked ${n(st.social.blocked)}, blocked by ${n(st.social.blockedBy)}, ${n(st.social.chatMessagesSent)} chat messages sent.</p>
+        <p><strong>Cheers received:</strong> ${n(c.general)} general, ${n(c.helpful)} helpful, ${n(c.creative)} creative, ${n(c.greatHost)} great host, ${n(c.sportsman)} good sport.</p>
+        <p><strong>Played:</strong> ${n(st.played.roomsVisited)} rooms visited, ${n(st.played.roomsCheered)} cheered, ${n(st.played.roomsFavorited)} favorited, ${n(st.played.eventsJoined)} events joined.</p>
+        <p><strong>Owns:</strong> ${n(st.owns.avatarItems)} clothing items, ${n(st.owns.equipment)} equipment skins, ${n(st.owns.consumables)} consumables, ${n(st.owns.inventions)} inventions, ${n(st.owns.unopenedGifts)} unopened gifts.</p>
+        <p><strong>Record:</strong> ${n(st.record.reportsAgainst)} reports against (${n(st.record.openReportsAgainst)} open), ${n(st.record.reportsFiled)} filed${can("cases") && st.record.reportsAgainst ? ` · <a class="person-link" href="#/cases">Cases</a>` : ""}.
+          ${st.record.warnings.length ? `Warned ${st.record.warnings.length} ${st.record.warnings.length === 1 ? "time" : "times"}: ${st.record.warnings.map((w) => esc(w.reason || "no reason") + " (" + esc(when(w.at)) + ")").join("; ")}.` : "Never warned."}</p>
+      </div>
+    </section>`;
+}
+
+const CASE_ACTIONS = [["warn", "Warn"], ["kick", "Kick from room"], ["ban", "Ban"], ["dismiss", "Dismiss"]];
+
+function casesPage() {
+  const cases = ui.cases ?? [];
+  const open = ui.caseStatus !== "closed";
+  const who = (pl) => pl ? `<a class="person-link" href="#/players/${pl.id}">${esc(pl.displayName)}</a> <span class="secondary inline">@${esc(pl.username)}${pl.banned ? " · banned" : ""}</span>` : "Nobody";
+  const rows = cases.map((k) => `
+    <article class="panel case">
+      <div class="section-head"><div>
+        <h3>Case ${k.id}: ${esc(k.categoryName)} <span class="hint">${ago(t(k.createdAt))}</span></h3>
+        <p><strong>Reported:</strong> ${who(k.reported)}${k.reportsAgainst > 1 ? ` <span class="pill">${k.reportsAgainst} reports</span>` : ""}</p>
+        <p><strong>By:</strong> ${who(k.reporter)}${k.room ? ` · in ${esc(k.room.name)}${k.room.instanceType ? " (" + esc(k.room.instanceType) + ")" : ""}` : ""}${k.subject.kind !== "player" ? ` · about their ${esc(k.subject.kind)} ${esc(k.subject.id)}` : ""}</p>
+        ${k.subject.text ? `<blockquote class="quote">${esc(k.subject.text)}</blockquote>` : ""}
+        ${k.details ? `<p class="case-details">"${esc(k.details)}"</p>` : `<p class="hint">No details given.</p>`}
+        ${open ? "" : `<p><strong>Outcome:</strong> ${esc(k.outcome)} by ${esc(k.handledBy ?? "")} ${ago(t(k.handledAt))}</p>`}
+      </div></div>
+      <form class="case-form" data-form="case" data-id="${k.id}" novalidate>
+        <div class="field"><label>Notes (only the panel sees these)</label><input class="input" name="notes" maxlength="2000" value="${esc(k.notes)}"></div>
+        ${open ? `
+        <div class="pair">
+          <div class="field"><label>Do</label><select class="select" name="todo">${CASE_ACTIONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
+          <div class="field"><label>Ban length (for a ban)</label><select class="select" name="hours">${BAN_LENGTHS.map(([h, l]) => `<option value="${h}" ${h === 24 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        </div>
+        <div class="field"><label>Reason the player sees (warn, kick or ban)</label><input class="input" name="reason" maxlength="300" placeholder="${esc(k.categoryName)}"></div>
+        <label class="check"><input type="checkbox" name="closeOthers"> Close their other open cases the same way</label>
+        <button class="btn btn-primary" type="submit">Close the case</button>
+        <button class="btn btn-quiet" type="button" data-action="case-note" data-id="${k.id}">Save notes only</button>` : `
+        <button class="btn btn-quiet" type="button" data-action="case-note" data-id="${k.id}">Save notes</button>
+        <button class="btn" type="button" data-action="case-reopen" data-id="${k.id}">Reopen</button>`}
+      </form>
+    </article>`).join("");
+  return `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Cases</h1>
+      <p class="lede">Every report players file in the game: of a player, a chat message, a photo, an invention, an event or an avatar item. Close each one by warning, kicking, banning or dismissing.</p>
+    </header>
+    <section class="section">
+      <div class="chips" role="group" aria-label="Show">
+        <a class="chip" href="#/cases" aria-pressed="${open}">Open</a>
+        <a class="chip" href="#/cases/closed" aria-pressed="${!open}">Closed</a>
+      </div>
+      ${rows || `<div class="panel"><div class="empty"><strong>${open ? "No open cases" : "No closed cases yet"}</strong>${open ? "Reports from the game show up here." : ""}</div></div>`}
+    </section>`;
+}
+
+function boardPage() {
+  const b = ui.board;
+  if (!b) return `<header class="band">${markPattern}${bandArt}<h1>Community board</h1></header>`;
+  const img = (name) => name ? `<img class="board-thumb" src="../svc/img/${encodeURIComponent(name)}" alt="">` : `<span class="board-thumb"></span>`;
+  const playerOptions = state.players.map((p) => `<option value="${p.account}" ${p.account === b.featuredPlayerId ? "selected" : ""}>${esc(p.name)} (@${esc(p.username)})</option>`).join("");
+  return `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Community board</h1>
+      <p class="lede">The board on every dorm's wall: the announcement, the featured creator and rooms, and the photo and video walls. Players see changes the next time their dorm loads.</p>
+    </header>
+    <form class="section" data-form="board" novalidate>
+      <div class="edit-grid">
+        <fieldset class="panel edit">
+          <legend>Announcement</legend>
+          <div class="field"><label for="b-msg">Headline</label><input class="input" id="b-msg" name="message" maxlength="120" value="${esc(b.message)}"></div>
+          <div class="field"><label for="b-url">"More info" link</label><input class="input" id="b-url" name="moreInfoUrl" maxlength="500" value="${esc(b.moreInfoUrl)}" placeholder="Optional"></div>
+        </fieldset>
+        <fieldset class="panel edit">
+          <legend>Featured</legend>
+          <div class="field"><label for="b-player">Featured creator</label><select class="select" id="b-player" name="featuredPlayerId">${playerOptions}</select></div>
+          <div class="field"><label for="b-title">Their title on the board</label><input class="input" id="b-title" name="featuredTitle" maxlength="60" value="${esc(b.featuredTitle)}" placeholder="Featured Creator"></div>
+          <div class="field"><label for="b-rooms">Featured rooms (room ids, comma separated)</label><input class="input" id="b-rooms" name="featuredRoomIds" value="${esc(Array.isArray(b.featuredRoomIds) ? b.featuredRoomIds.join(", ") : b.featuredRoomIds)}" placeholder="Empty: the first public rooms"></div>
+        </fieldset>
+        <fieldset class="panel edit edit-wide">
+          <legend>Photos (the #RecRoom on Instagram wall)</legend>
+          <ul class="board-list">${b.images.map((i, n) => `
+            <li>${img(i.imageName)}
+              <input class="input" data-board="image-url" data-index="${n}" value="${esc(i.url)}" placeholder="Link when it's clicked (optional)" aria-label="Photo link">
+              <button class="link" type="button" data-action="board-remove" data-kind="images" data-index="${n}">Remove</button></li>`).join("") || '<li class="hint">No photos yet.</li>'}</ul>
+          <label class="btn btn-quiet file-btn">Add a photo<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-action-file="board-photo" hidden></label>
+        </fieldset>
+        <fieldset class="panel edit edit-wide">
+          <legend>Videos (the #RecRoom on YouTube wall)</legend>
+          <ul class="board-list">${b.videos.map((v, n) => `
+            <li>${img(v.thumbnail)}
+              <span class="board-video">
+                <input class="input" data-board="video-title" data-index="${n}" value="${esc(v.title)}" placeholder="Title" aria-label="Video title">
+                <input class="input" data-board="video-description" data-index="${n}" value="${esc(v.description)}" placeholder="Description" aria-label="Video description">
+                <input class="input" data-board="video-url" data-index="${n}" value="${esc(v.sourceUrl)}" placeholder="Link, e.g. the YouTube page (optional)" aria-label="Video link">
+                <span class="hint">${esc(v.blobName)}${v.thumbnail ? "" : " · no thumbnail yet"}</span>
+              </span>
+              <span class="board-video-actions">
+                <label class="btn btn-quiet file-btn">${v.thumbnail ? "Change" : "Add"} thumbnail<input type="file" accept="image/png,image/jpeg" data-action-file="board-thumb" data-index="${n}" hidden></label>
+                <button class="link" type="button" data-action="board-remove" data-kind="videos" data-index="${n}">Remove</button>
+              </span></li>`).join("") || '<li class="hint">No videos yet.</li>'}</ul>
+          <label class="btn btn-quiet file-btn">Add a video (MP4 or WebM)<input type="file" accept="video/mp4,video/webm" data-action-file="board-video" hidden></label>
+          <span class="hint">Up to 200 MB. Keep them short: every player downloads the video when they look at the board.</span>
+        </fieldset>
+      </div>
+      <div class="edit-actions">
+        <button class="btn btn-primary" type="submit">Save the board</button>
+        <span class="hint">Uploads only go on the board once you save.</span>
+      </div>
+    </form>`;
+}
 
 function roomsPage() {
   const list = ui.rooms ?? [];
@@ -928,7 +1095,9 @@ function maintenancePanel(m) {
 const TEST_ACTIONS = [
   ["friend-request", "Send a friend request"], ["accept", "Accept their friend request"], ["unfriend", "Unfriend"],
   ["block", "Block"], ["unblock", "Unblock"], ["mute", "Mute"], ["unmute", "Unmute"],
-  ["message", "Send a message"], ["gift", "Send a random gift"],
+  ["message", "Send a chat message"], ["gift", "Send a random gift"],
+  ["join", "Join them in their room"], ["accept-invite", "Accept their room invite"], ["accept-role", "Accept room role invites (co-owner etc.)"],
+  ["introduce", "Introduce them to a friend (message text: the friend's account id)"], ["report", "Report them (message text: the details)"],
 ];
 const REL = ["none", "request sent", "request received", "friends"];
 
@@ -949,7 +1118,7 @@ function testingPage() {
           <div class="field"><label>Acts on</label><select class="select" name="who">${targets}</select></div>
           <div class="field"><label>Do</label><select class="select" name="todo">${TEST_ACTIONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
         </div>
-        <div class="field"><label>Message text (for "Send a message")</label><input class="input" name="text" maxlength="500" placeholder="Hi from a test player"></div>
+        <div class="field"><label>Message text (for a chat message, an introduction or a report)</label><input class="input" name="text" maxlength="500" placeholder="Hi from a test player"></div>
         <button class="btn btn-primary" type="submit">Do it</button>
         <button class="btn btn-quiet" type="button" data-action="test-online" data-id="${p.account}" data-on="${!p.online}">${p.online ? "Show as offline" : "Show as online"}</button>
         <button class="link" type="button" data-action="test-remove" data-id="${p.account}">Remove this test player</button>
@@ -1136,6 +1305,39 @@ function showPlayerError(form) {
   box.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
+// A ban or unban from the player page, then the page again with the new state.
+function reloadPlayerAfter(request, done) {
+  ui.busy = true;
+  return request
+    .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); toast(done); })
+    .catch((err) => toast(err.message))
+    .finally(() => { ui.busy = false; });
+}
+
+function caseCall(id, payload, done) {
+  ui.busy = true;
+  return call("POST", "/cases/" + id, payload)
+    .then(async () => { await refresh(); await loadRoute(); render(); toast(done); })
+    .catch((err) => toast(err.message))
+    .finally(() => { ui.busy = false; });
+}
+
+// The board form's typed-in values, kept in ui.board so an upload or a removal doesn't lose them.
+function readBoardForm(form) {
+  if (!form || !ui.board) return;
+  const b = ui.board;
+  b.message = form.message.value; b.moreInfoUrl = form.moreInfoUrl.value;
+  b.featuredPlayerId = Number(form.featuredPlayerId.value); b.featuredTitle = form.featuredTitle.value;
+  b.featuredRoomIds = form.featuredRoomIds.value;
+  form.querySelectorAll("[data-board]").forEach((input) => {
+    const i = Number(input.dataset.index);
+    if (input.dataset.board === "image-url") b.images[i].url = input.value;
+    if (input.dataset.board === "video-title") b.videos[i].title = input.value;
+    if (input.dataset.board === "video-description") b.videos[i].description = input.value;
+    if (input.dataset.board === "video-url") b.videos[i].sourceUrl = input.value;
+  });
+}
+
 // Run a change on the server, then show the result. Anything that goes wrong is said out loud.
 async function act(work, { focus, done } = {}) {
   if (ui.busy) return;
@@ -1295,6 +1497,23 @@ document.addEventListener("submit", (event) => {
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
+  if (kind === "player-ban") {
+    const id = form.dataset.id;
+    return reloadPlayerAfter(call("POST", "/players/" + id + "/ban", { reason: form.reason.value.trim(), hours: Number(form.hours.value) }), "Banned. They've been signed out of the game.");
+  }
+  if (kind === "case") {
+    const payload = { action: form.todo.value, reason: form.reason.value.trim(), notes: form.notes.value, hours: Number(form.hours.value), closeOthers: form.closeOthers.checked };
+    return caseCall(form.dataset.id, payload, { warn: "Warned", kick: "Kicked (if they were in a room)", ban: "Banned", dismiss: "Dismissed" }[payload.action]);
+  }
+  if (kind === "board") {
+    readBoardForm(form);
+    const b = ui.board;
+    ui.busy = true;
+    return call("PUT", "/board", { ...b, featuredRoomIds: String(b.featuredRoomIds).split(/[\s,]+/).filter(Boolean).map(Number) })
+      .then((saved) => { ui.board = saved; render(); toast("Board saved. Players see it next time their dorm loads."); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
   if (kind === "test-act") {
     ui.busy = true;
     return call("POST", "/testing/players/" + form.dataset.id + "/act", { action: form.todo.value, target: Number(form.who.value), text: form.text.value })
@@ -1416,6 +1635,16 @@ document.addEventListener("click", (event) => {
       .then(async () => { ui.room = null; await loadRoute(); render(); toast(action === "room-restore" ? "That save is live now. It loads next time the room opens." : "Cleared. The room loads empty next time it opens."); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
+  }
+  if (action === "player-unban") return reloadPlayerAfter(call("DELETE", "/players/" + id + "/ban"), "Unbanned");
+  if (action === "case-note" || action === "case-reopen") {
+    const form = el.closest("form");
+    return caseCall(id, { action: action === "case-note" ? "note" : "reopen", notes: form.notes.value }, action === "case-note" ? "Notes saved" : "Reopened");
+  }
+  if (action === "board-remove") {
+    readBoardForm(el.closest("form"));
+    ui.board[el.dataset.kind].splice(Number(el.dataset.index), 1);
+    return render();
   }
   if (action === "test-make" || action === "test-online" || action === "test-remove") {
     const request = action === "test-make" ? call("POST", "/testing/players", { count: 1 })
@@ -1558,6 +1787,25 @@ document.addEventListener("change", (event) => {
     })
       .then(async (r) => { const data = await r.json().catch(() => null); if (!r.ok) throw new Error(data?.error || "The upload failed."); })
       .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); toast("Profile picture changed"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+    return;
+  }
+  if (["board-photo", "board-video", "board-thumb"].includes(el.dataset.actionFile) && el.files?.[0]) {
+    const file = el.files[0], kind = el.dataset.actionFile;
+    if (file.size > 200 * 1024 * 1024) return toast("That file is over 200 MB.");
+    readBoardForm(el.closest("form"));
+    ui.busy = true;
+    toast(kind === "board-video" ? "Uploading the video..." : "Uploading...");
+    fetch("api/board/media", { method: "POST", credentials: "same-origin", headers: { "content-type": file.type, "x-blueprint-panel": "1" }, body: file })
+      .then(async (r) => { const data = await r.json().catch(() => null); if (!r.ok) throw new Error(data?.error || "The upload failed."); return data.name; })
+      .then((name) => {
+        if (kind === "board-photo") ui.board.images.push({ imageName: name, url: "" });
+        else if (kind === "board-video") ui.board.videos.push({ blobName: name, thumbnail: "", title: file.name.replace(/\.[^.]+$/, ""), description: "", sourceUrl: "" });
+        else ui.board.videos[Number(el.dataset.index)].thumbnail = name;
+        render();
+        toast("Added. Save the board to put it up.");
+      })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
     return;

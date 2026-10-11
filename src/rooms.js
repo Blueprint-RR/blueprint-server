@@ -19,6 +19,9 @@ const FIRST_PLAYER_ROOM_ID = 1000 // player rooms never collide with an official
 			const insert = db.prepare('INSERT INTO rooms (id, name, creator_id, is_dorm, data, created_at) VALUES (?, ?, ?, ?, ?, ?)')
 			for (const room of seed) {
 				room.CreatorAccountId ??= 1
+				// The seed (RecFlare's) also makes account 2 a co-owner of every room. Account 2 is whoever
+				// played first, so that let one player save over the Rec Center and the rest. Only the creator.
+				room.Roles = (room.Roles ?? []).filter((r) => r.AccountId === room.CreatorAccountId)
 				insert.run(room.RoomId, room.Name, room.CreatorAccountId, room.IsDorm ? 1 : 0, JSON.stringify(room), room.CreatedAt ?? now())
 			}
 		})
@@ -44,6 +47,8 @@ function hydrate(row) {
 	room.Tags ??= []
 	room.Roles ??= []
 	room.RankingContext ??= ''
+	// With no load screen of its own, a room loads behind its own picture rather than a blank one.
+	if (!room.LoadScreens?.length && room.ImageName) room.LoadScreens = [{ ImageName: room.ImageName, Title: '', Subtitle: '' }]
 	return room
 }
 

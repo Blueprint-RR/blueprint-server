@@ -693,3 +693,29 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 }
 .combo-list button:hover, .combo-list button[aria-selected="true"] { background: var(--ink-3); }
 .combo-list .combo-empty { padding: 8px 10px; color: var(--faint); }
+
+/* Player stats, cases and the community board. */
+.stat-facts { margin: 0 0 16px; }
+.stat-list { margin: 8px 0 0; padding: 0; list-style: none; }
+.stat-list li { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.stat-list li:last-child { border-bottom: 0; }
+.panel.edit h3 { margin: 0; font-size: 15px; }
+.stat-lines { margin-top: 16px; }
+.stat-lines p { margin: 6px 0; }
+.photo-strip { display: flex; gap: 8px; overflow-x: auto; margin: 16px 0 0; padding-bottom: 4px; }
+.photo-strip img { width: 120px; height: 80px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); flex: none; }
+.ban-field { flex-wrap: wrap; }
+.case { margin-top: 14px; padding: 16px 18px; }
+.case p { margin: 4px 0; }
+.case-details { color: var(--text); font-style: italic; }
+.quote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+.case-form { display: grid; gap: 10px; margin-top: 12px; }
+.case-form .btn { justify-self: start; }
+.board-list { margin: 0 0 12px; padding: 0; list-style: none; }
+.board-list li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.board-list li:last-child { border-bottom: 0; }
+.board-list .input { flex: 1 1 220px; min-width: 0; }
+.board-thumb { width: 96px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: var(--ink-2); flex: none; display: inline-block; }
+.board-video { display: grid; gap: 6px; flex: 1 1 260px; min-width: 0; }
+.board-video-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+a.chip { display: inline-flex; align-items: center; text-decoration: none; }

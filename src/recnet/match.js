@@ -58,7 +58,7 @@ const NULL_CONNECTION_INFO = {
 }
 
 const tokenVersion = (req) => {
-	const header = req.headers.authorization
+	const header = req?.headers.authorization
 	const payload = header ? verify(header.slice(7).trim()) : null
 	return typeof payload?.['rn.ver'] === 'string' ? payload['rn.ver'] : null
 }
@@ -368,6 +368,28 @@ match.post('/matchmake/invite/:inviteId', requireAccount, (req, res) => {
 	enter(req, req.accountId, instance)
 	matchmakeResult(req, res, ERROR.Success, instance)
 })
+
+/**
+ * Puts a player into the room instance another player is in, as following them there would (the panel's
+ * test players use this). Returns the instance, or why not.
+ */
+export function joinPlayerInstance(accountId, otherId) {
+	const instance = presenceOf(otherId)?.roomInstance
+	if (!instance) return { error: "They aren't in a room right now." }
+	if (presenceOf(accountId)?.roomInstance?.roomInstanceId === instance.roomInstanceId) return { instance }
+	if (instance.maxCapacity && playersIn(instance.roomInstanceId).length >= instance.maxCapacity) return { error: 'That room is full.' }
+	enter(null, accountId, instance)
+	return { instance }
+}
+
+/** Takes up the newest room invite a player has from someone (or from anyone): joins the inviter. */
+export function acceptLatestInvite(accountId, fromId = null) {
+	dropExpiredInvites()
+	const invite = db.prepare(`SELECT * FROM room_invites WHERE to_player_id = ? ${fromId === null ? '' : 'AND from_player_id = ?'} ORDER BY id DESC LIMIT 1`)
+		.get(...(fromId === null ? [accountId] : [accountId, fromId]))
+	if (!invite) return { error: 'No invite to accept (they last a few minutes).' }
+	return joinPlayerInstance(accountId, invite.from_player_id)
+}
 
 // Joining a player event: the event's room (and subroom), behind a check on the event. A private
 // event lets in its creator and anyone invited or answering; unknown and private look the same.

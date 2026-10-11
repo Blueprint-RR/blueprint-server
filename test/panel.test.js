@@ -24,13 +24,24 @@ test('a test player friends, blocks and mutes a real player, and is never in its
 	await me.call('POST', '/svc/api/api/relationships/v2/acceptfriendrequest?id=' + tester.account)
 	assert.equal((await panel('GET', '/testing')).body.players[0].relationships[0].RelationshipType, 3)
 
+	// a test player's message is a real chat, in the Messages app, not a Coach-style popup
+	assert.equal((await act('message', { text: 'hello from Test_1' })).status, 200)
+	const threads = await (await me.call('GET', '/svc/chat/thread')).json()
+	const dm = threads.find((th) => th.playerIds.includes(tester.account))
+	assert.equal(JSON.parse(dm.latestMessage.contents).Data, 'hello from Test_1')
+	assert.ok(!(await (await me.call('GET', '/svc/api/api/messages/v2/get')).json()).some((m) => m.Data === 'hello from Test_1'))
+
 	await act('block')
 	await act('mute')
 	const rel = (await panel('GET', '/testing')).body.players[0].relationships[0]
-	assert.deepEqual([rel.Ignored, rel.Muted], [1, 1])
-	// blocking is one-sided: my own view of them is unchanged
+	assert.deepEqual([rel.Ignored, rel.Muted, rel.RelationshipType], [1, 1, 0]) // blocking ends the friendship
+	// my own flags on them are unchanged
 	const mine = await (await me.call('GET', '/svc/api/api/relationships/v2/get')).json()
-	assert.deepEqual(mine.map((r) => [r.PlayerID, r.RelationshipType, r.Ignored]), [[tester.account, 3, 0]])
+	assert.deepEqual(mine.map((r) => [r.PlayerID, r.RelationshipType, r.Ignored]), [[tester.account, 0, 0]])
+	// someone who blocked you can't friend you, or chat with you
+	assert.equal((await act('friend-request')).status, 200)
+	assert.equal((await (await me.call('GET', '/svc/api/api/relationships/v2/get')).json())[0].RelationshipType, 0)
+	assert.equal((await act('message', { text: 'still there?' })).status, 400)
 	// I block and mute them back from the game
 	await me.call('POST', '/svc/api/api/relationships/v1/ignore', 'PlayerId=' + tester.account, FORM)
 	await me.call('POST', '/svc/api/api/relationships/v1/mute', 'PlayerId=' + tester.account, FORM)
@@ -40,8 +51,6 @@ test('a test player friends, blocks and mutes a real player, and is never in its
 	assert.equal((await me.call('POST', '/svc/api/api/relationships/v1/mute', 'PlayerId=' + me.id, FORM)).status, 400)
 	assert.ok(!(await (await me.call('GET', '/svc/api/api/relationships/v2/get')).json()).some((r) => r.PlayerID === me.id))
 
-	await act('message', { text: 'hello from Test_1' })
-	assert.ok((await (await me.call('GET', '/svc/api/api/messages/v2/get')).json()).some((m) => m.Data === 'hello from Test_1'))
 	assert.equal((await panel('DELETE', `/testing/players/${tester.account}`)).status, 200)
 	assert.deepEqual(await (await me.call('GET', '/svc/api/api/relationships/v2/get')).json(), [])
 })

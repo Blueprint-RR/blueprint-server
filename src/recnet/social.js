@@ -10,7 +10,7 @@ import { field, requireAccount } from './common.js'
 export const social = Router()
 
 const TYPE = { None: 0, RequestSent: 1, RequestReceived: 2, Friend: 3 }
-const MESSAGE = { FriendInvite: 4, FriendRequestAccepted: 40 }
+const MESSAGE = { FriendInvite: 4, FriendRequestAccepted: 40, FriendIntroduction: 130 }
 
 function row(ownerId, otherId) {
 	return db.prepare('SELECT * FROM relationships WHERE owner_id = ? AND other_id = ?').get(ownerId, otherId)
@@ -26,6 +26,10 @@ function setType(ownerId, otherId, type) {
 	db.prepare('INSERT INTO relationships (owner_id, other_id, type) VALUES (?, ?, ?) ON CONFLICT(owner_id, other_id) DO UPDATE SET type = excluded.type')
 		.run(ownerId, otherId, type)
 }
+
+/** Has this player blocked (ignored) that one? */
+export const hasBlocked = (ownerId, otherId) => !!row(ownerId, otherId)?.ignored
+const blockedEitherWay = (a, b) => hasBlocked(a, b) || hasBlocked(b, a)
 
 export const friendIds = (accountId) =>
 	db.prepare('SELECT other_id FROM relationships WHERE owner_id = ? AND type = ?').all(accountId, TYPE.Friend).map((r) => r.other_id)
@@ -74,6 +78,7 @@ social.get('/api/relationships/mutualfriends', requireAccount, (req, res) => {
 /** A friend request (or, when they already asked, accepting theirs). The caller's view after. */
 export function sendFriendRequest(fromId, toId) {
 	const mine = row(fromId, toId)?.type ?? 0
+	if (blockedEitherWay(fromId, toId)) return toResponse(fromId, toId) // nothing reaches a player who blocked you, or one you blocked
 	transaction(() => {
 		if (mine === TYPE.RequestReceived) {
 			setType(fromId, toId, TYPE.Friend)
@@ -94,6 +99,7 @@ export function sendFriendRequest(fromId, toId) {
 /** Accepts their request; force (addfriend) makes friends without one. */
 export function acceptFriendRequest(byId, otherId, { force = false } = {}) {
 	const mine = row(byId, otherId)?.type ?? 0
+	if (blockedEitherWay(byId, otherId)) return toResponse(byId, otherId)
 	if (mine === TYPE.RequestReceived || (force && mine !== TYPE.Friend)) {
 		transaction(() => {
 			setType(byId, otherId, TYPE.Friend)
@@ -124,6 +130,8 @@ export function setRelationshipFlag(ownerId, otherId, column, value) {
 	db.prepare('INSERT INTO relationships (owner_id, other_id, ' + column + ') VALUES (?, ?, ?) ON CONFLICT(owner_id, other_id) DO UPDATE SET ' + column + ' = excluded.' + column)
 		.run(ownerId, otherId, value ? 1 : 0)
 	notifyPlayer(ownerId, 1, toResponse(ownerId, otherId))
+	// Blocking someone also ends a friendship or a pending request, as it does in Rec Room.
+	if (column === 'ignored' && value) removeFriend(ownerId, otherId)
 	return toResponse(ownerId, otherId)
 }
 
@@ -172,17 +180,40 @@ social.get('/api/messages/v2/get', requireAccount, (req, res) => {
 	res.json(db.prepare('SELECT * FROM messages WHERE to_player_id = ? ORDER BY id').all(req.accountId).map(toMessage))
 })
 
+/**
+ * A message one player sends another from the game. Quietly dropped (the sender still sees success, so
+ * a block isn't revealed) when the recipient doesn't exist, is the sender, or either has blocked the
+ * other. A friend introduction (130) names, in Data, the player being introduced: it is dropped when
+ * that player doesn't exist, is the recipient, or the two are already friends or blocked.
+ */
+export function sendPlayerMessage(fromId, toId, type, data) {
+	if (!Number.isSafeInteger(toId) || toId === fromId || !getAccount(toId) || blockedEitherWay(fromId, toId)) return null
+	if (type === MESSAGE.FriendIntroduction) {
+		const introduced = Number.parseInt(String(data ?? '').trim(), 10)
+		if (Number.isSafeInteger(introduced) && introduced > 0) {
+			if (introduced === toId || !getAccount(introduced) || blockedEitherWay(toId, introduced) || row(toId, introduced)?.type === TYPE.Friend) return null
+			data = String(introduced)
+		}
+	}
+	return sendMessage(fromId, toId, type, data)
+}
+
+const typeOf = (req) => Number(field(req, 'Type') || field(req, 'type')) || 0
+const dataOf = (req) => field(req, 'Data') || field(req, 'data')
+
 social.post('/api/messages/v2/send', requireAccount, (req, res) => {
-	const to = Number(field(req, 'ToPlayerId'))
+	const to = Number(field(req, 'ToPlayerId') || field(req, 'toPlayerId'))
 	if (!Number.isSafeInteger(to)) return res.status(400).json({ success: false, error: 'ToPlayerId is required' })
-	sendMessage(req.accountId, to, Number(field(req, 'Type')) || 0, field(req, 'Data'))
+	sendPlayerMessage(req.accountId, to, typeOf(req), dataOf(req))
 	res.json({ success: true, error: '' })
 })
 
 social.post('/api/messages/v1/sendMultiple', requireAccount, (req, res) => {
-	const ids = [...new Set((Array.isArray(req.body?.ToPlayerIds) ? req.body.ToPlayerIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+	let raw = req.body?.ToPlayerIds ?? req.body?.toPlayerIds
+	if (typeof raw === 'string') raw = raw.split(',')
+	const ids = [...new Set((Array.isArray(raw) ? raw : raw != null ? [raw] : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))]
 	if (ids.length === 0) return res.status(400).json({ success: false, error: 'ToPlayerIds is required' })
-	for (const to of ids) sendMessage(req.accountId, to, Number(req.body?.Type) || 0, typeof req.body?.Data === 'string' ? req.body.Data : '')
+	for (const to of ids) sendPlayerMessage(req.accountId, to, typeOf(req), dataOf(req))
 	res.json({ success: true, error: '' })
 })
 

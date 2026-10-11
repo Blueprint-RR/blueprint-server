@@ -8,6 +8,7 @@ import { Router } from 'express'
 import { db, now } from '../db.js'
 import { field, requireAccount } from './common.js'
 import { notifyPlayer } from './notify.js'
+import { hasBlocked } from './social.js'
 
 export const chat = Router()
 
@@ -116,6 +117,15 @@ function withMessages(threadId, playerId, limit) {
 	return { ...rest, messages: messagesOf(threadId, limit) }
 }
 
+/** A direct message from one player to another, in their shared chat (started if they have none): what the Messages app shows. */
+export function sendDirectChat(fromId, toId, text) {
+	if (hasBlocked(fromId, toId) || hasBlocked(toId, fromId)) return { error: "They've blocked each other, so the message can't be sent." }
+	const id = threadWithExactly([fromId, toId]) ?? createThread([fromId, toId], { startedBy: fromId })
+	const message = post(id, fromId, JSON.stringify({ Type: 0, Version: 1, Data: text }))
+	markRead(id, fromId, message.chatMessageId)
+	return message
+}
+
 // Player settings this service keeps: chat privacy, and the party chat a player last opened.
 const setting = (playerId, key) => db.prepare('SELECT value FROM player_settings WHERE account_id = ? AND key = ?').get(playerId, key)?.value
 const putSetting = (playerId, key, value) =>
@@ -170,7 +180,11 @@ function partyThreadDto(thread, messages) {
 function openThread(req) {
 	const members = [...new Set([req.accountId, ...idsOf(req)])]
 	if (members.length < 2 || members.length > MAX_MEMBERS) return null
-	return threadWithExactly(members) ?? createThread(members, { startedBy: req.accountId })
+	const existing = threadWithExactly(members)
+	if (existing) return existing
+	// A new chat never includes someone who has blocked the starter, or whom the starter blocked.
+	if (members.some((id) => id !== req.accountId && (hasBlocked(id, req.accountId) || hasBlocked(req.accountId, id)))) return null
+	return createThread(members, { startedBy: req.accountId })
 }
 
 // ---- routes ----

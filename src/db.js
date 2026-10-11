@@ -592,6 +592,31 @@ const MIGRATIONS = [
 	UPDATE panel_logins SET role = 'CoOwner' WHERE username = 'fedora' COLLATE NOCASE;
 	DELETE FROM panel_sessions WHERE username = 'fedora' COLLATE NOCASE;
 	`,
+	`
+	-- Reports become cases the panel works through: open until someone closes one with an outcome.
+	ALTER TABLE reports ADD COLUMN chat_message_id INTEGER;
+	ALTER TABLE reports ADD COLUMN room_instance_type TEXT;
+	ALTER TABLE reports ADD COLUMN status TEXT NOT NULL DEFAULT 'open';
+	ALTER TABLE reports ADD COLUMN outcome TEXT;
+	ALTER TABLE reports ADD COLUMN notes TEXT;
+	ALTER TABLE reports ADD COLUMN handled_by TEXT;
+	ALTER TABLE reports ADD COLUMN handled_at TEXT;
+	CREATE INDEX reports_status ON reports(status, id);
+	`,
+	`
+	-- Bans carry a reason the player is told, and can run out (banned_until; NULL = for good).
+	ALTER TABLE accounts ADD COLUMN ban_reason TEXT;
+	ALTER TABLE accounts ADD COLUMN banned_until TEXT;
+	`,
+	`
+	-- The built-in rooms came seeded with account 2 (whoever played first) as a co-owner of every one,
+	-- which let that player save over them. Those seeded roles (never changed by anyone) go; a role
+	-- someone handed out since stays.
+	UPDATE rooms SET data = json_set(data, '$.Roles', (
+		SELECT json_group_array(json(value)) FROM json_each(rooms.data, '$.Roles')
+		WHERE NOT (json_extract(value, '$.AccountId') = 2 AND json_extract(value, '$.Role') = 30 AND json_extract(value, '$.LastChangedByAccountId') IS NULL)
+	)) WHERE id < 1000 AND json_type(data, '$.Roles') = 'array';
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
@@ -642,6 +667,8 @@ const DEFAULTS = {
 	maintenanceAt: '',
 	maintenanceMessage: '',
 	maintenanceActive: false,
+	// The dorm's community board, as the panel's Board page sets it (null: the built-in one).
+	communityBoard: null,
 }
 
 export function getSetting(key) {

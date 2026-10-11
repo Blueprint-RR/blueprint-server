@@ -5,8 +5,9 @@
 // Shapes follow RecFlare's playersettings, storage and cdn workers (MIT, djdevin).
 import { randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, normalize, sep } from 'node:path'
+import { dirname, extname, join, normalize, sep } from 'node:path'
 import { Router } from 'express'
+import { BOARD_DIR } from '../board.js'
 import { DATA_DIR, ROOT, staticJson } from '../config.js'
 import { db } from '../db.js'
 import { field, multipart, requireAccount } from './common.js'
@@ -102,7 +103,7 @@ const tips = staticJson('loading-screen-tip-data.json')
 const CONFIG_DIR = join(ROOT, 'static', 'cdn-config')
 
 /** Streams a stored file, honouring a single Range: the client downloads big files in pieces. */
-function sendFile(req, res, path, type = 'application/octet-stream') {
+export function sendFile(req, res, path, type = 'application/octet-stream') {
 	if (!existsSync(path) || !statSync(path).isFile()) return res.status(404).end()
 	const size = statSync(path).size
 	res.setHeader('Content-Type', type)
@@ -135,6 +136,15 @@ cdn.get('/config/:name', (req, res) => {
 	if (existsSync(json)) return sendFile(req, res, json, 'application/json')
 	sendFile(req, res, join(CONFIG_DIR, name))
 })
+// The community board's videos (and photos), wherever the game looks for them.
+const VIDEO_TYPES = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.jpg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp' }
+cdn.get(['/video/*', '/videos/*', '/board/*'], (req, res) => {
+	const name = decodeURIComponent(req.params[0]).replace(/^board\//, '')
+	const path = normalize(join(BOARD_DIR, name))
+	if (!path.startsWith(BOARD_DIR + sep)) return res.status(404).end()
+	sendFile(req, res, path, VIDEO_TYPES[extname(path).toLowerCase()])
+})
+
 for (const folder of ['sigs', 'room', 'invention', 'data', 'avatar']) {
 	cdn.get('/' + folder + '/*', (req, res) => {
 		const path = storedPath(folder, decodeURIComponent(req.params[0]))

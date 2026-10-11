@@ -5,6 +5,7 @@ import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
 import { Router } from 'express'
 import { DATA_DIR, ROOT } from '../config.js'
+import { sendFile } from './files.js'
 
 export const img = Router()
 
@@ -13,13 +14,24 @@ mkdirSync(IMAGE_DIR, { recursive: true })
 
 const DEFAULT_IMAGE = join(ROOT, 'static', 'DefaultProfileImage.jpg')
 const TYPES = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp' }
+// The community board's videos load by name like its photos; players seek through them, so ranges are honoured.
+const VIDEO_TYPES = { '.mp4': 'video/mp4', '.webm': 'video/webm' }
 
-/** The file for an image name, or null if the name is not one we would ever store. */
+// The built-in rooms' photos (RecFlare's, MIT), used for their pictures on the watch, the room lists and
+// their load screens. A few rooms share a picture with another.
+const ROOM_IMAGE_DIR = join(ROOT, 'static', 'room-images')
+const ROOM_IMAGE_ALIASES = { 'LaserTagCyberJunk.jpg': 'CyberJunkCity.jpg', 'PaintballVR.jpg': 'Paintball.jpg', 'Registration.jpg': 'Orientation.jpg', 'PerfomanceHall.jpg': 'PerformanceHall.jpg' }
+
+function fileIn(dir, name) {
+	const path = normalize(join(dir, name))
+	if (!path.startsWith(dir + sep)) return null // no climbing out of the folder
+	return existsSync(path) && statSync(path).isFile() ? path : null
+}
+
+/** The file for an image name: an uploaded one, else a built-in room photo; null if there's neither. */
 function stored(name) {
 	if (!name || name.includes('\0') || name.length > 200) return null
-	const path = normalize(join(IMAGE_DIR, name))
-	if (!path.startsWith(IMAGE_DIR + sep)) return null // no climbing out of the image folder
-	return existsSync(path) && statSync(path).isFile() ? path : null
+	return fileIn(IMAGE_DIR, name) ?? fileIn(ROOM_IMAGE_DIR, ROOM_IMAGE_ALIASES[name] ?? name)
 }
 
 // The client wants a Content-Signature header whenever it asks with ?sig=p1. It reads the header but
@@ -48,6 +60,11 @@ img.get('/*', (req, res) => {
 		name = decodeURIComponent(req.path.slice(1))
 	} catch {
 		name = ''
+	}
+	const video = VIDEO_TYPES[extname(name).toLowerCase()]
+	if (video) {
+		const path = stored(name)
+		return path ? sendFile(req, res, path, video) : res.status(404).end()
 	}
 	const file = stored(name) ?? DEFAULT_IMAGE
 	res.setHeader('Content-Type', TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream')

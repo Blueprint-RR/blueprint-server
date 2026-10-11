@@ -64,7 +64,7 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '10mb' }))
 app.use(express.urlencoded({ extended: true, limit: '10mb' }))
 app.use(express.text({ type: ['text/*'], limit: '2mb' }))
-app.use(express.raw({ type: ['image/*', 'application/octet-stream', 'multipart/*'], limit: '50mb' }))
+app.use(express.raw({ type: ['image/*', 'video/*', 'application/octet-stream', 'multipart/*'], limit: '200mb' }))
 
 // ---- the admin panel ----
 app.use('/admin/api', adminApi)

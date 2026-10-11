@@ -7,14 +7,14 @@ import { createHash, randomBytes } from 'node:crypto'
 import { Router } from 'express'
 import { audit } from '../audit.js'
 import {
-	accountAllowed, accountsForSteam, checkAccess, getAccount, getAccountByUsername, hasBannedAccount, hasPassword, isLinked,
+	accountAllowed, accountsForSteam, banMessage, checkAccess, getAccount, getAccountByUsername, hasBannedAccount, hasPassword, isLinked,
 	newAccountForSteam, steamIdsOf,
 	passwordMatches, setPassword, touchLogin,
 } from '../accounts.js'
 import { db, getSetting } from '../db.js'
 import { GAME_ROLES, TOKEN_SCOPE, TOKEN_TTL_SECONDS, issueAccessToken } from '../jwt.js'
 import { verifySteamTicket } from '../steam.js'
-import { baseUrl, field, requireAccount } from './common.js'
+import { baseUrl, field, optionalAccount, requireAccount } from './common.js'
 
 export const auth = Router()
 
@@ -101,12 +101,23 @@ auth.get('/cachedlogin/forplatformid/:platform/:id', (req, res) => {
 	res.json(accountsForSteam(steamId).map((account) => cachedLogin(steamId, account)))
 })
 
-// Friends resolution: many platform ids at once, flattened. Only people who already have accounts.
-auth.post('/cachedlogin/forplatformids', (req, res) => {
+// Friends resolution: the game sends its Steam friends' ids to find which of them play, and lists the
+// accounts it gets back on the People screen. Only people who already have accounts. Never the caller's
+// own account, nor another account on one of the caller's Steam ids (their alts, or Coach for whoever
+// can log in as Coach): those showed the player themselves among their friends.
+auth.post('/cachedlogin/forplatformids', optionalAccount, (req, res) => {
 	const raw = req.body?.id
 	const ids = (Array.isArray(raw) ? raw : raw != null ? [raw] : []).map(String).filter((id) => STEAM_ID.test(id))
+	const mine = req.accountId ? new Set(steamIdsOf(req.accountId)) : new Set()
+	const ownAccounts = new Set([req.accountId, ...[...mine].flatMap((steamId) => accountsForSteam(steamId).map((a) => a.id))])
 	const out = []
-	for (const steamId of ids) for (const account of accountsForSteam(steamId)) out.push(cachedLogin(steamId, account))
+	for (const steamId of new Set(ids)) {
+		if (mine.has(steamId)) continue
+		for (const account of accountsForSteam(steamId)) {
+			if (ownAccounts.has(account.id) || out.some((o) => o.accountId === account.id)) continue
+			out.push(cachedLogin(steamId, account))
+		}
+	}
 	res.json(out)
 })
 
@@ -138,7 +149,7 @@ auth.post('/connect/token', (req, res) => {
 		const access = accountAllowed(account)
 		if (!access.allowed) {
 			if (access.reason !== 'banned') deny(steamIdsOf(account.id)[0] ?? '', access.reason)
-			return refused(res, NOT_ALLOWED[access.reason])
+			return refused(res, access.reason === 'banned' ? banMessage(account) : NOT_ALLOWED[access.reason])
 		}
 		touchLogin(account.id)
 		audit('login', 'logged in with their password', { actor: account.username, accountId: account.id, data: { version, grant } })
@@ -178,7 +189,7 @@ auth.post('/connect/token', (req, res) => {
 	if (grant === 'create_account') {
 		if (hasBannedAccount(steamId)) {
 			deny(steamId, 'banned')
-			return refused(res, NOT_ALLOWED.banned)
+			return refused(res, banMessage(accountsForSteam(steamId).find((a) => a.banned)))
 		}
 		account = newAccountForSteam(steamId)
 		isNew = true
@@ -198,7 +209,7 @@ auth.post('/connect/token', (req, res) => {
 		}
 		if (account.banned) {
 			deny(steamId, 'banned')
-			return refused(res, NOT_ALLOWED.banned)
+			return refused(res, banMessage(account))
 		}
 	}
 	if (maintenanceActive() && !isStaffRole(account.role)) {

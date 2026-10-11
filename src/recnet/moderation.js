@@ -55,6 +55,15 @@ const roomName = (room) => (typeof room?.Name === 'string' ? room.Name : 'this r
 
 // ---- staff kicks ----
 
+/** Sends a player out of whatever room they're in (home to their dorm), with a message. False when they're not in one. */
+export function staffKick(playerId, message) {
+	const gameSessionId = presenceOf(playerId)?.roomInstance?.roomInstanceId
+	if (!gameSessionId) return false
+	sendToDorm(playerId)
+	notifyPlayers([playerId], MODERATION_KICK, kickFrame({ category: CATEGORY.Moderator, gameSessionId, isHostKick: false, reporterId: 1, message }))
+	return true
+}
+
 // Several players out of one instance, by the room's moderators (JSON { GameSessionId, PlayerIds }).
 // Players who aren't in that instance, the caller, and the room's own staff are skipped, not refused.
 moderation.post('/api/PlayerReporting/v1/instantKick', requireAccount, (req, res) => {
