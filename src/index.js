@@ -31,6 +31,7 @@ import { wallet } from './recnet/wallet.js'
 import { store } from './recnet/store.js'
 import { roomEcon } from './recnet/roomecon.js'
 import { progression } from './recnet/progression.js'
+import { lists } from './recnet/lists.js'
 import { images } from './recnet/images.js'
 import { moderation } from './recnet/moderation.js'
 import { match } from './recnet/match.js'
@@ -103,6 +104,7 @@ app.use('/svc/storage', storage)
 app.use('/svc/cdn', cdn)
 app.use('/svc/commerce', commerce)
 app.use('/svc/platformnotifications', platformNotifications)
+app.use('/svc/lists', lists)
 app.use('/svc/moderation', moderationService)
 
 // Nothing above answered. Say so in the log (and in the panel's list of unanswered requests): that

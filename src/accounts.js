@@ -225,6 +225,15 @@ export function placeholderAccount(id) {
 	}
 }
 
+// Who wants to hear that an account changed (the game is told live; see recnet/accounts.js).
+const changeListeners = []
+export const onAccountChanged = (fn) => changeListeners.push(fn)
+function changed(id, fields) {
+	for (const fn of changeListeners) {
+		try { fn(id, fields) } catch (err) { console.error('[accounts] change listener: ' + err.message) }
+	}
+}
+
 export function updateAccount(id, fields) {
 	const columns = {
 		username: 'username', displayName: 'display_name', bio: 'bio', profileImage: 'profile_image',
@@ -237,7 +246,10 @@ export function updateAccount(id, fields) {
 		sets.push(columns[key] + ' = ?')
 		args.push(key === 'banned' ? (value ? 1 : 0) : value)
 	}
-	if (sets.length) db.prepare('UPDATE accounts SET ' + sets.join(', ') + ' WHERE id = ?').run(...args, id)
+	if (sets.length) {
+		db.prepare('UPDATE accounts SET ' + sets.join(', ') + ' WHERE id = ?').run(...args, id)
+		changed(id, fields)
+	}
 	return getAccount(id)
 }
 
@@ -269,5 +281,6 @@ export function mergeAccountData(id, patch) {
 	const account = getAccount(id)
 	if (!account) return null
 	db.prepare('UPDATE accounts SET data = ? WHERE id = ?').run(JSON.stringify({ ...extra(account), ...patch }), id)
+	changed(id, patch)
 	return getAccount(id)
 }

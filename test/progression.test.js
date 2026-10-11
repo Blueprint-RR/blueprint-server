@@ -47,3 +47,10 @@ test('the pinned cheer badge sticks and cheers count on the cheered profile', as
 	assert.equal((await get(a, `/svc/api/api/playerReputation/v1/${a.id}`)).CheerCredit, 19)
 	assert.ok(b.notes.some((n) => n.Id === '2' && n.Msg.Type === 50))
 })
+
+test('a profile change reaches the game at once', async () => {
+	await a.call('PUT', '/svc/accounts/account/me/displayname', form({ displayName: 'Fresh Name' }), FORM)
+	await wait()
+	assert.equal(a.notes.find((n) => n.Id === 'SelfAccountUpdate')?.Msg.displayName, 'Fresh Name')
+	assert.equal(b.notes.find((n) => n.Id === 'AccountUpdate')?.Msg.displayName, 'Fresh Name')
+})

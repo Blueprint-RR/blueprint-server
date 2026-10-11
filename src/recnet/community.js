@@ -45,6 +45,8 @@ platformNotifications.get('/config/categories', (_req, res) => {
 	const categories = [{ CategoryId: 2, Importance: 0, Name: 'Friends', Description: 'Friend requests and friend activity', IsMuteable: true }]
 	res.json({ Results: categories, TotalResults: categories.length })
 })
+// Muted notification categories. Nothing stores one yet, so nobody has muted anything.
+platformNotifications.get('/preferences', requireAccount, (_req, res) => res.json({ MutedCategories: [] }))
 platformNotifications.get('/accounts/:id/receives/GameplayInvites', requireAccount, (_req, res) => res.json(true))
 
 // ---- moderation service: voice moderation settings ----

@@ -104,3 +104,11 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   - Photon needs a PUN app for realtime (a Realtime-type app was in use before) and a Voice app; chat is optional.
   - There is no offline mode: with no app ids Photon rejects the join at 0%.
   - /voice/config must be { AccountId: '', ApiKey: '' }; {} fails as "Failed to download ToxMod configuration".
+- 2026-10-11 (after first dorm load): progression.js (XP from game rewards, levels, level gifts, cheers,
+  SetSelectedCheer stored); relationships answer PlayerID (capital D); buyItem refuses as NotEnoughCredit (no more
+  negative balance on screen); profile edits push SelfAccountUpdate/AccountUpdate; room names match case-insensitively
+  (the dorm door asks for "dormroom"); /rooms/base lists only rooms tagged base; room clone/create, name/description/
+  image (Success/Value/ErrorId/Error envelope), tags, roles + invites, ownership transfer, subrooms, delete, room XP;
+  lists.js (algorithmiclists rows). Tests: progression.test.js, rooms.test.js.
+  - Open: private rooms from the watch (need a log of the attempt); externalfriendinvite/v1/getplatformreferrers
+    (no known shape); room bans still not stored.

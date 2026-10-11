@@ -9,12 +9,16 @@ import { Router } from 'express'
 import { getAccount } from '../accounts.js'
 import { GAME_ROLES } from '../jwt.js'
 import { presenceOf } from '../presence.js'
+import { allInstances } from '../presence.js'
 import {
-	ACCESSIBILITY, canManageRoom, favoritedRooms, findRoom, getInteraction, getOrCreateDorm, getPlayerData, getRoomById,
-	getRoomsByIds, listableRooms, publishSave, roomsCreatedBy, saveSubRoom, searchRooms, setInteraction, setPlayerData,
-	subRoomSaves, updateRoom, visitedRooms,
+	ACCESSIBILITY, MAX_ROOMS_PER_ACCOUNT, ROLE, answerRoomRoleInvite, baseRooms, canManageRoom, cloneRoom, cloneSubRoom, countRoomsByCreator, createSubRoom,
+	deleteRoom, deleteSubRoom, editRoom, editRoomTags, favoritedRooms, findRoom, getInteraction, getOrCreateDorm, getPlayerData, getRoomById,
+	getRoomByName, getRoomsByIds, inviteRoomRole, listableRooms, modifySubRoom, publishSave, removeRoomRole, roomNameRejection, roomRoles,
+	roomsCreatedBy, saveSubRoom, searchRooms, setInteraction, setPlayerData, setRoomRole, subRoomSave, subRoomSaves, transferRoomOwnership,
+	visitedRooms,
 } from '../rooms.js'
 import { field, idList, requireAccount } from './common.js'
+import { notifyPlayer, notifyPlayers } from './notify.js'
 
 export const rooms = Router()
 
@@ -63,8 +67,8 @@ rooms.get('/rooms/autocomplete_search', (req, res) => {
 	res.json(searchRooms(req.query.query).slice(0, take).map((r) => r.Name))
 })
 rooms.get('/rooms/curated_playlists', (_req, res) => res.json([]))
-rooms.get('/rooms/carousel/rising', (req, res) => res.json(paged(req, listableRooms(), 100)))
-rooms.get('/rooms/base', (req, res) => res.json(page(req, listableRooms())))
+rooms.get(['/rooms/carousel/rising', '/rooms/carousel/foryou'], (req, res) => res.json(paged(req, listableRooms(), 100)))
+rooms.get('/rooms/base', (req, res) => res.json(page(req, baseRooms())))
 rooms.get('/rooms/recommendations', (req, res) => res.json(page(req, listableRooms())))
 rooms.get('/featuredrooms/current', requireAccount, (_req, res) => {
 	res.json({
@@ -120,7 +124,11 @@ rooms.put('/rooms/:roomId/playerdata/me', requireAccount, (req, res) => {
 	res.json({ Data: setPlayerData(req.accountId, roomId, field(req, 'data')) })
 })
 
-rooms.get('/rooms/:roomId/experience', (_req, res) => res.json({ Enabled: false, DailyLimit: 0 }))
+rooms.get('/rooms/:roomId/experience', (req, res) => {
+	const room = getRoomById(Number(req.params.roomId))
+	if (!room) return res.status(404).end()
+	res.json({ Enabled: room.progressionEnabled === true, DailyLimit: Number(room.progressionDailyLimit) || 0 })
+})
 rooms.get('/rooms/:roomId/experience/player', (_req, res) => res.json([]))
 rooms.get('/rooms/:roomId/similar', (_req, res) => res.json([]))
 rooms.get('/rooms/:roomId/bans', requireAccount, (_req, res) => res.json([]))
@@ -156,8 +164,10 @@ rooms.post('/rooms/:roomId/subrooms/:subRoomId/publish_save', requireAccount, (r
 	res.json({ success: true, error: '', value: room })
 })
 
+// Owners, staff, and anyone standing in the room.
+const isStaff = (accountId) => (GAME_ROLES[getAccount(accountId)?.role] ?? []).some((r) => r === 'developer' || r === 'moderator')
 const canReadSaves = (req, room) =>
-	room.CreatorAccountId === req.accountId || presenceOf(req.accountId)?.roomInstance?.roomId === room.RoomId
+	canManageRoom(room, req.accountId) || isStaff(req.accountId) || presenceOf(req.accountId)?.roomInstance?.roomId === room.RoomId
 
 rooms.get(['/rooms/:roomId/subrooms/:subRoomId/saves', '/rooms/:roomId/subrooms/:subRoomId/saves/no_unity_assets'], requireAccount, (req, res) => {
 	const room = getRoomById(Number(req.params.roomId))
@@ -169,21 +179,296 @@ rooms.get(['/rooms/:roomId/subrooms/:subRoomId/saves', '/rooms/:roomId/subrooms/
 
 // ---- the owner's edits ----
 
-const editable = { description: 'Description', name: 'Name', warning: 'CustomWarning', image: 'ImageName' }
-for (const [path, key] of Object.entries(editable)) {
+/** Tells the player (and anyone else named) what the room looks like now. */
+const pushRoom = (room, ...ids) => notifyPlayers([...new Set(ids)], 'RoomUpdate', room)
+/** The same, to everyone standing in the room too. */
+function pushRoomToRoom(room, ...ids) {
+	const inRoom = allInstances().filter((i) => i.roomId === room.RoomId).flatMap((i) => i.players)
+	pushRoom(room, ...inRoom, ...ids)
+}
+const envelope = (res, value, error = '') => res.json({ success: error === '', error, value })
+const result = (res, fields) => res.json({ Success: fields.Success, Value: fields.Value ?? null, ErrorId: fields.ErrorId ?? null, Error: fields.Error ?? null })
+const valueResult = (res, value, error = null) => res.json({ Value: value, Success: error === null, Error: error, error_id: null })
+const NO_ROOM = { Success: false, ErrorId: 'Rooms.DoesntExist', Error: 'This room does not exist!' }
+const NOT_OWNER = { Success: false, ErrorId: 'Rooms.NotOwner', Error: 'You are not the owner of this room!' }
+const roomOf = (req) => getRoomById(Number(req.params.roomId))
+const intOf = (v) => (/^-?\d+$/.test(String(v ?? '').trim()) ? Number(v) : NaN)
+
+// "Create room": the game clones one of the base rooms under a new name.
+rooms.post('/rooms/:roomId/clone', requireAccount, (req, res) => {
+	const name = (field(req, 'name') || String(req.query.name ?? '')).trim()
+	if (!name) return envelope(res, null, 'You must enter a name for your room.')
+	const bad = roomNameRejection(name, 'room name')
+	if (bad) return envelope(res, null, bad)
+	if (getRoomByName(name)) return envelope(res, null, 'A room with that name already exists!')
+	if (countRoomsByCreator(req.accountId) >= MAX_ROOMS_PER_ACCOUNT) return envelope(res, null, `You can only have ${MAX_ROOMS_PER_ACCOUNT} rooms.`)
+	const room = cloneRoom(Number(req.params.roomId), name, req.accountId)
+	if (!room) return envelope(res, null, "You can't clone this room!")
+	envelope(res, room)
+})
+
+// Name, description and picture: only the room's creator, answered { Success, Value, ErrorId, Error }.
+function creatorEdit(path, read) {
 	rooms.put('/rooms/:roomId/' + path, requireAccount, (req, res) => {
-		const room = managed(req, res)
-		if (!room) return
-		const value = field(req, key) || field(req, key.toLowerCase()) || field(req, 'value')
-		res.json({ success: true, error: '', value: updateRoom(room.RoomId, { [key]: value }) })
+		const room = roomOf(req)
+		if (!room) return result(res, NO_ROOM)
+		if (room.CreatorAccountId !== req.accountId) return result(res, NOT_OWNER)
+		const patch = read(req, room, res)
+		if (!patch) return
+		pushRoom(editRoom(room.RoomId, (r) => Object.assign(r, patch)), req.accountId)
+		result(res, { Success: true })
 	})
 }
-rooms.put('/rooms/:roomId/accessibility', requireAccount, (req, res) => {
-	const room = managed(req, res)
-	if (!room) return
-	const accessibility = Number(field(req, 'accessibility') || field(req, 'Accessibility'))
-	if (!Number.isInteger(accessibility)) return res.json({ success: false, error: 'Bad accessibility.', value: null })
-	res.json({ success: true, error: '', value: updateRoom(room.RoomId, { Accessibility: accessibility }) })
+creatorEdit('description', (req) => ({ Description: field(req, 'description') }))
+creatorEdit('name', (req, room, res) => {
+	const name = field(req, 'name').trim()
+	if (!name) return void result(res, { Success: false, ErrorId: 'Rooms.InvalidName', Error: 'You must enter a name for your room!' })
+	const bad = roomNameRejection(name, 'room name')
+	if (bad) return void result(res, { Success: false, ErrorId: 'Rooms.InvalidName', Error: bad })
+	const taken = getRoomByName(name)
+	if (taken && taken.RoomId !== room.RoomId) return void result(res, { Success: false, ErrorId: 'Rooms.AlreadyExists', Error: 'A room with that name already exists!' })
+	return { Name: name }
+})
+creatorEdit('image', (req, _room, res) => {
+	const imageName = field(req, 'imageName').trim()
+	if (!imageName) return void result(res, { Success: false, ErrorId: 'Rooms.InvalidImage', Error: 'You must provide an image!' })
+	return { ImageName: imageName }
+})
+
+// Settings any owner or co-owner may change, answered { success, error, value: room }.
+function ownerEdit(path, read) {
+	rooms.put('/rooms/:roomId/' + path, requireAccount, (req, res) => {
+		const room = roomOf(req)
+		if (!room) return envelope(res, null, 'This room does not exist!')
+		if (!canManageRoom(room, req.accountId)) return res.status(403).end()
+		const patch = read(req, res)
+		if (!patch) return
+		const updated = editRoom(room.RoomId, (r) => Object.assign(r, patch))
+		pushRoom(updated, req.accountId)
+		envelope(res, updated)
+	})
+}
+ownerEdit('warning', (req, res) => {
+	const warningMask = intOf(field(req, 'warningMask'))
+	if (Number.isNaN(warningMask)) return void envelope(res, null, 'You must provide a valid warning mask!')
+	const patch = { WarningMask: warningMask }
+	if (req.body && typeof req.body.customWarning === 'string') patch.CustomWarning = req.body.customWarning
+	return patch
+})
+ownerEdit('accessibility', (req, res) => {
+	const accessibility = intOf(field(req, 'accessibility'))
+	if (Number.isNaN(accessibility)) return void envelope(res, null, 'You must provide a valid accessibility!')
+	return { Accessibility: accessibility }
+})
+ownerEdit('cloning', (req, res) => {
+	const raw = field(req, 'cloningAllowed')
+	if (!raw) return void envelope(res, null, 'You must provide cloningAllowed.')
+	return { CloningAllowed: raw.toLowerCase() === 'true' }
+})
+const RESTRICTION_FIELDS = {
+	supportsscreens: 'SupportsScreens', supportswalkvr: 'SupportsWalkVR', supportsteleportvr: 'SupportsTeleportVR', supportsvrlow: 'SupportsVRLow',
+	supportsquest2: 'SupportsQuest2', supportsmobile: 'SupportsMobile', supportsjuniors: 'SupportsJuniors',
+}
+ownerEdit('restrictions', (req) => {
+	const patch = {}
+	for (const [key, value] of Object.entries(req.body ?? {})) {
+		const name = RESTRICTION_FIELDS[key.toLowerCase()]
+		if (name && typeof value === 'string') patch[name] = value.toLowerCase() === 'true'
+	}
+	return patch
+})
+ownerEdit('loadscreen', (req, res) => {
+	const imageName = field(req, 'imageName').trim()
+	if (!imageName) return void envelope(res, null, 'You must provide an image!')
+	return { LoadScreens: [{ ImageName: imageName, Title: field(req, 'title'), Subtitle: field(req, 'subtitle') }] }
+})
+
+rooms.put('/rooms/:roomId/max_player_calculation_mode', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return valueResult(res, null, 'This room does not exist!')
+	if (!canManageRoom(room, req.accountId)) return valueResult(res, null, 'You are not the owner of this room!')
+	const raw = field(req, 'maxPlayerCalculationMode').trim()
+	const mode = { allsubrooms: 0, onlyentrysubrooms: 1 }[raw.toLowerCase()] ?? (raw === '0' || raw === '1' ? Number(raw) : undefined)
+	if (mode === undefined) return valueResult(res, null, 'You must provide a valid maxPlayerCalculationMode!')
+	const updated = editRoom(room.RoomId, (r) => { r.MaxPlayerCalculationMode = mode })
+	pushRoom(updated, req.accountId)
+	valueResult(res, updated)
+})
+
+rooms.put('/rooms/:roomId/tags', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return envelope(res, null, 'This room does not exist!')
+	if (!canManageRoom(room, req.accountId)) return res.status(403).end()
+	const values = (name) => [req.body?.[name] ?? []].flat().filter((v) => typeof v === 'string').map((v) => v.trim()).filter(Boolean)
+	const tags = values('tag')
+	const autoTags = values('autoTag')
+	const primaryGenre = values('primaryGenreTag')[0]
+	if (!tags.length && !autoTags.length && primaryGenre === undefined) return envelope(res, null, 'You must provide a tag!')
+	const updated = editRoomTags(room.RoomId, { toggle: tags.length === 1 ? tags[0] : undefined, autoTags, primaryGenre })
+	pushRoom(updated, req.accountId)
+	envelope(res, updated)
+})
+
+// Room XP: whether finishing things in the room pays XP, and how much a day.
+rooms.post('/rooms/:roomId/experience', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	const answer = (error = null) => res.json({ Success: error === null, Error: error, error_id: null })
+	if (!room) return answer('This room does not exist!')
+	if (!canManageRoom(room, req.accountId)) return res.status(403).end()
+	editRoom(room.RoomId, (r) => {
+		r.progressionEnabled = field(req, 'enabled').toLowerCase() === 'true'
+		r.progressionDailyLimit = intOf(field(req, 'dailyLimit')) || 0
+	})
+	answer()
+})
+
+rooms.delete('/rooms/:roomId', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return result(res, NO_ROOM)
+	if (room.CreatorAccountId !== req.accountId || room.IsDorm) return result(res, NOT_OWNER)
+	deleteRoom(room.RoomId)
+	result(res, { Success: true })
+})
+
+// ---- roles: hosts, moderators and co-owners ----
+
+rooms.get('/rooms/:roomId/roles', (req, res) => {
+	const room = roomOf(req)
+	res.json(room ? roomRoles(room) : [])
+})
+
+rooms.put('/rooms/:roomId/roles/:accountId', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return envelope(res, null, 'This room does not exist!')
+	const target = Number(req.params.accountId)
+	const raw = field(req, 'role').trim()
+	const role = raw === '' ? ROLE.None : intOf(raw)
+	if (Number.isNaN(role)) return envelope(res, null, 'You must provide a valid role!')
+	if (target === req.accountId) {
+		// answering an invite to this room
+		if (raw === '') return envelope(res, null, 'You must provide a valid role!')
+		const answered = answerRoomRoleInvite(room.RoomId, req.accountId, role)
+		if (!answered) return envelope(res, null, 'You have no such invite to this room!')
+		pushRoomToRoom(answered)
+		return envelope(res, answered)
+	}
+	if (!canManageRoom(room, req.accountId)) return res.status(403).end()
+	if (role === ROLE.None) {
+		const removed = removeRoomRole(room.RoomId, target, req.accountId)
+		if (!removed) return envelope(res, null, 'You cannot remove that role!')
+		pushRoomToRoom(removed, target)
+		return envelope(res, removed)
+	}
+	const updated = setRoomRole(room.RoomId, target, role, req.accountId)
+	if (!updated) return envelope(res, null, 'Co-ownership must be invited, not granted!')
+	pushRoomToRoom(updated, target)
+	envelope(res, updated)
+})
+
+const ROLE_INVITE_MESSAGE = 70
+rooms.put('/rooms/:roomId/roles/:accountId/invite', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room || room.CreatorAccountId !== req.accountId) return res.status(403).end()
+	const role = intOf(field(req, 'role'))
+	if (Number.isNaN(role)) return res.status(400).end()
+	const target = Number(req.params.accountId)
+	inviteRoomRole(room.RoomId, target, role, req.accountId)
+	notifyPlayer(target, 2, { FromPlayerId: req.accountId, ToPlayerId: target, SentTime: new Date().toISOString(), Type: ROLE_INVITE_MESSAGE, Data: String(role), RoomId: room.RoomId })
+	res.json({ success: true })
+})
+
+rooms.put('/rooms/:roomId/creator', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return envelope(res, null, 'This room does not exist!')
+	if (room.CreatorAccountId !== req.accountId) return res.status(403).end()
+	const to = intOf(field(req, 'accountId'))
+	if (Number.isNaN(to)) return envelope(res, null, 'You must provide an account!')
+	if (to === req.accountId) return envelope(res, null, 'You already own this room!')
+	if (!getAccount(to)) return envelope(res, null, 'That player does not exist!')
+	const updated = transferRoomOwnership(room.RoomId, req.accountId, to)
+	if (!updated) return envelope(res, null, 'A dorm cannot be given away!')
+	pushRoomToRoom(updated, req.accountId, to)
+	envelope(res, updated)
+})
+
+// ---- subrooms ----
+
+rooms.post('/rooms/:roomId/subrooms', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return envelope(res, null, 'This room does not exist!')
+	if (room.CreatorAccountId !== req.accountId) return envelope(res, null, 'You are not the owner of this room!')
+	const name = field(req, 'name').trim()
+	if (!name) return envelope(res, null, 'You must enter a name for your subroom!')
+	const bad = roomNameRejection(name, 'subroom name')
+	if (bad) return envelope(res, null, bad)
+	const updated = createSubRoom(room.RoomId, req.accountId, name)
+	pushRoom(updated, req.accountId)
+	envelope(res, updated)
+})
+
+rooms.delete('/rooms/:roomId/subrooms/:subRoomId', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return envelope(res, null, 'This room does not exist!')
+	if (room.CreatorAccountId !== req.accountId) return envelope(res, null, 'You are not the owner of this room!')
+	const done = deleteSubRoom(room.RoomId, Number(req.params.subRoomId))
+	if (done === 'last_subroom') return envelope(res, null, "You can't delete a room's only subroom!")
+	if (done === 'not_found' || !done) return envelope(res, null, 'This subroom does not exist!')
+	pushRoom(done, req.accountId)
+	envelope(res, done)
+})
+
+rooms.post('/rooms/:roomId/subrooms/:subRoomId/clone', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return envelope(res, null, 'This room does not exist!')
+	if (room.CreatorAccountId !== req.accountId) return envelope(res, null, 'You are not the owner of this room!')
+	const updated = cloneSubRoom(room.RoomId, Number(req.params.subRoomId), req.accountId)
+	if (!updated) return envelope(res, null, 'This subroom does not exist!')
+	pushRoom(updated, req.accountId)
+	envelope(res, updated)
+})
+
+const subAccessibility = (raw) => {
+	const n = intOf(raw)
+	return [ACCESSIBILITY.Private, ACCESSIBILITY.Public, ACCESSIBILITY.Unlisted].includes(n) ? n : undefined
+}
+
+rooms.put('/rooms/:roomId/subrooms/:subRoomId/modify', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	const subRoomId = Number(req.params.subRoomId)
+	if (!room) return result(res, NO_ROOM)
+	if (room.CreatorAccountId !== req.accountId) return result(res, NOT_OWNER)
+	if (!room.SubRooms.some((s) => s.SubRoomId === subRoomId)) return result(res, { ...NO_ROOM, Error: 'This subroom does not exist!' })
+	const name = field(req, 'name').trim()
+	if (!name) return result(res, { Success: false, ErrorId: 'Rooms.InvalidName', Error: 'You must enter a name for your room!' })
+	const bad = roomNameRejection(name, 'subroom name')
+	if (bad) return result(res, { Success: false, ErrorId: 'Rooms.InvalidName', Error: bad })
+	const maxPlayers = intOf(field(req, 'maxPlayers'))
+	const updated = modifySubRoom(room.RoomId, subRoomId, {
+		name, accessibility: subAccessibility(field(req, 'accessibility')), maxPlayers: maxPlayers > 0 ? maxPlayers : undefined,
+	})
+	pushRoom(updated, req.accountId)
+	result(res, { Success: true })
+})
+
+rooms.put('/rooms/:roomId/subrooms/:subRoomId/accessibility', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	const subRoomId = Number(req.params.subRoomId)
+	if (!room) return envelope(res, null, 'This room does not exist!')
+	if (room.CreatorAccountId !== req.accountId) return envelope(res, null, 'You are not the owner of this room!')
+	const accessibility = subAccessibility(field(req, 'accessibility'))
+	if (accessibility === undefined) return envelope(res, null, 'You must provide a valid accessibility!')
+	const updated = modifySubRoom(room.RoomId, subRoomId, { accessibility })
+	if (!updated) return envelope(res, null, 'This subroom does not exist!')
+	pushRoom(updated, req.accountId)
+	envelope(res, updated)
+})
+
+rooms.get('/rooms/:roomId/subrooms/:subRoomId/saves/:saveId(\\d+)', requireAccount, (req, res) => {
+	const room = roomOf(req)
+	if (!room) return res.status(404).end()
+	if (!canReadSaves(req, room)) return res.status(403).end()
+	const save = subRoomSave(Number(req.params.subRoomId), Number(req.params.saveId))
+	return save ? res.json(save) : res.status(404).end()
 })
 
 // ---- what the client asks before spawning into a room ----

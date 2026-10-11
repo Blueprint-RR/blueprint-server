@@ -48,7 +48,8 @@ function hydrate(row) {
 }
 
 export const getRoomById = (id) => hydrate(db.prepare('SELECT * FROM rooms WHERE id = ?').get(id))
-export const getRoomByName = (name) => hydrate(db.prepare('SELECT * FROM rooms WHERE name = ?').get(String(name).replace(/^[\^@]/, '')))
+// Names match whatever their case: the Rec Center's dorm door asks for "dormroom", the room is "DormRoom".
+export const getRoomByName = (name) => hydrate(db.prepare('SELECT * FROM rooms WHERE name = ? COLLATE NOCASE ORDER BY id LIMIT 1').get(String(name).replace(/^[\^@]/, '')))
 
 /** By id when the key is a number, otherwise by name. */
 export function findRoom(key) {
@@ -61,6 +62,12 @@ export function getRoomsByIds(ids) {
 }
 
 /** Rooms that show in browse lists: published, not dorms, not flagged out of lists. */
+/** The template rooms "create room" offers: the ones tagged base, in id order. */
+export function baseRooms() {
+	return db.prepare('SELECT * FROM rooms WHERE is_dorm = 0 ORDER BY id').all().map(hydrate)
+		.filter((room) => room.Tags.some((t) => String(t.Tag).toLowerCase() === 'base'))
+}
+
 export function listableRooms() {
 	return db
 		.prepare('SELECT * FROM rooms WHERE is_dorm = 0 ORDER BY visits DESC, id')
@@ -294,4 +301,230 @@ export function setPlayerData(accountId, roomId, data) {
 	db.prepare('INSERT INTO room_player_data (account_id, room_id, data) VALUES (?, ?, ?) ON CONFLICT(account_id, room_id) DO UPDATE SET data = excluded.data')
 		.run(accountId, roomId, data)
 	return data
+}
+
+// ---- making, cloning and deleting rooms (from RecFlare's rooms-db, MIT, djdevin) ----
+
+export const MAX_ROOM_NAME_LENGTH = 32
+export const MAX_ROOMS_PER_ACCOUNT = 10
+const TAG_TYPE = { user: 0, auto: 1 }
+const DEFAULT_SUBROOM_SCENE = '76d98498-60a1-430c-ab76-b54a29b7a163'
+
+/** Why a room or subroom name can't be used, or null. */
+export function roomNameRejection(value, label) {
+	if (value.length > MAX_ROOM_NAME_LENGTH) return `Your ${label} can be at most ${MAX_ROOM_NAME_LENGTH} characters.`
+	if (!/^[A-Za-z0-9_]+$/.test(value)) return `Your ${label} can only contain letters, numbers and underscores.`
+	return null
+}
+
+export const countRoomsByCreator = (accountId) =>
+	db.prepare('SELECT COUNT(*) AS n FROM rooms WHERE creator_id = ? AND is_dorm = 0').get(accountId).n
+
+/** A copy of a subroom for a room, with its own id and a copy of its published save. */
+function copySubRoom(roomId, sub, accountId) {
+	const subRoomId = nextSubRoomId()
+	const copy = { ...sub, SubRoomId: subRoomId, RoomId: roomId, CreatorAccountId: accountId, CurrentSave: null, StagedSubRoomDataSaveId: null }
+	if (sub.CurrentSave && typeof sub.CurrentSave === 'object') {
+		const createdAt = now()
+		const id = Number(db.prepare('INSERT INTO subroom_saves (room_id, sub_room_id, data, created_at) VALUES (?, ?, ?, ?)')
+			.run(roomId, subRoomId, '{}', createdAt).lastInsertRowid)
+		const save = { ...sub.CurrentSave, SubRoomDataSaveId: id, SubRoomId: subRoomId }
+		db.prepare('UPDATE subroom_saves SET data = ? WHERE id = ?').run(JSON.stringify(save), id)
+		copy.CurrentSave = save
+	}
+	return copy
+}
+
+/**
+ * A new private room, owned by accountId, copied from another (the game's "create room" clones one of
+ * the base rooms). Null when the source doesn't exist or doesn't allow cloning.
+ */
+export function cloneRoom(sourceRoomId, name, accountId) {
+	const source = getRoomById(sourceRoomId)
+	if (!source || source.CloningAllowed === false) return null
+	return transaction(() => {
+		const roomId = nextId('lastRoomId', FIRST_PLAYER_ROOM_ID, 'SELECT MAX(id) AS id FROM rooms')
+		const room = {
+			...source,
+			RoomId: roomId,
+			Name: name,
+			Description: source.Description ?? '',
+			CreatorAccountId: accountId,
+			IsDorm: false,
+			Tags: (source.Tags ?? []).filter((t) => t.Type === TAG_TYPE.auto).map((t) => ({ Tag: t.Tag, Type: TAG_TYPE.auto })),
+			IsRRO: false,
+			IsDeveloperOwned: false,
+			CloningAllowed: false,
+			Accessibility: ACCESSIBILITY.Private,
+			Roles: [{ AccountId: accountId, Role: ROLE.Creator, LastChangedByAccountId: null, InvitedRole: ROLE.None }],
+			Stats: { ...ZERO_STATS },
+			CreatedAt: now(),
+		}
+		room.SubRooms = (source.SubRooms ?? []).map((sub) => copySubRoom(roomId, sub, accountId))
+		db.prepare('INSERT INTO rooms (id, name, creator_id, is_dorm, data, created_at) VALUES (?, ?, ?, 0, ?, ?)')
+			.run(roomId, name, accountId, JSON.stringify({ ...room, Stats: undefined }), room.CreatedAt)
+		return getRoomById(roomId)
+	})
+}
+
+/** Removes a room and everything kept for it. */
+export function deleteRoom(roomId) {
+	transaction(() => {
+		for (const table of ['subroom_saves', 'room_interactions', 'room_player_data']) db.prepare(`DELETE FROM ${table} WHERE room_id = ?`).run(roomId)
+		db.prepare('DELETE FROM rooms WHERE id = ?').run(roomId)
+	})
+}
+
+/** Saves the room after fn changes its stored record. Returns the room as the game reads it, or null. */
+export function editRoom(roomId, fn) {
+	return transaction(() => {
+		const raw = db.prepare('SELECT data FROM rooms WHERE id = ?').get(roomId)
+		if (!raw) return null
+		const room = JSON.parse(raw.data)
+		if (fn(room) === false) return null
+		if (room.CreatorAccountId !== undefined) db.prepare('UPDATE rooms SET creator_id = ? WHERE id = ?').run(room.CreatorAccountId, roomId)
+		writeRoom(room)
+		return getRoomById(roomId)
+	})
+}
+
+export function createSubRoom(roomId, accountId, name) {
+	return editRoom(roomId, (room) => {
+		const scene = room.SubRooms?.[0]?.UnitySceneId ?? DEFAULT_SUBROOM_SCENE
+		room.SubRooms = [...(room.SubRooms ?? []), {
+			SubRoomId: nextSubRoomId(), RoomId: roomId, Name: name, CreatorAccountId: accountId, UnitySceneId: scene, MaxPlayers: 4,
+			Accessibility: ACCESSIBILITY.Unlisted, IsSandbox: true, LastModeratedSaveModerationState: 0, ShouldAutoStageSaves: true,
+			CurrentSave: null, StagedSubRoomDataSaveId: null,
+		}]
+	})
+}
+
+export function cloneSubRoom(roomId, subRoomId, accountId) {
+	return editRoom(roomId, (room) => {
+		const sub = (room.SubRooms ?? []).find((s) => s.SubRoomId === subRoomId)
+		if (!sub) return false
+		room.SubRooms.push(copySubRoom(roomId, sub, accountId))
+	})
+}
+
+/** 'not_found' or 'last_subroom' when it can't, otherwise the room. */
+export function deleteSubRoom(roomId, subRoomId) {
+	const room = getRoomById(roomId)
+	if (!room?.SubRooms.some((s) => s.SubRoomId === subRoomId)) return 'not_found'
+	if (room.SubRooms.length <= 1) return 'last_subroom'
+	db.prepare('DELETE FROM subroom_saves WHERE sub_room_id = ?').run(subRoomId)
+	return editRoom(roomId, (r) => { r.SubRooms = r.SubRooms.filter((s) => s.SubRoomId !== subRoomId) })
+}
+
+export function modifySubRoom(roomId, subRoomId, { name, accessibility, maxPlayers }) {
+	return editRoom(roomId, (room) => {
+		const sub = (room.SubRooms ?? []).find((s) => s.SubRoomId === subRoomId)
+		if (!sub) return false
+		if (name !== undefined) sub.Name = name
+		if (accessibility !== undefined) sub.Accessibility = accessibility
+		if (maxPlayers !== undefined) sub.MaxPlayers = maxPlayers
+	})
+}
+
+export const subRoomSave = (subRoomId, saveId) => {
+	const row = db.prepare('SELECT data FROM subroom_saves WHERE id = ? AND sub_room_id = ?').get(saveId, subRoomId)
+	return row ? JSON.parse(row.data) : null
+}
+
+// ---- roles ----
+
+export const roomRoles = (room) => (room.Roles ?? []).map((r) => ({
+	AccountId: Number(r.AccountId ?? 0), Role: Number(r.Role ?? ROLE.None), LastChangedByAccountId: r.LastChangedByAccountId ?? null, InvitedRole: Number(r.InvitedRole ?? ROLE.None),
+}))
+
+function upsertRole(roles, accountId, patch) {
+	const existing = roles.find((r) => r.AccountId === accountId)
+	if (existing) Object.assign(existing, patch)
+	else roles.push({ AccountId: accountId, Role: ROLE.None, LastChangedByAccountId: null, InvitedRole: ROLE.None, ...patch })
+}
+
+/** Grants a helper role (host, moderator). Co-ownership must be invited instead: null. */
+export function setRoomRole(roomId, targetId, role, byId) {
+	if (role >= ROLE.CoOwner) return null
+	return editRoom(roomId, (room) => {
+		const roles = roomRoles(room)
+		upsertRole(roles, targetId, { Role: role, LastChangedByAccountId: byId })
+		room.Roles = roles
+	})
+}
+
+/** Takes someone's role away. Never the creator's, and only the creator removes a co-owner. */
+export function removeRoomRole(roomId, targetId, byId) {
+	const room = getRoomById(roomId)
+	if (!room || room.CreatorAccountId === targetId) return null
+	const entry = roomRoles(room).find((r) => r.AccountId === targetId)
+	if (entry?.Role === ROLE.Creator) return null
+	if (entry?.Role === ROLE.CoOwner && room.CreatorAccountId !== byId) return null
+	return editRoom(roomId, (r) => { r.Roles = roomRoles(r).filter((x) => x.AccountId !== targetId) })
+}
+
+export function inviteRoomRole(roomId, targetId, role, byId) {
+	return editRoom(roomId, (room) => {
+		const roles = roomRoles(room)
+		upsertRole(roles, targetId, { InvitedRole: role, LastChangedByAccountId: byId })
+		room.Roles = roles
+	})
+}
+
+/** The invited player accepts (role = what they were invited to) or declines (role = None). */
+export function answerRoomRoleInvite(roomId, accountId, role) {
+	const room = getRoomById(roomId)
+	const entry = room && roomRoles(room).find((r) => r.AccountId === accountId)
+	if (!entry || entry.InvitedRole === ROLE.None) return null
+	if (role !== ROLE.None && entry.InvitedRole !== role) return null
+	return editRoom(roomId, (r) => {
+		const roles = roomRoles(r)
+		if (role === ROLE.None) r.Roles = roles.filter((x) => x.AccountId !== accountId)
+		else {
+			upsertRole(roles, accountId, { Role: role, InvitedRole: ROLE.None })
+			r.Roles = roles
+		}
+	})
+}
+
+/** Hands the room to someone else; the old owner stays on as co-owner. Never a dorm. */
+export function transferRoomOwnership(roomId, fromId, toId) {
+	return editRoom(roomId, (room) => {
+		if (room.IsDorm) return false
+		const roles = roomRoles(room)
+		upsertRole(roles, toId, { Role: ROLE.Creator, LastChangedByAccountId: fromId })
+		upsertRole(roles, fromId, { Role: ROLE.CoOwner, LastChangedByAccountId: fromId })
+		room.Roles = roles
+		room.CreatorAccountId = toId
+	})
+}
+
+// ---- tags ----
+
+const MAIN_TAGS = new Set(['pvp', 'quest', 'game', 'hangout', 'art'])
+const tagKey = (t) => String(t.Tag).toLowerCase()
+
+/** One tag toggled on or off (one main genre at a time), auto tags added, and the primary genre moved. */
+export function editRoomTags(roomId, { toggle, autoTags = [], primaryGenre }) {
+	return editRoom(roomId, (room) => {
+		let next = (room.Tags ?? []).map((t) => ({ ...t }))
+		if (toggle !== undefined) {
+			const lower = toggle.toLowerCase()
+			const at = next.findIndex((t) => tagKey(t) === lower)
+			if (at !== -1) next.splice(at, 1)
+			else next = [...(MAIN_TAGS.has(lower) ? next.filter((t) => !MAIN_TAGS.has(tagKey(t))) : next), { Tag: lower, Type: TAG_TYPE.user }]
+		}
+		for (const auto of autoTags) {
+			const existing = next.find((t) => tagKey(t) === auto.toLowerCase())
+			if (existing) existing.Type = TAG_TYPE.auto
+			else next.push({ Tag: auto.toLowerCase(), Type: TAG_TYPE.auto })
+		}
+		if (primaryGenre !== undefined) {
+			for (const t of next) delete t.IsPrimaryGenre
+			const chosen = next.find((t) => tagKey(t) === primaryGenre.toLowerCase())
+			if (chosen) chosen.IsPrimaryGenre = true
+			else next.push({ Tag: primaryGenre.toLowerCase(), Type: TAG_TYPE.user, IsPrimaryGenre: true })
+		}
+		room.Tags = next
+	})
 }

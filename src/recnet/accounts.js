@@ -2,15 +2,28 @@
 // accounts worker.
 import { Router } from 'express'
 import {
-	getAccount, mergeAccountData, placeholderAccount, searchAccounts, toAccountDto, toSelfAccountDto, updateAccount,
+	getAccount, mergeAccountData, onAccountChanged, placeholderAccount, searchAccounts, toAccountDto, toSelfAccountDto, updateAccount,
 } from '../accounts.js'
 import { staticJson } from '../config.js'
 import { db } from '../db.js'
 import { field, idList, requireAccount } from './common.js'
+import { broadcast, notifyPlayer } from './notify.js'
 
 export const accounts = Router()
 
 const read = (id) => getAccount(id) ?? placeholderAccount(id)
+
+// Every profile change reaches the game at once, as RecFlare's accounts worker sends it: the owner gets
+// SelfAccountUpdate and AccountUpdate, and everyone connected gets AccountUpdate. Without these a new
+// name or picture only showed up after changing rooms.
+const PROFILE_FIELDS = ['username', 'displayName', 'profileImage', 'bannerImage', 'displayEmoji', 'personalPronouns', 'identityFlags', 'role', 'availableUsernameChanges']
+onAccountChanged((id, fields) => {
+	if (!Object.keys(fields).some((k) => PROFILE_FIELDS.includes(k))) return
+	const account = getAccount(id)
+	if (!account) return
+	notifyPlayer(id, 'SelfAccountUpdate', toSelfAccountDto(account))
+	broadcast('AccountUpdate', toAccountDto(account))
+})
 
 accounts.get('/', (_req, res) => res.json({ ok: true }))
 
@@ -93,5 +106,16 @@ accounts.put('/account/me/personalpronouns', requireAccount, (req, res) => {
 	const personalPronouns = Number(field(req, 'pronounFlags'))
 	if (Number.isNaN(personalPronouns)) return res.status(400).end()
 	mergeAccountData(req.accountId, { personalPronouns })
+	res.json({ success: true })
+})
+
+// The emoji shown beside your name, and your profile banner.
+accounts.put('/account/me/emoji', requireAccount, (req, res) => {
+	mergeAccountData(req.accountId, { displayEmoji: field(req, 'displayEmoji').trim() })
+	res.json({ success: true })
+})
+
+accounts.put('/account/me/bannerimage', requireAccount, (req, res) => {
+	mergeAccountData(req.accountId, { bannerImage: field(req, 'imageName') })
 	res.json({ success: true })
 })
