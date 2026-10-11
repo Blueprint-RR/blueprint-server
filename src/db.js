@@ -582,6 +582,11 @@ const MIGRATIONS = [
 	-- A player is never their own friend, blocked or muted (a row like that showed you in your own list).
 	DELETE FROM relationships WHERE owner_id = other_id;
 	`,
+	`
+	-- Fedora develops Blueprint with lunar: his Steam account logs in as Coach, and is on the whitelist.
+	INSERT OR IGNORE INTO steam_links (steam_id, account_id, linked_at) SELECT '76561199824427545', 1, datetime('now') WHERE EXISTS (SELECT 1 FROM accounts WHERE id = 1);
+	INSERT OR IGNORE INTO whitelist (steam_id, name, allowed, added_by, added_at) VALUES ('76561199824427545', 'Fedora', 1, 'setup', datetime('now'));
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')

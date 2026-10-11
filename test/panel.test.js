@@ -74,3 +74,35 @@ test('maintenance warns, signs players out, refuses logins and ends', async () =
 	const back = await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000993', ver: '20230616' }))
 	assert.equal(back.status, 200)
 })
+
+test('owners: several, all equal; only an owner changes who logs in as Coach', async () => {
+	const made = (await panel('POST', '/logins', { username: 'fedora', role: 'Owner' })).body
+	assert.equal(made.role, 'Owner')
+	const admin = (await panel('POST', '/logins', { username: 'helper', role: 'Admin' })).body
+
+	// the admin signs in and tries to touch Coach's links
+	let cookie = null
+	const asAdmin = async (method, path, body) => {
+		const res = await fetch(GAME.replace('https:', 'http:') + '/admin/api' + path, {
+			method, headers: { 'content-type': 'application/json', 'x-blueprint-panel': '1', ...(cookie ? { cookie } : {}) },
+			body: body === undefined ? undefined : JSON.stringify(body),
+		})
+		const set = res.headers.get('set-cookie')
+		if (set) cookie = set.split(';')[0]
+		return { status: res.status, body: await res.json().catch(() => null) }
+	}
+	assert.equal((await asAdmin('POST', '/session', { username: 'helper', password: admin.password })).status, 200)
+	assert.equal((await asAdmin('POST', '/players/1/steam', { steam: '76561199824427545' })).status, 403)
+	assert.equal((await asAdmin('POST', '/logins', { username: 'sneaky', role: 'Owner' })).status, 403)
+
+	// an owner links Fedora's Steam account to Coach
+	const linked = await panel('POST', '/players/1/steam', { steam: 'https://steamcommunity.com/profiles/76561199824427545/' })
+	assert.ok(linked.body.steam.includes('76561199824427545'))
+	assert.equal((await panel('DELETE', '/players/1/steam/76561199824427545')).status, 200)
+
+	// roles change, the other owner can be removed, the last one can't
+	assert.equal((await panel('PATCH', '/logins/helper', { role: 'Moderator' })).status, 200)
+	assert.equal((await panel('DELETE', '/logins/owner')).status, 403) // yourself
+	assert.equal((await panel('DELETE', '/logins/fedora')).status, 200)
+	assert.equal((await panel('PATCH', '/logins/owner', { role: 'Admin' })).status, 403) // the last owner
+})

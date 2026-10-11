@@ -240,7 +240,7 @@ test('only the owner can create panel logins, and a new login has to change its 
 	const made = await panel('POST', '/logins', { username: 'faith', role: 'Admin' })
 	assert.equal(made.status, 200)
 	assert.ok(made.body.password.length >= 10)
-	assert.equal((await panel('POST', '/logins', { username: 'boss', role: 'Owner' })).status, 400)
+	assert.equal((await panel('POST', '/logins', { username: 'boss', role: 'Emperor' })).status, 400) // not a role (an owner may make other owners)
 
 	const ownerCookie = cookie
 	cookie = ''

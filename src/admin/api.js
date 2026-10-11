@@ -39,6 +39,10 @@ export const PANEL_ROLES = {
 	Moderator: ['whitelist', 'audit'],
 }
 const GRANTABLE = ['Admin', 'Moderator']
+/** An owner may also make other owners: the server can have several, all equal. */
+const grantable = (req) => (isOwner(req) ? ['Owner', ...GRANTABLE] : GRANTABLE)
+const isOwner = (req) => req.login?.role === 'Owner'
+const ownerCount = () => db.prepare("SELECT COUNT(*) AS n FROM panel_logins WHERE role = 'Owner'").get().n
 const SESSION_DAYS = 14
 const COOKIE = 'blueprint_panel'
 
@@ -537,6 +541,7 @@ adminApi.delete('/players/:id/picture', need('players'), (req, res) => {
 adminApi.post('/players/:id/steam', need('players'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
+	if (account.id === COACH_ID && !isOwner(req)) return fail(res, 403, 'Only an owner can change who logs in as Coach.')
 	const steamId = parseSteamId(req.body?.steam)
 	if (!steamId) return fail(res, 400, "That isn't a Steam ID or a Steam profile link.")
 	if (steamIdsOf(account.id).includes(steamId)) return fail(res, 409, 'That Steam account is already linked.')
@@ -549,6 +554,7 @@ adminApi.post('/players/:id/steam', need('players'), (req, res) => {
 adminApi.delete('/players/:id/steam/:steamId', need('players'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
+	if (account.id === COACH_ID && !isOwner(req)) return fail(res, 403, 'Only an owner can change who logs in as Coach.')
 	if (!unlinkSteam(account.id, req.params.steamId)) return fail(res, 404, "That Steam account isn't linked.")
 	audit('admin', 'unlinked a Steam account from ' + account.username, { actor: req.login.username, accountId: account.id, steamId: req.params.steamId })
 	res.json({ steam: steamIdsOf(account.id) })
@@ -590,7 +596,7 @@ adminApi.post('/logins', need('logins'), (req, res) => {
 	const username = String(req.body?.username ?? '').trim()
 	const role = String(req.body?.role ?? '')
 	if (!/^[a-z0-9_.-]{3,24}$/i.test(username)) return fail(res, 400, 'Usernames are 3 to 24 letters, numbers, dots, dashes or underscores.')
-	if (!GRANTABLE.includes(role)) return fail(res, 400, 'A new login can be an Admin or a Moderator.')
+	if (!grantable(req).includes(role)) return fail(res, 400, 'A new login can be an Owner, an Admin or a Moderator.')
 	if (db.prepare('SELECT 1 FROM panel_logins WHERE username = ?').get(username)) return fail(res, 409, "There's already a login called " + username + '.')
 	const password = oneTimePassword()
 	db.prepare('INSERT INTO panel_logins (username, role, password_hash, must_change, created_at) VALUES (?, ?, ?, 1, ?)')
@@ -613,9 +619,25 @@ adminApi.post('/logins/:username/reset', need('logins'), (req, res) => {
 adminApi.delete('/logins/:username', need('logins'), (req, res) => {
 	const row = db.prepare('SELECT * FROM panel_logins WHERE username = ?').get(req.params.username)
 	if (!row) return fail(res, 404, 'No such login.')
-	if (row.role === 'Owner') return fail(res, 403, "The owner's login can't be removed.")
+	if (row.role === 'Owner' && row.username.toLowerCase() === req.login.username.toLowerCase()) return fail(res, 403, "You can't remove your own login.")
+	if (row.role === 'Owner' && ownerCount() <= 1) return fail(res, 403, "The last owner's login can't be removed.")
+	db.prepare('DELETE FROM panel_sessions WHERE username = ?').run(row.username)
 	db.prepare('DELETE FROM panel_logins WHERE username = ?').run(row.username)
 	audit('admin', "removed " + row.username + "'s panel login", { actor: req.login.username })
+	res.json({ ok: true })
+})
+
+// Changing a login's role, between Owner, Admin and Moderator. There is always at least one owner.
+adminApi.patch('/logins/:username', need('logins'), (req, res) => {
+	const row = db.prepare('SELECT * FROM panel_logins WHERE username = ?').get(req.params.username)
+	if (!row) return fail(res, 404, 'No such login.')
+	const role = String(req.body?.role ?? '')
+	if (!grantable(req).includes(role)) return fail(res, 400, 'Pick Owner, Admin or Moderator.')
+	if (role === row.role) return res.json({ ok: true })
+	if (row.role === 'Owner' && ownerCount() <= 1) return fail(res, 403, 'The server needs at least one owner.')
+	db.prepare('UPDATE panel_logins SET role = ? WHERE username = ?').run(role, row.username)
+	db.prepare('DELETE FROM panel_sessions WHERE username = ?').run(row.username) // signs in again with the new role
+	audit('admin', `made ${row.username} ${role === 'Admin' ? 'an' : 'a'} ${role}`, { actor: req.login.username })
 	res.json({ ok: true })
 })
 
@@ -786,7 +808,9 @@ adminApi.post('/players/:id/gift', need('players'), (req, res) => {
 		what = item.FriendlyName || 'an item'
 	}
 	const count = Math.min(Math.max(Number(body.count) || 1, 1), 999)
-	const granted = grantGiftDrop(account.id, drop, message, { copies: count })
+	// The box the game draws. A plain context-0 box can show "cannot display", so a store gift box by default.
+	const giftContext = Number.isInteger(body.giftContext) && body.giftContext >= 0 ? body.giftContext : 500
+	const granted = grantGiftDrop(account.id, drop, message, { copies: count, giftContext })
 	if (body.kind === 'tokens') credit(account.id, drop.Currency)
 	pushGift(account.id, granted.id, granted.content)
 	audit('admin', `gifted ${account.username} ${what}${count > 1 && body.kind === 'consumable' ? ' x' + count : ''}`, { actor: req.login.username, accountId: account.id })

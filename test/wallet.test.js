@@ -85,11 +85,12 @@ test('the panel sends gift boxes and switches devlocker on and off', async () =>
 	const items = (await panel('GET', '/catalog?kind=avatar&q=helmet')).body
 	assert.ok(items.length > 0)
 	assert.equal((await panel('POST', `/players/${a.id}/gift`, { kind: 'avatar', key: 'not-an-item' })).status, 400)
-	assert.equal((await panel('POST', `/players/${a.id}/gift`, { kind: 'avatar', key: items[0].key, message: 'from the panel' })).status, 200)
+	assert.equal((await panel('POST', `/players/${a.id}/gift`, { kind: 'avatar', key: items[0].key, message: 'from the panel', giftContext: 1300 })).status, 200)
 	const before = await get(a, '/svc/econ/api/storefronts/v4/balance/2')
 	await panel('POST', `/players/${a.id}/gift`, { kind: 'tokens', amount: 250 })
 	const gifts = await get(a, '/svc/econ/api/avatar/v2/gifts')
-	assert.ok(gifts.some((g) => g.Message === 'from the panel' && g.AvatarItemDesc === items[0].key))
+	assert.ok(gifts.some((g) => g.Message === 'from the panel' && g.AvatarItemDesc === items[0].key && g.GiftContext === 1300))
+	assert.ok(gifts.some((g) => g.Currency === 250 && g.GiftContext === 500)) // the store gift box by default
 	assert.equal((await get(a, '/svc/econ/api/storefronts/v4/balance/2'))[0].Balance, before[0].Balance + 250)
 	assert.ok((await get(a, '/svc/econ/api/avatar/v4/items')).some((i) => i.avatarItemDesc === items[0].key))
 

@@ -120,3 +120,8 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   message, gift, online). Co-owner invites arrive as message type 62 in the inbox. Relationship rows to yourself are
   deleted (migration) and never listed. Invention saves tidy a bad name instead of refusing (a holotar save got 400);
   refusals are logged. Cheer category accepted by name too, and an unknown one is logged.
+- 2026-10-11: the panel can have several Owners (all equal; the last one can't be removed or demoted; you can't
+  remove yourself); roles change from the Panel logins page. Only an owner changes Coach's Steam links. Migration
+  links Fedora's Steam account (76561199824427545) to Coach and whitelists it. Panel gifts: item search is a dropdown,
+  and the gift box type (gift context) is chosen; default 500 (store gift box), since context 0 can show
+  "cannot display". Private rooms from the watch work.

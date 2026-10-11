@@ -50,7 +50,21 @@ const ROLES = {
   Admin: "The whitelist, players (roles and bans), the audit log and the server page.",
   Moderator: "The whitelist and the audit log.",
 };
-const GRANTABLE = ["Admin", "Moderator"];
+const GRANTABLE = ["Owner", "Admin", "Moderator"];
+// The gift box a panel gift comes in: the game draws the box from its context. A plain context-0 box
+// can show "cannot display", so the store's gift box is the default.
+const GIFT_BOXES = [
+  [500, "Store gift box (A)"], [501, "Store gift box (B)"], [502, "Store gift box (C)"], [503, "Store gift box (D)"],
+  [1300, "Friendotron gift"], [50, "Game reward"],
+  [8000, "Dodgeball reward"], [5000, "Charades reward"], [6000, "Soccer reward"], [7000, "Paddleball reward"], [9000, "Laser Tag reward"],
+  [3000, "Disc Golf (Propulsion) reward"], [3001, "Disc Golf (Lake) reward"],
+  [2000, "Paintball (Clearcut) reward"], [2001, "Paintball (Homestead) reward"], [2002, "Paintball (Quarry) reward"], [2003, "Paintball (River) reward"], [2004, "Paintball (Dam) reward"],
+  [4003, "Goblin quest: S rank"], [4000, "Goblin quest: A rank"], [4001, "Goblin quest: B rank"], [4002, "Goblin quest: C rank"],
+  [4013, "Crimson Cauldron: S rank"], [4010, "Crimson Cauldron: A rank"], [4011, "Crimson Cauldron: B rank"], [4012, "Crimson Cauldron: C rank"],
+  [4104, "Lost Skulls: X rank"], [4103, "Lost Skulls: S rank"], [4100, "Lost Skulls: A rank"], [4101, "Lost Skulls: B rank"], [4102, "Lost Skulls: C rank"],
+  [4503, "Jumbotron: S rank"], [4500, "Jumbotron: A rank"], [4501, "Jumbotron: B rank"], [4502, "Jumbotron: C rank"],
+  [0, "Plain (may show \"cannot display\")"],
+];   // only an owner sees this list
 const GAME_ROLES = ["Developer", "Moderator", "Player"];
 
 // ---------------------------------------------------------------- helpers
@@ -559,6 +573,7 @@ function playerPage(p) {
   const editable = can("players");
   const off = editable ? "" : "disabled";
   const fixed = p.builtIn ? "disabled" : off;   // the built-in account keeps its username, role and (lack of) Steam account
+  const linksEditable = editable && (!p.builtIn || state.me.role === "Owner");   // who logs in as Coach is an owner's call
   const json = (value) => esc(JSON.stringify(value ?? {}, null, 2));
   const status = p.online ? `<span class="dot on"></span>${p.room ? "In " + esc(p.room) : "Online"}` : "Offline";
   const access = p.builtIn ? "Built in"
@@ -645,17 +660,19 @@ function playerPage(p) {
                 <option value="consumable">Consumables</option>
                 <option value="tokens">Tokens</option>
               </select></div>
-            <div class="field"><label for="g-search">Find an item</label>
-              <input class="input" id="g-search" data-gift="search" placeholder="Type part of a name" autocomplete="off"></div>
+            <div class="field combo" data-gift="pick-field"><label for="g-search">Item</label>
+              <input class="input" id="g-search" data-gift="search" placeholder="Start typing a name" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="g-list">
+              <input type="hidden" data-gift="item">
+              <ul class="combo-list" id="g-list" data-gift="list" role="listbox" hidden></ul></div>
           </div>
-          <div class="field" data-gift="pick-field"><label for="g-item">Item</label>
-            <select class="select select-tall" id="g-item" data-gift="item" size="6"><option disabled>Search for an item above</option></select></div>
           <div class="pair">
+            <div class="field"><label for="g-box">Gift box</label>
+              <select class="select" id="g-box" data-gift="box">${GIFT_BOXES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></div>
             <div class="field"><label for="g-amount">How many (tokens or consumables)</label>
               <input class="input" id="g-amount" data-gift="amount" type="number" min="1" step="1" value="1"></div>
-            <div class="field"><label for="g-message">Message on the box</label>
-              <input class="input" id="g-message" data-gift="message" maxlength="150" placeholder="A gift for you <3"></div>
           </div>
+          <div class="field"><label for="g-message">Message on the box</label>
+            <input class="input" id="g-message" data-gift="message" maxlength="150" placeholder="A gift for you <3"></div>
           <button class="btn" type="button" data-action="player-gift" data-id="${p.account}">Send the gift box</button>
           <span class="hint">It arrives as a gift box in their game straight away, or waits for them if they're offline.</span>
         </fieldset>` : ""}
@@ -681,16 +698,16 @@ function playerPage(p) {
 
     <section class="section">
       <div class="section-head"><div><h2>Linked Steam accounts</h2>
-        <p>${p.builtIn ? "Everyone listed here can log in as Coach: it shows up in their account picker when the game starts." : "Each one can log in as this player: it shows up in their account picker when the game starts. A Steam account can have several players, and a player can be shared."}</p></div></div>
+        <p>${p.builtIn ? "Everyone listed here can log in as Coach: it shows up in their account picker when the game starts. Only an owner can change this list." : "Each one can log in as this player: it shows up in their account picker when the game starts. A Steam account can have several players, and a player can be shared."}</p></div></div>
       <div class="panel">
         ${p.steam.length ? `<ul class="steam-links">${p.steam.map((s) => `
           <li>
             <span><span class="steamid">${s.id}</span>${s.name ? ` <span class="secondary inline">${esc(s.name)}</span>` : ""}
               <span class="secondary">${s.whitelisted === null ? (state.settings.whitelistOn ? "Not on the whitelist, so it can't log in" : "Not on the whitelist") : s.whitelisted ? "On the whitelist" : "Paused on the whitelist"}${s.accounts > 1 ? ", " + s.accounts + " accounts in all" : ""}</span></span>
-            ${editable ? `<button class="btn btn-quiet" type="button" data-action="player-steam-unlink" data-id="${p.account}" data-steam="${s.id}">Unlink</button>` : ""}
+            ${linksEditable ? `<button class="btn btn-quiet" type="button" data-action="player-steam-unlink" data-id="${p.account}" data-steam="${s.id}">Unlink</button>` : ""}
           </li>`).join("")}</ul>` : `<div class="empty"><strong>No Steam accounts</strong>${p.builtIn ? "Nobody can log in as Coach until you link someone." : "Only a password gets into this player."}</div>`}
       </div>
-      ${editable ? `
+      ${linksEditable ? `
       <form class="add-form" data-form="player-steam" data-id="${p.account}" novalidate>
         <div class="field"><label for="ps-steam">Steam ID or profile link</label><input class="input" id="ps-steam" name="steam" autocomplete="off" spellcheck="false" placeholder="7656119..."></div>
         <button class="btn btn-primary" type="submit">Link</button>
@@ -833,7 +850,7 @@ function loginsPage() {
         <button class="btn btn-primary" type="submit">Create login</button>
         <p class="form-msg" id="login-msg" role="alert">${esc(ui.loginError)}</p>
       </form>${created}` : `
-      <p class="band-note">Only the owner can create, reset or remove panel logins. You're signed in as ${me.role === "Admin" ? "an admin" : "a moderator"}.</p>`;
+      <p class="band-note">Only an owner can create, reset or remove panel logins. You're signed in as ${me.role === "Admin" ? "an admin" : "a moderator"}.</p>`;
   return `
     <header class="band">
       ${markPattern}
@@ -849,11 +866,13 @@ function loginsPage() {
           <tr>
             <td><span class="person">${avatar(l.username)}<span class="person-name">${esc(l.username)}</span>
               ${l.username === me.username ? '<span class="secondary">This is you</span>' : ""}${l.mustChange ? '<span class="pill">One-time password</span>' : ""}</span></td>
-            <td data-label="Role">${rolePill(l.role)}</td>
+            <td data-label="Role">${owner && l.username !== me.username
+              ? `<select class="select" data-input="login-role" data-id="${esc(l.username)}" aria-label="Role for ${esc(l.username)}">${GRANTABLE.map((r) => `<option ${r === l.role ? "selected" : ""}>${r}</option>`).join("")}</select>`
+              : rolePill(l.role)}</td>
             <td data-label="Created">${ago(t(l.createdAt))}</td>
             <td data-label="Last signed in">${ago(t(l.lastSignIn))}</td>
-            <td>${owner && l.role !== "Owner" ? `
-              <button class="btn btn-quiet" type="button" data-action="reset-login" data-id="${esc(l.username)}">Reset password</button>
+            <td>${owner && l.username !== me.username ? `
+              ${l.role !== "Owner" ? `<button class="btn btn-quiet" type="button" data-action="reset-login" data-id="${esc(l.username)}">Reset password</button>` : ""}
               <button class="btn btn-danger" type="button" data-action="remove-login" data-id="${esc(l.username)}">Remove</button>` : ""}</td>
           </tr>`).join("")}</tbody>
       </table></div>
@@ -1327,6 +1346,11 @@ document.addEventListener("click", (event) => {
   const brand = event.target.closest(".brand");
   if (brand) logoRain(brand);   // the link still takes you to Overview
 
+  // a click anywhere but an item search closes its dropdown
+  for (const list of document.querySelectorAll(".combo-list:not([hidden])")) {
+    if (!list.closest(".combo").contains(event.target)) list.hidden = true;
+  }
+
   const el = event.target.closest("[data-action]");
   if (!el) return;
   const { action, id } = el.dataset;
@@ -1411,15 +1435,23 @@ document.addEventListener("click", (event) => {
   if (action === "player-devlocker-toggle") {   // part of the form: saved with everything else
     return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
   }
+  if (action === "gift-pick") {
+    const box = el.closest("fieldset");
+    box.querySelector('[data-gift="item"]').value = el.dataset.key;
+    box.querySelector('[data-gift="search"]').value = el.dataset.name;
+    box.querySelector('[data-gift="list"]').hidden = true;
+    box.querySelector('[data-gift="search"]').setAttribute("aria-expanded", "false");
+    return;
+  }
   if (action === "player-gift") {
     const box = el.closest("fieldset");
     const get = (name) => box.querySelector(`[data-gift="${name}"]`);
     const kind = get("kind").value;
-    const body = { kind, message: get("message").value, count: Number(get("amount").value) || 1 };
+    const body = { kind, message: get("message").value, count: Number(get("amount").value) || 1, giftContext: Number(get("box").value) };
     if (kind === "tokens") body.amount = Number(get("amount").value);
     else {
       body.key = get("item").value;
-      if (!body.key) return toast("Pick an item from the list first");
+      if (!body.key) return toast("Type a name, then pick the item from the list");
     }
     ui.busy = true;
     return call("POST", "/players/" + id + "/gift", body)
@@ -1480,24 +1512,26 @@ document.addEventListener("click", (event) => {
   if (action === "filter") { ui.filter = id; return render(`[data-action="filter"][data-id="${id}"]`); }
 });
 
-// The gift box picker: searching the item catalog fills the list in place, without a redraw.
+// The gift box picker: typing searches the item catalog and the matches drop down under the field.
 let giftSearchTimer = null;
 function giftSearch(box) {
   const get = (name) => box.querySelector(`[data-gift="${name}"]`);
   const kind = get("kind").value;
   get("pick-field").hidden = kind === "tokens";
-  if (kind === "tokens") return;
+  get("item").value = "";
+  const list = get("list");
+  if (kind === "tokens") { list.hidden = true; return; }
   clearTimeout(giftSearchTimer);
   giftSearchTimer = setTimeout(async () => {
     try {
       const items = await call("GET", "/catalog?kind=" + kind + "&q=" + encodeURIComponent(get("search").value));
-      const list = get("item");
       list.innerHTML = items.length
-        ? items.map((i) => `<option value="${esc(i.key)}">${esc(i.name)}</option>`).join("")
-        : "<option disabled>Nothing by that name</option>";
-      if (items.length) list.selectedIndex = 0;
+        ? items.map((i) => `<li><button type="button" role="option" data-action="gift-pick" data-key="${esc(i.key)}" data-name="${esc(i.name)}">${esc(i.name)}</button></li>`).join("")
+        : '<li class="combo-empty">Nothing by that name</li>';
+      list.hidden = false;
+      get("search").setAttribute("aria-expanded", "true");
     } catch (err) { toast(err.message); }
-  }, 200);
+  }, 150);
 }
 
 document.addEventListener("input", (event) => {
@@ -1524,6 +1558,10 @@ document.addEventListener("change", (event) => {
       .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); toast("Profile picture changed"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
+    return;
+  }
+  if (el.dataset.input === "login-role") {
+    act(() => call("PATCH", "/logins/" + encodeURIComponent(el.dataset.id), { role: el.value }), { done: "Role changed. They sign in again to use it." });
     return;
   }
   if (el.dataset.input === "role") {
