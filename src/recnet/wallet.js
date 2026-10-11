@@ -11,7 +11,7 @@ import { accountData, getAccount, mergeAccountData } from '../accounts.js'
 import { staticJson } from '../config.js'
 import { db, getSetting, now } from '../db.js'
 import { field, requireAccount } from './common.js'
-import { notifyPlayer } from './notify.js'
+import { connectedAccountIds, notifyPlayer, notifyPlayers } from './notify.js'
 import { catalog, hasDevLocker } from './catalog.js'
 
 export const wallet = Router()
@@ -140,8 +140,24 @@ const giftsOf = (accountId) =>
 	db.prepare('SELECT * FROM gifts WHERE account_id = ? ORDER BY id').all(accountId).map((r) => ({ ...JSON.parse(r.data), Id: r.id, CreatedAt: r.created_at }))
 
 /** Shows a gift box arriving in the player's game right away. */
+/**
+ * Shows a gift box in the player's game now. The item is already theirs; a box shown live is taken off
+ * their gift list too (after a few seconds), since the game doesn't mark a live box opened and would show it again later.
+ * Someone not in the game isn't sent anything: they find the box in their gift list at login.
+ */
+const LIVE_GIFT_GRACE_MS = 10_000
 export function pushGift(accountId, giftId, content) {
-	notifyPlayer(accountId, NOTIFY.GiftReceived, {
+	if (!connectedAccountIds().includes(accountId)) return
+	// taken off the list a little later: right after the live box the game may still read the list once
+	if (giftId) setTimeout(() => db.prepare('DELETE FROM gifts WHERE id = ? AND account_id = ?').run(giftId, accountId), LIVE_GIFT_GRACE_MS).unref()
+	// what opening the box would have told the game
+	if (content.ConsumableItemDesc) {
+		notifyPlayers([accountId], NOTIFY.ConsumableAdded, {
+			Id: content.ConsumableMappingId ?? 0, ConsumableItemDesc: content.ConsumableItemDesc, CreatedAt: now(), Count: content.ConsumableCount,
+			InitialCount: content.ConsumablePreExistingCount ?? 0, IsActive: false, ActiveDurationMinutes: 0, IsTransferable: false,
+		})
+	}
+	notifyPlayers([accountId], NOTIFY.GiftReceived, {
 		Id: giftId, FromGiftDropId: 0, FromPlayerId: content.FromPlayerId ?? 1, ConsumableItemDesc: content.ConsumableItemDesc, AvatarItemDesc: content.AvatarItemDesc,
 		AvatarItemType: content.AvatarItemType, CustomAvatarItemId: content.CustomAvatarItemId ?? undefined, EquipmentPrefabName: content.EquipmentPrefabName,
 		EquipmentModificationGuid: content.EquipmentModificationGuid, CurrencyType: content.CurrencyType, Currency: content.Currency, Xp: content.Xp, Level: 0,

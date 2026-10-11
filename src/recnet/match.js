@@ -9,12 +9,12 @@ import { Router } from 'express'
 import { COACH_ID, getAccount, steamIdsOf } from '../accounts.js'
 import { GAME_VERSION, config } from '../config.js'
 import { db, now } from '../db.js'
-import { signClaims, verify } from '../jwt.js'
+import { accountIdFromRequest, signClaims, verify } from '../jwt.js'
 import { notifyPlayer, notifyPlayers } from './notify.js'
 import {
 	clearPresence, createInstance, getInstance, joinableInstance, onlineAccountIds, ownedInstance, playersIn, presenceOf, touchPresence,
 } from '../presence.js'
-import { ACCESSIBILITY, ROLE, findRoom, getOrCreateDorm, isBannedFromRoom, recordVisit } from '../rooms.js'
+import { ACCESSIBILITY, ROLE, findRoom, getOrCreateDorm, getRoomById, isBannedFromRoom, recordVisit } from '../rooms.js'
 import { field, idList, optionalAccount, requireAccount } from './common.js'
 import { getClub, isClubMember, publicClubhouses } from './clubs.js'
 import { getEvent, responseOf } from './events.js'
@@ -63,14 +63,16 @@ const tokenVersion = (req) => {
 	return typeof payload?.['rn.ver'] === 'string' ? payload['rn.ver'] : null
 }
 
-function playerPayload(playerId, presence, callerVersion) {
+function playerPayload(playerId, presence, callerVersion, viewerId = playerId) {
+	// a private room (a dorm included) isn't shown to anyone else
+	const shownInstance = presence?.roomInstance && (viewerId === playerId || !hiddenInstance(presence.roomInstance)) ? presence.roomInstance : null
 	return {
 		appVersion: presence?.appVersion || callerVersion || GAME_VERSION,
 		deviceClass: presence?.deviceClass ?? 0,
 		errorCode: 0,
 		isOnline: presence != null,
 		playerId,
-		roomInstance: presence?.roomInstance ? publicInstance(presence.roomInstance) : null,
+		roomInstance: shownInstance ? publicInstance(shownInstance) : null,
 		statusVisibility: presence?.statusVisibility ?? 0,
 		vrMovementMode: presence?.vrMovementMode ?? 1,
 		platform: presence?.platform ?? 0,
@@ -79,6 +81,9 @@ function playerPayload(playerId, presence, callerVersion) {
 }
 
 /** What the client is told about an instance. The Photon room id only goes to the player joining it. */
+/** A private instance, or one of a room set to Private (a dorm made private): not shown to anyone else. */
+const hiddenInstance = (instance) => instance.roomInstanceType === INSTANCE_TYPE.Private || getRoomById(instance.roomId)?.Accessibility === ACCESSIBILITY.Private
+
 function publicInstance(instance, withPhotonRoom = true) {
 	return {
 		roomInstanceId: instance.roomInstanceId,
@@ -190,7 +195,7 @@ export function pushPresence(accountId) {
 		statusVisibility: presence?.statusVisibility ?? 0,
 		deviceClass: presence?.deviceClass ?? 0,
 		vrMovementMode: presence?.vrMovementMode ?? 0,
-		roomInstance: presence?.roomInstance ? publicInstance(presence.roomInstance, false) : null,
+		roomInstance: presence?.roomInstance && !hiddenInstance(presence.roomInstance) ? publicInstance(presence.roomInstance, false) : null,
 		isOnline: !!presence,
 		appVersion: presence?.appVersion || GAME_VERSION,
 	})
@@ -248,7 +253,8 @@ match.post('/player/heartbeat', requireAccount, (req, res) => {
 // Several players' presence at once.
 const batchPlayers = (req, res) => {
 	const ids = idList(req.query.id ?? req.body?.id)
-	res.json(ids.map((id) => playerPayload(id, id === COACH_ID && id !== req.accountId ? null : presenceOf(id))))
+	const viewer = accountIdFromRequest(req)
+	res.json(ids.map((id) => playerPayload(id, id === COACH_ID && id !== viewer ? null : presenceOf(id), undefined, viewer)))
 }
 match.get('/player', batchPlayers)
 match.post('/player', batchPlayers)
