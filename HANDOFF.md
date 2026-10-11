@@ -24,8 +24,6 @@ Client side is a BepInEx 6 IL2CPP patch in a separate folder (not in this repo).
 
 ## State (2026-10-11)
 - Login and PLAY work: the dorm loads (fixed 2026-10-11, see NOTES.md). PLAY used to hang on a black screen right after `GET /api/avatar/v1/defaultbaseavataritems`: no matchmake call, Photon never connects.
-  - Last fix attempted: deleted coverage junk from the live DB. That was 8 empty saves on dorm template room 1, 6 chat threads (the game rejected `/chat/thread` as "Malformed Response"), 7 blank messages, and 1 club.
-  - Not yet confirmed fixed. If it still hangs, find what the client's PLAY flow awaits after the avatar loads (decompile it); RecFlare's client calls `/matchmake/none` or `/matchmake/dorm` next.
 - `relationships/v1/bulkignoreplatformusers` now answers `[]`.
 - Avatars without `OutfitSelections` are refused on save and re-rolled on read. An empty avatar caused login error `code: doll`.
 - The Photon Chat app id is set again. It was wrongly blamed for `doll`.
@@ -35,21 +33,12 @@ Client side is a BepInEx 6 IL2CPP patch in a separate folder (not in this repo).
 - Developers get the Maker Pen in every room (photon_access_token); saving still needs creator or co-owner.
 
 ## Next
-1. Write `test/store.test.js`. Cover:
-   - buyItem for yourself and as a gift
-   - price mismatch (409)
-   - not enough balance
-   - bulk purchase with partial success
-   - a custom item pays its creator
-   - an invention pays its maker
-   - a query drop rolls an item
-2. 7c, room economy: room currencies, purchase offers, `roomCurrencies/v2/purchase`, room keys, room consumables.
-3. Then:
+1. Next routes:
    - leaderboards (4 routes)
    - curated/algorithmic lists
    - room delete and `rooms/:id/experience/player`
    - room comments
-4. Client-side, not this repo:
+2. Client-side, not this repo:
    - Board videos sit on "downloading" forever (deferred by the user). The patch's VideoPlayer hook never installs:
      `UnityEngine.Video.VideoPlayer` isn't loaded when the plugin starts. Hook it lazily (retry on scene load) or reference UnityEngine.VideoModule.
    - Theme/skin: removed from the patch because it was too broken. It comes back in the modding stage, after the backend is completely done.
