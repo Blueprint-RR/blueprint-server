@@ -4,7 +4,9 @@
 import { Router } from 'express'
 import { getAccount } from '../accounts.js'
 import { staticJson } from '../config.js'
+import { presenceOf } from '../presence.js'
 import { canManageRoom, findRoom } from '../rooms.js'
+import { friendIds } from './social.js'
 import { field, idList, optionalAccount, requireAccount } from './common.js'
 
 export const apiExtras = Router()
@@ -67,15 +69,6 @@ apiExtras.get('/api/keepsakes/globalconfig', (_req, res) => res.json({ KeepsakeF
 apiExtras.get('/api/keepsakes/rooms/:roomId', (_req, res) => res.status(204).end())
 apiExtras.get('/api/keepsakes/categories', (_req, res) => res.json({ Results: [], TotalResults: 0 }))
 apiExtras.get('/api/CircuitChipLists/:list', (_req, res) => res.json([]))
-apiExtras.get(['/api/playerevents/v1/all', '/api/playerevents/v1', '/api/playerevents/v1/clubs', '/api/playerevents/v1/bulk'], (_req, res) => res.json([]))
-apiExtras.get('/api/playerevents/v1/tagfilters', (_req, res) => res.json({ PinnedFilters: [], PopularFilters: [], TrendingFilters: [] }))
-apiExtras.get(['/api/images/v4/player/:id', '/api/images/v5/player/:id', '/api/images/v3/feed/player/:id', '/api/images/v4/room/:id'], (_req, res) => res.json([]))
-apiExtras.get('/api/players/v1/playerPhotoTaggingSetting', (_req, res) => res.json({ Setting: 0 }))
-apiExtras.get(['/api/inventions/v2/mine', '/api/inventions/v1/featured', '/api/inventions/v1/toptoday', '/api/inventions/v1/featureddormskins'], (_req, res) => res.json([]))
-apiExtras.get('/api/inventions/v1/tagfilters', (_req, res) => res.json({ PinnedFilters: [], PopularFilters: [], TrendingFilters: [] }))
-apiExtras.get(['/api/customAvatarItems/v1/isCreationAllowedForAccount', '/api/customAvatarItems/v1/isCreationEnabled', '/api/customAvatarItems/v1/isRenderingEnabled'], (_req, res) =>
-	res.json({ success: true, value: false, error: null })
-)
 
 // Free text through the game's swear filter. Blueprint does not filter: it hands the text back.
 apiExtras.post('/api/sanitize/v1', (req, res) => res.json(field(req, 'Value') || field(req, 'value') || ''))
@@ -93,25 +86,69 @@ apiExtras.all('/api/PlayerReporting/v1/moderationBlockDetails', optionalAccount,
 	if (account?.banned) return res.json({ ...NOT_BLOCKED, ReportCategory: -1, Duration: 2_000_000_000, IsBan: true, Message: 'Banned from Blueprint' })
 	res.json(NOT_BLOCKED)
 })
+// The reasons the vote-to-kick menu offers (RecFlare's list).
 apiExtras.get('/api/PlayerReporting/v1/voteToKickReasons', (_req, res) => res.json([
+	{ Reason: 'Discriminatory language', ReportCategory: 102 },
+	{ Reason: 'Discriminatory behavior', ReportCategory: 102 },
+	{ Reason: 'Threats or encouraging suicide', ReportCategory: 102 },
 	{ Reason: 'Toxic behavior', ReportCategory: 102 },
+	{ Reason: 'Sexual behavior in public', ReportCategory: 101 },
+	{ Reason: 'Sexual language in public', ReportCategory: 101 },
+	{ Reason: 'Non-consensual sexual behavior', ReportCategory: 101 },
+	{ Reason: 'Player in walls or floor', ReportCategory: 103 },
+	{ Reason: 'Friendly fire', ReportCategory: 103 },
 	{ Reason: 'Microphone spam', ReportCategory: 103 },
 	{ Reason: 'Abusing bugs or exploits', ReportCategory: 103 },
+	{ Reason: 'Spawn camping', ReportCategory: 103 },
+	{ Reason: 'Inactive in games (AFK)', ReportCategory: 6 },
+	{ Reason: 'Prefab swapping', ReportCategory: 6 },
+	{ Reason: 'Not following game rules', ReportCategory: 6 },
 ]))
-apiExtras.get(['/api/PlayerReporting/v1/hile', '/api/PlayerReporting/v1/referee'], (_req, res) => res.json(false))
+
+// Voice moderation settings. Nothing is configured.
+apiExtras.get('/voice/config', (_req, res) => res.json({}))
+
+// ---- friends online ----
+
+apiExtras.post('/api/messages/v1/friendOnlineStatus', requireAccount, (req, res) => {
+	const online = friendIds(req.accountId).filter((id) => presenceOf(id)).length
+	res.json({ success: true, value: { FriendsOnlineCount: online } })
+})
+apiExtras.get('/api/messages/v1/favoriteFriendOnlineStatus', requireAccount, (_req, res) => res.json([]))
+
+// ---- activities ----
+
+// The Charades word bank (RecFlare's lists). Every activity gets it; on April 1st (UTC) the joke list.
+const charades = staticJson('charades.json')
+const charadesApril = staticJson('charades-april.json')
+apiExtras.get('/api/activities/charades/v1/words/:activity', (_req, res) => {
+	const d = new Date()
+	res.json(d.getUTCMonth() === 3 && d.getUTCDate() === 1 ? charadesApril : charades)
+})
+
+// ---- gifts ----
+
+// A gift box the game asks for when it wants to hand the player a reward (level-ups and the like).
+// Always tokens, as RecFlare does until reward tables exist.
+apiExtras.post('/api/avatar/v2/gifts/generate', requireAccount, (req, res) => {
+	const amounts = [10, 25, 50, 100, 250, 500]
+	res.json({
+		Id: 0, FromPlayerId: 1, ConsumableItemDesc: '', AvatarItemDesc: '', FriendlyName: '', AvatarItemType: null,
+		EquipmentPrefabName: '', EquipmentModificationGuid: '', CurrencyType: 2, Currency: amounts[Math.floor(Math.random() * amounts.length)],
+		Xp: Number.parseInt(field(req, 'Xp'), 10) || 0, Level: 0, Platform: -1, PlatformsToSpawnOn: -1, BalanceType: 0,
+		GiftContext: Number.parseInt(field(req, 'GiftContext'), 10) || 0, GiftRarity: 20, Message: field(req, 'Message'),
+	})
+})
+
+// Which of these avatar items are locked. Nothing is locked until the store catalog is in.
+// The cheat-flag checks. The game POSTs them (RecFlare's moderation routes); a bare false means not flagged.
+apiExtras.all(['/api/PlayerReporting/v1/hile', '/api/PlayerReporting/v1/referee'], (_req, res) => res.json(false))
 apiExtras.get('/api/referee/files', (_req, res) => res.json([]))
 apiExtras.post(['/api/PlayerReporting/v3/create', '/api/chatreport/createChatReport'], requireAccount, (_req, res) => res.json({ success: true, error: '' }))
-apiExtras.get('/api/playerwarnings', (_req, res) => res.json([]))
 apiExtras.all('/api/PlayerReporting/v1/deviceId', (_req, res) => res.status(200).end())
 
 // ---- econ: money and the store ----
 
-const ALL_PLATFORMS = -2
-econExtras.get('/api/storefronts/v4/balance/:currencyType', requireAccount, (req, res) => {
-	const currencyType = Number(req.params.currencyType)
-	if (!Number.isInteger(currencyType)) return res.status(400).end()
-	res.json([{ CurrencyType: currencyType, Platform: ALL_PLATFORMS, Balance: 0 }])
-})
 econExtras.get('/api/storefronts/v1/adcarouselitems', (_req, res) => res.json(adCarousel))
 econExtras.get('/api/challenge/v2/getCurrent', (_req, res) => res.json({ ...weeklyChallenge, ServerTime: new Date().toISOString() }))
 econExtras.post('/api/challenge/v2/updateProgress', (_req, res) => res.json({ success: true, error: '' }))
@@ -121,8 +158,6 @@ econExtras.get('/api/CampusCard/v1/SignUpBonus', (_req, res) => res.json({ RRPlu
 econExtras.all('/api/CampusCard/v1/UpdateAndGetSubscription', (_req, res) => res.json({}))
 econExtras.get('/api/subscriptionseasons/v1/seasons/current', (_req, res) => res.json([]))
 econExtras.get(['/api/makerai/checkfreetrialeligibility', '/api/incentivizedreferrals/progress'], (_req, res) => res.json(false))
-econExtras.get(['/api/itemWishlists/v1/wishlist/me', '/api/itemWishlists/v1/wishlist/:accountId'], (_req, res) => res.json([]))
-econExtras.post('/api/avatar/v1/lockeditems/bulk', (_req, res) => res.json([]))
 econExtras.get(['/api/roomcurrencies/v1/currencies', '/econ/roomInventory/room/:roomId', '/econ/roomInventory/room/:roomId/player',
 	'/econ/roomInventoryItemTags/room/:roomId', '/econ/roomGiftDropShops/room/:roomId', '/api/roomconsumables/v1/roomConsumable/room/:roomId',
 	'/api/roomconsumables/v1/roomConsumable/room/:roomId/me', '/api/ugcPurchasables/v1/items/room/:roomId'], (_req, res) => res.json([]))

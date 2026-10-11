@@ -1,0 +1,82 @@
+// The economy's foundation: token balances (and setting them from the panel), saved outfits, wishlists,
+// gifts, consumables, equipment and influencer support.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { FORM, useServer, wait } from './harness.js'
+
+const { player, panelOwner } = useServer('wallet')
+
+const get = async (p, path) => (await p.call('GET', path)).json()
+const body = (fields) => new URLSearchParams(fields).toString()
+
+let a, b, panel
+
+test('a new player starts with the starting tokens, on either service, and the panel can set them live', async () => {
+	a = await player('76561190000000901')
+	b = await player('76561190000000902')
+	panel = await panelOwner()
+	assert.deepEqual(await get(a, '/svc/econ/api/storefronts/v4/balance/2'), [{ CurrencyType: 2, Platform: -2, Balance: 10000 }])
+	assert.equal((await get(a, '/svc/api/api/storefronts/v4/balance/2'))[0].Balance, 10000)
+	assert.equal((await get(a, '/svc/econ/api/storefronts/v4/balance/99'))[0].Balance, 0) // not a currency anyone holds
+
+	assert.equal((await panel('GET', `/players/${a.id}`)).body.tokens, 10000)
+	assert.equal((await panel('PATCH', `/players/${a.id}`, { tokens: -5 })).status, 400)
+	const saved = await panel('PATCH', `/players/${a.id}`, { tokens: 500 })
+	assert.ok(saved.body.changed.includes('tokens (500)'))
+	await wait()
+	assert.equal(a.notes.find((n) => n.Id === '61').Msg.Balance, 500)
+	assert.equal((await get(a, '/svc/econ/api/storefronts/v4/balance/2'))[0].Balance, 500)
+})
+
+test('outfits save into slots and come back', async () => {
+	assert.equal((await a.call('POST', '/svc/econ/api/avatar/v4/saved/set', { Name: 'no slot' })).status, 400)
+	const outfit = { Slot: 2, OutfitSelections: 'x,,0', FaceFeatures: '{}', SkinColor: 's', HairColor: 'h' }
+	assert.deepEqual(await (await a.call('POST', '/svc/econ/api/avatar/v4/saved/set', outfit)).json(), { Success: true, Slot: 2 })
+	assert.deepEqual(await (await a.call('POST', '/svc/econ/api/avatar/v3/saved/set', { ...outfit, SkinColor: 't' })).json(), { ...outfit, SkinColor: 't' })
+	assert.deepEqual(await get(a, '/svc/econ/api/avatar/v3/saved'), [{ ...outfit, SkinColor: 't' }])
+	assert.deepEqual(await get(b, '/svc/econ/api/avatar/v3/saved'), [])
+	assert.ok((await get(a, '/svc/econ/api/avatar/v4/items')).length > 50) // the defaults are always wearable
+})
+
+test('a wishlist holds store items and custom items once each, and friends can see who wants what', async () => {
+	const add = (p, fields) => p.call('POST', '/svc/econ/api/itemWishlists/v1/wishlist/add', body(fields), FORM)
+	assert.equal((await (await add(a, { purchasableItemId: 'abc' })).json()).Error, 'No item was specified.')
+	const added = await (await add(a, { purchasableItemId: 123 })).json()
+	assert.equal(added.Value.PurchasableItemId, 123)
+	assert.equal((await (await add(a, { purchasableItemId: 123 })).json()).Value.WishlistItemId, added.Value.WishlistItemId) // not twice
+	const guid = '0e72ba09-a21e-4a6a-b64e-733b9b074623'
+	await add(a, { customAvatarItemId: guid.toUpperCase() })
+	const mine = await get(a, '/svc/econ/api/itemWishlists/v1/wishlist/me')
+	assert.deepEqual(mine.map((w) => w.CustomAvatarItemId ?? w.PurchasableItemId).sort(), [123, guid].sort())
+	assert.equal((await get(b, `/svc/econ/api/itemWishlists/v1/wishlist/${a.id}`)).length, 2)
+
+	const who = await (await b.call('POST', '/svc/econ/api/itemWishlists/v1/isonwishlist/bulk', body({ accountIds: `${a.id},${b.id}`, purchasableItemId: 123 }), FORM)).json()
+	assert.deepEqual(who, [true, false])
+	await a.call('POST', '/svc/econ/api/itemWishlists/v1/wishlist/remove', body({ purchasableItemId: 123 }), FORM)
+	assert.equal((await get(a, '/svc/econ/api/itemWishlists/v1/wishlist/me')).length, 1)
+})
+
+test('gifts, consumables and equipment answer even when there are none, and nobody opens another player\'s gift', async () => {
+	assert.deepEqual(await get(a, '/svc/econ/api/avatar/v2/gifts'), [])
+	assert.deepEqual(await (await a.call('POST', '/svc/econ/api/avatar/v2/gifts/consume', 'Id=999', FORM)).json(), { error: '', success: true, value: null })
+	assert.deepEqual(await get(a, '/svc/econ/api/consumables/v2/getUnlocked'), [])
+	assert.deepEqual(await get(a, '/svc/api/api/consumables/v2/getUnlocked'), [])
+	assert.deepEqual(await (await a.call('POST', '/svc/econ/api/consumables/v1/consume', { Id: 5, DeltaCount: 1 })).json(), { error: '', success: true, value: null })
+	assert.deepEqual(await get(a, '/svc/econ/api/equipment/v2/getUnlocked'), [])
+	assert.equal((await a.call('PUT', '/svc/econ/api/equipment/v1/update', [{ ModificationGuid: 'g', Favorited: true }])).status, 200)
+	assert.equal((await a.call('PUT', '/svc/econ/api/equipment/v1/update', { not: 'a list' })).status, 400)
+	assert.deepEqual(await get(a, '/svc/econ/econ/customAvatarItems/v1/owned'), { Results: [], TotalResults: 0 })
+})
+
+test('a player can support an influencer the panel has marked as one', async () => {
+	const support = (p, id) => p.call('POST', '/svc/econ/api/influencerpartnerprogram/support', body({ influencerAccountId: id }), FORM)
+	assert.equal((await support(a, b.id)).status, 400) // b isn't an influencer yet
+	await panel('PATCH', `/players/${b.id}`, { data: { isInfluencer: true } })
+	assert.deepEqual((await get(a, '/svc/econ/api/influencerpartnerprogram/influencers')).InfluencerIds, [b.id])
+	assert.equal((await support(a, a.id)).status, 400) // not yourself
+	assert.equal((await support(a, b.id)).status, 200)
+	assert.equal(await get(a, '/svc/econ/api/influencerpartnerprogram/myinfluencer'), b.id)
+	assert.equal(await get(b, `/svc/econ/api/influencerpartnerprogram/influencer?accountId=${a.id}`), b.id)
+	await a.call('POST', '/svc/econ/api/influencerpartnerprogram/remove', body({ influencerAccountId: b.id }), FORM)
+	assert.equal(await get(a, '/svc/econ/api/influencerpartnerprogram/myinfluencer'), 0)
+})

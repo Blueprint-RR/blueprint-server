@@ -21,7 +21,16 @@ import { econ } from './recnet/econ.js'
 import { img } from './recnet/img.js'
 import { apiExtras, econExtras } from './recnet/extras.js'
 import { cdn, playerSettings, storage } from './recnet/files.js'
-import { chat, clubs, dataCollection, link, storefronts } from './recnet/community.js'
+import { chat } from './recnet/chat.js'
+import { clubs } from './recnet/clubs.js'
+import { commerce, dataCollection, link, moderationService, platformNotifications, storefronts } from './recnet/community.js'
+import { customItems } from './recnet/customitems.js'
+import { events } from './recnet/events.js'
+import { inventions } from './recnet/inventions.js'
+import { wallet } from './recnet/wallet.js'
+import { store } from './recnet/store.js'
+import { images } from './recnet/images.js'
+import { moderation } from './recnet/moderation.js'
 import { match } from './recnet/match.js'
 import { attachHub, notify } from './recnet/notify.js'
 import { rooms } from './recnet/rooms.js'
@@ -77,8 +86,8 @@ app.use('/svc', (req, _res, next) => {
 app.get('/', nameServer)
 app.use('/svc/auth', auth)
 app.use('/svc/accounts', accounts)
-app.use('/svc/api', api, social, apiExtras, playerSettings)
-app.use('/svc/econ', econ, econExtras, storefronts)
+app.use('/svc/api', api, social, moderation, images, events, inventions, customItems, wallet, store, apiExtras, playerSettings)
+app.use('/svc/econ', wallet, store, econ, econExtras, storefronts)
 app.use('/svc/chat', chat)
 app.use('/svc/clubs', clubs)
 app.use('/svc/datacollection', dataCollection)
@@ -90,6 +99,9 @@ app.use('/svc/rooms', rooms)
 app.use('/svc/notify', notify)
 app.use('/svc/storage', storage)
 app.use('/svc/cdn', cdn)
+app.use('/svc/commerce', commerce)
+app.use('/svc/platformnotifications', platformNotifications)
+app.use('/svc/moderation', moderationService)
 
 // Nothing above answered. Say so in the log (and in the panel's list of unanswered requests): that
 // list is how the next endpoint to build gets chosen.

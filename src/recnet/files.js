@@ -9,7 +9,7 @@ import { dirname, join, normalize, sep } from 'node:path'
 import { Router } from 'express'
 import { DATA_DIR, ROOT, staticJson } from '../config.js'
 import { db } from '../db.js'
-import { field, requireAccount } from './common.js'
+import { field, multipart, requireAccount } from './common.js'
 
 // ---------------------------------------------------------------- player settings
 
@@ -73,22 +73,11 @@ export const storage = Router()
 
 storage.get('/', (_req, res) => res.type('text/plain').send('hello, world!'))
 
-// The client posts multipart form data: a FileType number and the file. Node's own Request
-// parses the multipart body, so there is nothing extra to install.
+// The client posts multipart form data: a FileType number and the file.
 storage.post('/upload', requireAccount, async (req, res) => {
-	let form
-	try {
-		const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : '')
-		form = await new Request('https://local/upload', { method: 'POST', headers: { 'content-type': req.headers['content-type'] ?? '' }, body }).formData()
-	} catch {
-		form = null
-	}
-	const text = (name) => {
-		if (!form) return field(req, name)
-		for (const [key, value] of form.entries()) if (typeof value === 'string' && key.toLowerCase() === name.toLowerCase()) return value
-		return ''
-	}
-	const file = form ? [...form.values()].find((v) => typeof v === 'object' && v !== null && 'arrayBuffer' in v) : null
+	const form = await multipart(req)
+	const text = form ? form.text : (name) => field(req, name)
+	const file = form?.file
 	if (file) {
 		if (file.size > MAX_UPLOAD) return res.status(413).json({ error: 'file exceeds the ' + MAX_UPLOAD + '-byte upload limit' })
 		const fileType = Number(text('FileType') || '0')

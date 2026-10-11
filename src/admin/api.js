@@ -23,6 +23,7 @@ import { allRoomSummaries, clearSubRoomSave, getRoomById, publishSave, subRoomSa
 import { broadcast, connectedAccountIds, notifyPlayer } from '../recnet/notify.js'
 import { sendMessage } from '../recnet/social.js'
 import { IMAGE_DIR } from '../recnet/img.js'
+import { balanceOf, setBalance } from '../recnet/wallet.js'
 import { toAccountDto, toSelfAccountDto } from '../accounts.js'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -379,6 +380,7 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		banned: !!account.banned,
 		level: account.level,
 		xp: account.xp,
+		tokens: balanceOf(account.id),
 		createdAt: account.created_at,
 		lastLogin: account.last_login_at,
 		online: !!presence,
@@ -431,6 +433,12 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 		fields[key] = value
 		changed.push(label)
 	}
+	let tokens
+	if (body.tokens !== undefined && Number(body.tokens) !== balanceOf(account.id)) {
+		tokens = Number(body.tokens)
+		if (!Number.isInteger(tokens) || tokens < 0 || tokens > 2_000_000_000) return fail(res, 400, 'Tokens have to be a whole number from 0 to 2000000000.')
+		changed.push('tokens (' + tokens + ')')
+	}
 	if (typeof body.role === 'string' && body.role !== account.role) {
 		if (builtIn) return fail(res, 400, "The built-in account's role can't change.")
 		if (!(body.role in GAME_ROLES)) return fail(res, 400, 'Unknown role.')
@@ -475,6 +483,7 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 	else if (body.clearPassword === true && hasPassword(account)) clearPassword(account.id)
 	if (Object.keys(fields).length) updateAccount(account.id, fields)
 	if (data !== undefined) setAccountData(account.id, data)
+	if (tokens !== undefined) setBalance(account.id, tokens)
 	if (avatar === null) db.prepare("DELETE FROM account_blobs WHERE account_id = ? AND kind = 'avatar'").run(account.id)
 	else if (avatar !== undefined) setBlob(account.id, 'avatar', avatar)
 	if (fields.banned) {

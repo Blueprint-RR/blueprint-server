@@ -612,6 +612,9 @@ function playerPage(p) {
             <div class="field"><label for="p-xp">XP</label>
               <input class="input" id="p-xp" name="xp" type="number" min="0" step="1" value="${p.xp}" ${off}></div>
           </div>
+          <div class="field"><label for="p-tokens">Tokens</label>
+            <input class="input" id="p-tokens" name="tokens" type="number" min="0" step="1" value="${p.tokens}" ${off}>
+            <span class="hint">What they have to spend in the store. A change shows in their game straight away.</span></div>
           ${p.builtIn ? "" : `
           <div class="field"><label for="p-password">Game password: ${p.hasPassword ? "one is set" : "none set"}</label>
             <input class="input" id="p-password" name="password" type="password" autocomplete="new-password" placeholder="${p.hasPassword ? "Type a new one to replace it" : "Type one to set it"}" ${off}>
@@ -1101,7 +1104,7 @@ document.addEventListener("submit", (event) => {
     for (const name of ["displayName", "username", "bio", "profileImage", "role"]) {
       if (form[name] && !form[name].disabled) body[name] = form[name].value;
     }
-    for (const name of ["level", "xp"]) if (form[name] && !form[name].disabled) body[name] = Number(form[name].value);
+    for (const name of ["level", "xp", "tokens"]) if (form[name] && !form[name].disabled) body[name] = Number(form[name].value);
     if (form.password && !form.password.disabled && form.password.value) body.password = form.password.value;
     body.banned = form.querySelector('[data-action="player-ban-toggle"]')?.getAttribute("aria-checked") === "true";
     if (!form.querySelector('[data-action="player-ban-toggle"]')) delete body.banned;

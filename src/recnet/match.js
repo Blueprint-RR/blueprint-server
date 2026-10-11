@@ -8,18 +8,24 @@
 import { Router } from 'express'
 import { getAccount, steamIdsOf } from '../accounts.js'
 import { GAME_VERSION, config } from '../config.js'
+import { db, now } from '../db.js'
 import { signClaims, verify } from '../jwt.js'
-import { notifyPlayers } from './notify.js'
+import { notifyPlayer, notifyPlayers } from './notify.js'
 import {
-	clearPresence, createInstance, getInstance, joinableInstance, ownedInstance, presenceOf, touchPresence,
+	clearPresence, createInstance, getInstance, joinableInstance, onlineAccountIds, ownedInstance, playersIn, presenceOf, touchPresence,
 } from '../presence.js'
 import { ACCESSIBILITY, ROLE, findRoom, getOrCreateDorm, recordVisit } from '../rooms.js'
 import { field, idList, optionalAccount, requireAccount } from './common.js'
+import { getClub, isClubMember, publicClubhouses } from './clubs.js'
+import { getEvent, responseOf } from './events.js'
 import { friendIds } from './social.js'
 
 export const match = Router()
 
-const ERROR = { Success: 0, NoSuchRoom: 20, RoomIsPrivate: 22, BannedFromRoom: 7 }
+const ERROR = {
+	Success: 0, PlayerNotOnline: 2, InsufficientSpace: 3, BannedFromRoom: 7, AlreadyInTargetInstance: 17, NoSuchRoom: 20,
+	RoomIsPrivate: 22, EventIsPrivate: 35, RoomInviteExpired: 40, InstanceJoinNotPermitted: 76,
+}
 const INSTANCE_TYPE = { Public: 0, Private: 1, Dormroom: 2 }
 const EMPTY_CORRELATION_ID = '00000000-0000-0000-0000-000000000000'
 
@@ -162,6 +168,18 @@ function enter(req, accountId, instance) {
 	pushPresence(accountId)
 }
 
+/**
+ * Moves an online player into their own dorm, as a kick does: their game follows the presence change.
+ * Offline players are left alone. Returns the dorm instance, or null.
+ */
+export function sendToDorm(accountId) {
+	if (!presenceOf(accountId)) return null
+	const instance = dormInstance(playerDorm(accountId), accountId)
+	touchPresence(accountId, { roomInstance: instance })
+	pushPresence(accountId)
+	return instance
+}
+
 export function pushPresence(accountId) {
 	const presence = presenceOf(accountId)
 	const friends = friendIds(accountId)
@@ -297,6 +315,99 @@ match.post(['/matchmake/instance/:instanceId'], requireAccount, (req, res) => {
 	if (!instance) return matchmakeResult(req, res, ERROR.NoSuchRoom, null)
 	enter(req, req.accountId, instance)
 	matchmakeResult(req, res, 0, instance)
+})
+
+// ---- invites: "come join me" ----
+// Ported from RecFlare's match worker (MIT, djdevin). An invite is a row (its id is what the game
+// redeems) plus a MessageReceived frame. This build is past the 20230414 cutoff, so it gets the v2
+// message: type 6, with Data a JSON string naming the invite.
+
+const INVITE_TTL_MS = 5 * 60_000
+const GAME_INVITE_V2 = 6
+const PLAY_TOGETHER = 22
+
+function dropExpiredInvites() {
+	db.prepare('DELETE FROM room_invites WHERE created_at < ?').run(new Date(Date.now() - INVITE_TTL_MS).toISOString())
+}
+
+const inviteDto = (row) => ({ RoomInviteId: row.id, FromPlayerId: row.from_player_id, ToPlayerId: row.to_player_id, RoomId: row.room_id })
+
+match.post('/invite', requireAccount, (req, res) => {
+	const toId = Number.parseInt(field(req, 'playerId'), 10)
+	if (!Number.isInteger(toId) || toId === 0) return res.status(400).end()
+	const instance = getInstance(Number.parseInt(field(req, 'roomInstanceId'), 10)) ?? null
+	dropExpiredInvites()
+	const id = Number(db.prepare('INSERT INTO room_invites (from_player_id, to_player_id, room_id, created_at) VALUES (?, ?, ?, ?)')
+		.run(req.accountId, toId, instance?.roomId ?? null, now()).lastInsertRowid)
+	const row = db.prepare('SELECT * FROM room_invites WHERE id = ?').get(id)
+	// Not kept in the inbox: an invite is only good for a few minutes, so it is a live message.
+	notifyPlayer(toId, 2, {
+		Id: Date.now(), FromPlayerId: req.accountId, ToPlayerId: toId, Type: GAME_INVITE_V2,
+		Data: JSON.stringify({ InviteId: id, Name: instance?.name ?? '', InviteMode: PLAY_TOGETHER }),
+		SentTime: now(), RoomId: instance?.roomId ?? null,
+	})
+	res.json(inviteDto(row))
+})
+
+// Redeeming an invite: join the inviter wherever they are now.
+match.post('/matchmake/invite/:inviteId', requireAccount, (req, res) => {
+	dropExpiredInvites()
+	const invite = db.prepare('SELECT * FROM room_invites WHERE id = ?').get(Number(req.params.inviteId))
+	if (!invite) return matchmakeResult(req, res, ERROR.RoomInviteExpired, null)
+	if (invite.to_player_id !== req.accountId) return matchmakeResult(req, res, ERROR.InstanceJoinNotPermitted, null)
+	const instance = presenceOf(invite.from_player_id)?.roomInstance
+	if (!instance) return matchmakeResult(req, res, ERROR.PlayerNotOnline, null)
+	if (presenceOf(req.accountId)?.roomInstance?.roomInstanceId === instance.roomInstanceId) {
+		return matchmakeResult(req, res, ERROR.AlreadyInTargetInstance, null)
+	}
+	// This skips room matchmaking, so the head count is checked here. (Room bans aren't stored yet;
+	// when they are, check them here too, or an invite becomes a way around one.)
+	if (instance.maxCapacity && playersIn(instance.roomInstanceId).length >= instance.maxCapacity) {
+		return matchmakeResult(req, res, ERROR.InsufficientSpace, null)
+	}
+	enter(req, req.accountId, instance)
+	matchmakeResult(req, res, ERROR.Success, instance)
+})
+
+// Joining a player event: the event's room (and subroom), behind a check on the event. A private
+// event lets in its creator and anyone invited or answering; unknown and private look the same.
+match.post('/matchmake/event/:eventId', requireAccount, (req, res) => {
+	const event = getEvent(Number(req.params.eventId))
+	if (!event) return matchmakeResult(req, res, ERROR.NoSuchRoom, null)
+	const open = event.Accessibility === ACCESSIBILITY.Public || event.Accessibility === ACCESSIBILITY.Unlisted
+	if (!open && event.CreatorPlayerId !== req.accountId && !responseOf(event.PlayerEventId, req.accountId)) {
+		return matchmakeResult(req, res, ERROR.EventIsPrivate, null)
+	}
+	const room = findRoom(String(event.RoomId))
+	if (!room) return matchmakeResult(req, res, ERROR.NoSuchRoom, null)
+	const joinMode = Number(field(req, 'JoinMode')) || 0
+	const { instance, errorCode } = resolveInstance(room, req.accountId, { isPrivate: joinMode === 2, subRoomId: event.SubRoomId ?? undefined })
+	if (!instance) return matchmakeResult(req, res, errorCode, null)
+	enter(req, req.accountId, instance)
+	matchmakeResult(req, res, ERROR.Success, instance)
+})
+
+// Going to a club's clubhouse: members only. "No such club", "no clubhouse" and "not a member" look
+// the same, so non-members can't find out which clubs have one.
+match.post('/matchmake/club/:clubId', requireAccount, (req, res) => {
+	const club = getClub(Number(req.params.clubId))
+	if (!club?.ClubhouseRoomId || !isClubMember(club.ClubId, req.accountId)) return matchmakeResult(req, res, ERROR.NoSuchRoom, null)
+	const room = findRoom(String(club.ClubhouseRoomId))
+	if (!room) return matchmakeResult(req, res, ERROR.NoSuchRoom, null)
+	const joinMode = Number(field(req, 'JoinMode')) || 0
+	const { instance, errorCode } = resolveInstance(room, req.accountId, { isPrivate: joinMode === 2 })
+	if (!instance) return matchmakeResult(req, res, errorCode, null)
+	enter(req, req.accountId, instance)
+	matchmakeResult(req, res, ERROR.Success, instance)
+})
+
+// The busiest public clubhouses right now, by how many players are standing in them.
+match.get('/clubhousesearch/mostactivenow', (_req, res) => {
+	const busy = publicClubhouses()
+		.map((c) => ({ RoomId: c.clubhouse_room_id, ClubId: c.id, PlayerCount: onlineAccountIds().filter((id) => presenceOf(id)?.roomInstance?.roomId === c.clubhouse_room_id).length }))
+		.filter((c) => c.PlayerCount > 0)
+		.sort((a, b) => b.PlayerCount - a.PlayerCount || a.ClubId - b.ClubId)
+	res.json(busy.slice(0, 50))
 })
 
 // Must come after every fixed /matchmake/... path.

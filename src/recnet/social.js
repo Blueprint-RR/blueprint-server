@@ -29,11 +29,11 @@ function setType(ownerId, otherId, type) {
 export const friendIds = (accountId) =>
 	db.prepare('SELECT other_id FROM relationships WHERE owner_id = ? AND type = ?').all(accountId, TYPE.Friend).map((r) => r.other_id)
 
-export function sendMessage(fromId, toId, type, data = '', roomId = null) {
+export function sendMessage(fromId, toId, type, data = '', roomId = null, playerEventId = null) {
 	const sentAt = now()
-	const id = Number(db.prepare('INSERT INTO messages (from_player_id, to_player_id, type, data, room_id, sent_at) VALUES (?, ?, ?, ?, ?, ?)')
-		.run(fromId, toId, type, data, roomId, sentAt).lastInsertRowid)
-	const message = { Id: id, FromPlayerId: fromId, ToPlayerId: toId, SentTime: sentAt, Type: type, Data: data, RoomId: roomId, PlayerEventId: null }
+	const id = Number(db.prepare('INSERT INTO messages (from_player_id, to_player_id, type, data, room_id, player_event_id, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+		.run(fromId, toId, type, data, roomId, playerEventId, sentAt).lastInsertRowid)
+	const message = { Id: id, FromPlayerId: fromId, ToPlayerId: toId, SentTime: sentAt, Type: type, Data: data, RoomId: roomId, PlayerEventId: playerEventId }
 	notifyPlayer(toId, 2, message) // MessageReceived
 	return message
 }
@@ -135,7 +135,7 @@ for (const [path, column, value] of [
 
 // ---- messages ----
 
-const toMessage = (r) => ({ Id: r.id, FromPlayerId: r.from_player_id, ToPlayerId: r.to_player_id, SentTime: r.sent_at, Type: r.type, Data: r.data, RoomId: r.room_id, PlayerEventId: null })
+const toMessage = (r) => ({ Id: r.id, FromPlayerId: r.from_player_id, ToPlayerId: r.to_player_id, SentTime: r.sent_at, Type: r.type, Data: r.data, RoomId: r.room_id, PlayerEventId: r.player_event_id ?? null })
 
 social.get('/api/messages/v2/get', requireAccount, (req, res) => {
 	res.json(db.prepare('SELECT * FROM messages WHERE to_player_id = ? ORDER BY id').all(req.accountId).map(toMessage))

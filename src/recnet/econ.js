@@ -46,30 +46,13 @@ export function avatarOf(accountId) {
 	return made
 }
 
-const str = (v) => (typeof v === 'string' ? v : '')
-const num = (v) => (typeof v === 'number' ? v : 0)
-
-/** The camelCase projection /api/avatar/v4/items serves. The two default lists below serve theirs raw. */
-const toAvatarItemV4 = (item) => ({
-	avatarItemId: num(item.AvatarItemId),
-	avatarItemDesc: str(item.AvatarItemDesc),
-	friendlyName: str(item.FriendlyName),
-	tooltip: str(item.Tooltip),
-	tagList: str(item.TagList),
-	avatarItemType: num(item.AvatarItemType),
-	rarity: num(item.Rarity),
-	isBaseAvatarItem: item.IsBaseAvatarItem === true,
-})
-
 // ---- items ----
 
 econ.get('/api/avatar/v1/defaultunlocked', (_req, res) => res.json(defaultAvatarItems))
 econ.get('/api/avatar/v1/defaultbaseavataritems', (_req, res) => res.json(defaultBaseAvatarItems))
 
 // What the player owns, then the default catalog. Nobody owns anything extra yet.
-econ.get('/api/avatar/v4/items', requireAccount, (_req, res) => res.json(defaultAvatarItems.map(toAvatarItemV4)))
 
-econ.get('/econ/customAvatarItems/v1/owned', requireAccount, (_req, res) => res.json({ Results: [], TotalResults: 0 }))
 
 // ---- the avatar itself ----
 
@@ -97,13 +80,9 @@ econ.get('/api/avatar/v2/:id', (req, res, next) => {
 })
 
 // Saved outfit slots and pending gifts: none yet.
-econ.get('/api/avatar/v3/saved', requireAccount, (_req, res) => res.json([]))
-econ.get('/api/avatar/v2/gifts', requireAccount, (_req, res) => res.json([]))
 
 // ---- things read at login that are empty until they are built ----
 
-econ.get('/api/equipment/v2/getUnlocked', requireAccount, (_req, res) => res.json([]))
-econ.get('/api/consumables/v2/getUnlocked', requireAccount, (_req, res) => res.json([]))
 econ.get('/api/objectives/v1/myprogress', requireAccount, (_req, res) => res.json(myProgress))
 
 // The five-step new player checklist, as RecFlare serves it.

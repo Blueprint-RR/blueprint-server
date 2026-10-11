@@ -1,0 +1,84 @@
+# Blueprint server: working notes
+
+Running notes for the "make everything work" push. Decisions, gotchas, what's left.
+
+## Goal
+Every RecNet call the 20230616 client makes gets a real answer. RecFlare (`Music\Blueprint\recflare\Recflare Server`,
+MIT, djdevin) is the main reference and may be copied from; keep its license notice (static/RECFLARE-LICENSE.txt).
+CannedNet 2023 (MIT, Lapis) and Deluxe are secondary references.
+
+## How coverage is measured
+`tools/coverage.mjs` fires every route RecFlare defines at the running server and lists the ones our
+server logs as `[STUB]`, then filters to paths the 2023 client references in `stringliteral.json`.
+- 2026-10-10: 159 unanswered routes referenced by the client.
+- A replay that tries GET first hides POST-only routes. Read the `[STUB]` lines in the server log instead.
+
+## Decision: port, don't run RecFlare
+RecFlare can't run locally as-is (Wrangler + D1/KV/R2/Durable Object bindings; its README says local isn't
+supported), and swapping to it would drop our panel, whitelist and Steam linking. D1 is SQLite, so its tables and
+queries port straight into node:sqlite. Port feature by feature into src/recnet, with a test per feature.
+- RecFlare sometimes defines a route twice: a stub in `api` and the real one in `econ`. The coverage script fires at
+  RecFlare's service, so a few "missing" routes are ones we already answer elsewhere.
+
+## Batches (in order)
+1. Misc quick answers: voice/config, emoji whitelist, equipment/consumables getUnlocked, friend online status,
+   charades words, kick/report sinks, playerwarnings, rooms verifyRole, platform notification categories,
+   commerce reads, lists, deviceauthorization, matchmake club/event/invite.
+2. Chat threads (DMs): /thread, /thread/withmembers, /thread/:id/message, party invite settings.
+3. Images / photos: upload saved, v6 feeds, named, bulk, cheer, modify, delete, report.
+4. Player events.
+5. Clubs: create, get, delete, members, announcements, home club.
+6. Inventions.
+7. Custom avatar items.
+8. Econ: room currencies, room keys, room consumables, wishlist, storefront buys, influencers.
+9. Leaderboards, room comments, rooms delete / experience.
+
+## Open problems
+- Room bans aren't stored (rooms/:id/bans answers []). When they are, check them in /matchmake/invite too.
+- The hub delivers a player's frames to their own sockets and to sockets subscribed to them (RecFlare does the
+  same; the 2023 client never subscribes). If a client ever does, personal frames would leak to subscribers.
+- PLAY as Coach went to a black screen and crashed after `config/v1/backtrace`. The Unity log was overwritten by a
+  Rec Room Legacy session (they share LocalLow). `game\Play Blueprint.bat` now starts the game with
+  `-logFile Player-Blueprint.log` so the next crash keeps its own log.
+
+## Done
+- Batch 1 (2026-10-10): src/recnet/moderation.js (instantKick, roomModKick, voteToKick, playerwarnings, verifyRole),
+  match invites + /matchmake/invite/:id, emoji whitelist, charades, gifts/generate, friendOnlineStatus, voice config,
+  commerce / platformnotifications / moderation services. Tests: test/moderation.test.js. 159 -> 134 missing.
+  - Kicks go through sendToDorm() in match.js plus a ModerationKick (22) frame.
+- Batch 2: src/recnet/chat.js (threads, DMs, party chat, read pointers, snooze/favorite, privacy, live push as
+  ChatMessageReceived). Tests: test/chat.test.js. Shared test setup moved to test/harness.js. 134 -> 128.
+- Batch 3: src/recnet/images.js (share camera uploads, photo lists with private-for-owner, tagged feed, room wall,
+  slideshow, bulk, cheers, description/accessibility/delete, in-game profile pictures, reports, tagging setting).
+  multipart() moved to common.js. New tables images, image_cheers, reports. Tests: test/images.test.js.
+- Batch 4: src/recnet/events.js (create/edit/cancel, RSVPs, bulk invites into the inbox as type 81, browser,
+  search by #tag and words, live/room/club lists, reports) + /matchmake/event/:id. Tables events, event_attendees,
+  event_tags; messages.player_event_id. Tests: test/events.test.js.
+- Batch 5: src/recnet/clubs.js (create/modify/delete, join modes, ranks, members, search, announcements, gallery,
+  clubhouse, home club, creator subscriptions) + /matchmake/club/:id and a live most-active-clubhouses list.
+  Tables clubs, club_members, club_announcements. Tests: test/clubs.test.js.
+- Batch 6: src/recnet/inventions.js (save v6/v9 against the uploaded .inv with its SHA-256, publish, search incl.
+  @creator, tags, cheers, lineage ownership, v1/v2 edits, unpublish, delete; grantInvention() for the store) and
+  src/recnet/customitems.js (multipart create, private-to-maker, edit, search, bulk, delete, report). Both keep the
+  whole client record as JSON plus indexed copies. multipart() gained fileNamed(). Tests: test/creations.test.js.
+- Batch 7a: src/recnet/wallet.js (token balances with the startingTokens setting, default 10000; owned avatar items,
+  equipment, custom items; consumables; gift boxes; saved outfits; wishlists; influencers via account data
+  isInfluencer). Panel player editor has a Tokens field (PATCH tokens). test/harness.js has panelOwner().
+  Tests: test/wallet.test.js.
+  - The vote's reason is stored on the calling ballot, so the kicked player sees why (RecFlare sends the deciding
+    ballot's reason, which is usually empty).
+- moderationBlockDetails answers POST (the 2023 client POSTs it; a 404 there was "code: block").
+- hile / referee answer POST; account/bulk answers POST.
+
+## 7b store purchases — IN PROGRESS (2026-10-10, stopped for usage)
+- `src/recnet/store.js` written and mounted on /svc/api and /svc/econ (before the extras):
+  buyItem, items/bulkpurchase, POST items/purchaseInfos, ugcPurchasables/v1/items/bulk,
+  avatar/v1/lockeditems/bulk (catalog built from the storefronts; an empty request still answers []),
+  buyInvention v2 (GET) and v3 (POST). The lockeditems [] stubs were removed from extras.js.
+- Imports checked against wallet/customitems/inventions exports. `npm test` 65/65, but there is NO store test yet.
+- The live server has NOT been restarted with store.js. It still runs the 23:56 build.
+- Left to do: write test/store.test.js (buyItem self + gift, price mismatch 409, insufficient balance,
+  bulk partial success, custom item pays creator, invention purchase pays maker, query-drop roll);
+  then restart live, re-run coverage, then 7c (room economy).
+- The community.js GET items/purchaseInfos [] stub is still there; the client's real verb is unconfirmed.
+- Test harness: random ports sometimes collide ("server did not start"); a re-run passes.

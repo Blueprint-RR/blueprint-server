@@ -4,6 +4,7 @@ import { Router } from 'express'
 import {
 	getAccount, mergeAccountData, placeholderAccount, searchAccounts, toAccountDto, toSelfAccountDto, updateAccount,
 } from '../accounts.js'
+import { staticJson } from '../config.js'
 import { db } from '../db.js'
 import { field, idList, requireAccount } from './common.js'
 
@@ -22,6 +23,12 @@ accounts.get('/account/search', (req, res) => {
 
 // One entry for every id asked about, whether or not the account exists.
 accounts.get('/account/bulk', (req, res) => res.json(idList(req.query.id).map((id) => toAccountDto(read(id)))))
+// The same lookup with the ids in the body, which the game uses once a friends list would overflow the URL.
+// The emoji a player may show next to their name (RecFlare's list, in the picker's order).
+const emojis = staticJson('whitelisted-emojis.json')
+accounts.get('/emojiConfig/whitelistedEmojis', (_req, res) => res.json(emojis))
+
+accounts.post('/account/bulk', (req, res) => res.json(idList(req.body?.id).map((id) => toAccountDto(read(id)))))
 
 accounts.get('/account/:id/bio', (req, res) => {
 	const accountId = Number(req.params.id)

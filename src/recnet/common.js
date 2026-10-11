@@ -44,6 +44,33 @@ export function field(req, name) {
 	return ''
 }
 
+/**
+ * A multipart upload, parsed. The raw body parser keeps multipart bodies as bytes and Node's own Request
+ * parses them, so there is nothing extra to install. Null when the body isn't multipart.
+ * text(name) reads a field (any case); file is the first uploaded file, if any; fileNamed(name) is the
+ * file sent under that field name.
+ */
+export async function multipart(req) {
+	let form
+	try {
+		const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : '')
+		form = await new Request('https://local/upload', { method: 'POST', headers: { 'content-type': req.headers['content-type'] ?? '' }, body }).formData()
+	} catch {
+		return null
+	}
+	const text = (name) => {
+		for (const [key, value] of form.entries()) if (typeof value === 'string' && key.toLowerCase() === name.toLowerCase()) return value
+		return ''
+	}
+	const isFile = (v) => typeof v === 'object' && v !== null && 'arrayBuffer' in v
+	const file = [...form.values()].find(isFile) ?? null
+	const fileNamed = (name) => {
+		const value = form.get(name)
+		return isFile(value) ? value : null
+	}
+	return { text, file, fileNamed }
+}
+
 /** Every `id` in a query string like ?id=1&id=2,3 as numbers. */
 export function idList(value) {
 	const raw = Array.isArray(value) ? value : value === undefined ? [] : [value]

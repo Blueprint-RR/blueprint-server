@@ -1,6 +1,6 @@
-// Chat, Clubs and DataCollection, plus the store catalogs. For now these answer the reads the game
+// DataCollection, link, commerce, platform notifications, plus the store catalogs. For now these answer the reads the game
 // makes as it starts, with nothing in them, so the menus open instead of erroring. Shapes follow
-// RecFlare's chat, clubs, datacollection and econ workers (MIT, djdevin).
+// RecFlare's datacollection, commerce and econ workers (MIT, djdevin).
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Router } from 'express'
@@ -20,34 +20,37 @@ storefronts.get('/api/storefronts/v3/giftdropstore/:id', (req, res) => {
 })
 storefronts.get('/api/items/purchaseInfos', (_req, res) => res.json([]))
 
-// ---- chat (the watch's messages tab, not voice) ----
-
-export const chat = Router()
-chat.get('/', (_req, res) => res.json({ service: 'chat', status: 'ok' }))
-chat.get('/thread', requireAccount, (_req, res) => res.json([]))
-chat.get('/thread/:id', requireAccount, (_req, res) => res.json([]))
-
-// ---- clubs ----
-
-export const clubs = Router()
-clubs.get('/', (_req, res) => res.json({ service: 'clubs', status: 'ok' }))
-clubs.get(['/club/mine/member', '/club/mine/created', '/account/:accountId/clubs', '/subscription/mine/member'], (_req, res) => res.json([]))
-clubs.get(['/announcements/v2/mine/unread', '/announcements/v2/subscription/mine/unread'], (_req, res) => res.json([]))
-clubs.get('/club/search', (_req, res) => res.json({ Clubs: [], Results: [], TotalResults: 0 }))
-clubs.get('/club/categoryTags', (_req, res) => res.json([]))
-clubs.get('/subscription/subscriberCount/:accountId', (_req, res) => res.json(0))
-// An account's subscription club and its size; nobody has one yet. A named subscription (rrplus) is {}.
-clubs.get('/subscription/details/:id', (req, res) => {
-	if (!/^\d+$/.test(req.params.id)) return res.json({})
-	res.json({ accountId: Number(req.params.id), clubId: 0, subscriberCount: 0 })
-})
-// A 404 is the real answer for "you have no home club".
-clubs.get('/club/home/me', (_req, res) => res.status(404).end())
-
 // ---- link: page-view counters for shared links, thrown away ----
 
 export const link = Router()
 link.post('/pageview/consume', (_req, res) => res.json({}))
+
+// ---- commerce: real-money purchases, of which there are none ----
+// RecFlare's commerce worker: the SKU catalog the store shows, and empty answers around purchases.
+
+export const commerce = Router()
+const skuCatalog = staticJson('commerce-catalog-v1-all.json')
+commerce.get('/api/catalog/v1/all', (_req, res) => res.json(skuCatalog))
+commerce.get('/purchase/v1/hasspentmoney', (_req, res) => res.json(false))
+commerce.all('/purchase/v1/cleanuppending', (_req, res) => res.json([]))
+commerce.get('/purchasecampaign/allcurrent/v2', (_req, res) => res.json([]))
+commerce.get('/reminder/currentTokenBundles/v2', (_req, res) => res.json([]))
+// Nothing is charged; the game just needs a transaction id before it opens the platform store.
+commerce.post('/purchase/v1/initiatepurchase', (_req, res) => res.json({ transactionId: 1234567890 }))
+
+// ---- platform notifications: which kinds of notification a player can switch off ----
+
+export const platformNotifications = Router()
+platformNotifications.get('/config/categories', (_req, res) => {
+	const categories = [{ CategoryId: 2, Importance: 0, Name: 'Friends', Description: 'Friend requests and friend activity', IsMuteable: true }]
+	res.json({ Results: categories, TotalResults: categories.length })
+})
+platformNotifications.get('/accounts/:id/receives/GameplayInvites', requireAccount, (_req, res) => res.json(true))
+
+// ---- moderation service: voice moderation settings ----
+
+export const moderationService = Router()
+moderationService.get('/voice/config', (_req, res) => res.json({}))
 
 // ---- telemetry: accepted and thrown away ----
 

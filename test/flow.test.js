@@ -408,3 +408,12 @@ test('not being blocked reads as category 0, since -1 is a moderator block to th
 	assert.equal(posted.status, 200)
 	assert.deepEqual(await posted.json(), block)
 })
+
+test('the cheat-flag check and the bulk account lookup also answer the POSTs the game sends', async () => {
+	const auth = { authorization: 'Bearer ' + accessToken }
+	const hile = await fetch(GAME + '/svc/api/api/PlayerReporting/v1/hile', { method: 'POST', headers: auth })
+	assert.equal(hile.status, 200)
+	assert.equal(await hile.json(), false)
+	const bulk = await fetch(GAME + '/svc/accounts/account/bulk', { method: 'POST', headers: { ...auth, 'content-type': 'application/x-www-form-urlencoded' }, body: 'id=1&id=6' })
+	assert.deepEqual((await bulk.json()).map((a) => a.accountId), [1, 6])
+})

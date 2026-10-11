@@ -1,0 +1,370 @@
+// The store: buying store items for yourself or as gifts, the shopping bag (bulk purchase), custom
+// avatar items (the creator is paid), and inventions (their maker is paid). Ported from RecFlare's
+// econ worker (MIT, djdevin).
+//
+// What a store item gives is its GiftDrop: an avatar item, an equipment skin, a consumable, or a
+// "query" drop that rolls a random item of a rarity the player doesn't own yet from the main store.
+// Everything bought arrives as a gift box in the receiver's inbox.
+import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { Router } from 'express'
+import { getAccount } from '../accounts.js'
+import { ROOT, staticJson } from '../config.js'
+import { db } from '../db.js'
+import { requireAccount } from './common.js'
+import { getCustomItem } from './customitems.js'
+import { getInvention, grantInvention } from './inventions.js'
+import {
+	ALL_PLATFORMS, CURRENCY, balanceOf, consumableCount, createGift, credit, grantConsumable, grantCustomItem, grantEquipment, grantItem,
+	ownedAvatarItems, ownedEquipment, ownsCustomItem, pushGift, pushPurchase, spend,
+} from './wallet.js'
+
+export const store = Router()
+
+const COACH = 1
+const ROLL_STOREFRONT = 3
+const SPENDABLE = Object.values(CURRENCY)
+const BULK_CAP = 200
+const DEFAULT_MESSAGE = 'A gift for you <3'
+const MAX_MESSAGE = 150
+const CUSTOM_ITEM = 3 // UGC item type
+const BY_GUID = 1 // purchase method type
+const BY_NUMBER = 0
+const RESULT = { OK: 0, NotEnoughCredit: 2, AlreadyOwned: 3, NoItemAvailable: 4, CouponNotApplicable: 5, RequestedPriceDoesNotMatch: 6, RequestedAmountNotAllowed: 7, PlayerNotEligible: 8 }
+
+// ---- the catalogs ----
+
+const storefronts = new Map()
+/** A storefront's catalog by type (static/storefronts/sf<type>.json), or null. */
+export function storefront(type) {
+	if (!Number.isInteger(type)) return null
+	if (!storefronts.has(type)) {
+		storefronts.set(type, existsSync(join(ROOT, 'static', 'storefronts', `sf${type}.json`)) ? staticJson(`storefronts/sf${type}.json`) : null)
+	}
+	return storefronts.get(type)
+}
+
+/** Every avatar item any storefront sells, once each: what "locked items" answers from. */
+let avatarCatalog = null
+function catalogAvatarItems() {
+	if (avatarCatalog) return avatarCatalog
+	const byDesc = new Map()
+	for (const type of [1, 2, 3, 100, 101, 102, 103, 300, 400, 401, 402, 403, 404, 405, 406, 500, 600]) {
+		for (const item of storefront(type)?.StoreItems ?? []) {
+			const d = item.GiftDrop
+			if (!d.AvatarItemDesc || byDesc.has(d.AvatarItemDesc)) continue
+			byDesc.set(d.AvatarItemDesc, {
+				AvatarItemDesc: d.AvatarItemDesc, AvatarItemType: d.AvatarItemType ?? 0, PlatformMask: -1, FriendlyName: d.FriendlyName, Tooltip: d.Tooltip ?? null,
+				Rarity: d.Rarity, TagList: d.TagList ?? null, AvatarItemId: d.AvatarItemId ?? null, IsBaseAvatarItem: false,
+			})
+		}
+	}
+	avatarCatalog = [...byDesc.values()]
+	return avatarCatalog
+}
+
+// ---- granting what a gift drop holds ----
+
+const toAvatarItem = (d) => ({ AvatarItemType: d.AvatarItemType, AvatarItemDesc: d.AvatarItemDesc, PlatformMask: -1, FriendlyName: d.FriendlyName, Tooltip: d.Tooltip ?? '', Rarity: d.Rarity })
+const toEquipment = (d) => ({ ModificationGuid: d.EquipmentModificationGuid, PrefabName: d.EquipmentPrefabName, FriendlyName: d.FriendlyName, Tooltip: d.Tooltip ?? '', Rarity: d.Rarity, PlatformMask: -1, Favorited: false })
+/** A box's avatar item type: null unless it holds an avatar item (or the client looks for type 0). */
+const boxItemType = (d) => (d.AvatarItemDesc || d.CustomAvatarItemId ? d.AvatarItemType ?? 0 : null)
+
+/** A random store item of this rarity the player doesn't have yet, or null. */
+function rollDrop(accountId, rarity, avatarItemsOnly = false) {
+	const haveItem = new Set(ownedAvatarItems(accountId).map((i) => i.AvatarItemDesc))
+	const haveEquipment = new Set(avatarItemsOnly ? [] : ownedEquipment(accountId).map((e) => e.ModificationGuid))
+	const pool = (storefront(ROLL_STOREFRONT)?.StoreItems ?? []).map((i) => i.GiftDrop).filter((d) => {
+		if (d.IsQuery === true || d.Rarity !== rarity) return false
+		if (d.AvatarItemDesc) return !haveItem.has(d.AvatarItemDesc)
+		if (avatarItemsOnly) return false
+		if (d.EquipmentModificationGuid) return !haveEquipment.has(d.EquipmentModificationGuid)
+		return false
+	})
+	return pool[Math.floor(Math.random() * pool.length)] ?? null
+}
+
+/**
+ * Gives a player what a gift drop holds and (unless skipGiftBox) puts the box in their inbox.
+ * Returns { id, drop, content } where drop is what was actually given (a query drop is rolled first).
+ */
+export function grantGiftDrop(accountId, drop, message, { fromPlayerId = COACH, giftContext = null, copies = 1, skipGiftBox = false, avatarItemsOnly = false } = {}) {
+	let d = drop
+	if (drop.IsQuery === true) d = rollDrop(accountId, drop.QueryRedirectRarity ?? drop.Rarity, avatarItemsOnly) ?? drop
+	if (d.AvatarItemDesc) grantItem(accountId, toAvatarItem(d))
+	if (d.EquipmentModificationGuid) grantEquipment(accountId, toEquipment(d))
+	if (d.CustomAvatarItemId) grantCustomItem(accountId, d.CustomAvatarItemId)
+	let count = 0
+	let mappingId = 0
+	let preExisting = 0
+	if (d.ConsumableItemDesc) {
+		count = copies
+		preExisting = consumableCount(accountId, d.ConsumableItemDesc)
+		mappingId = grantConsumable(accountId, d.ConsumableItemDesc, count)
+	}
+	const content = {
+		FromPlayerId: fromPlayerId, GiftContext: giftContext ?? d.Context ?? 0, ConsumableItemDesc: d.ConsumableItemDesc ?? '', ConsumableCount: count,
+		ConsumableMappingId: mappingId, ConsumablePreExistingCount: preExisting, AvatarItemDesc: d.AvatarItemDesc ?? '', AvatarItemType: boxItemType(d),
+		CurrencyType: d.CurrencyType ?? 0, Currency: d.Currency ?? 0, Xp: d.Xp ?? 0, PackageType: 0, Message: message,
+		EquipmentPrefabName: d.EquipmentPrefabName ?? '', EquipmentModificationGuid: d.EquipmentModificationGuid ?? '', GiftRarity: d.Rarity ?? 0,
+		Platform: -1, PlatformsToSpawnOn: -1, BalanceType: null,
+	}
+	const id = skipGiftBox ? 0 : createGift(accountId, content)
+	return { id, drop: d, content }
+}
+
+/** The gift box the client reads back in a purchase answer. */
+const giftPackage = (id, playerId, content) => ({
+	Id: id, PlayerId: playerId, FromPlayerId: content.FromPlayerId, ConsumableItemDesc: content.ConsumableItemDesc, AvatarItemType: content.AvatarItemType,
+	AvatarItemDesc: content.AvatarItemDesc, CustomAvatarItemId: content.CustomAvatarItemId ?? null, EquipmentPrefabName: content.EquipmentPrefabName,
+	EquipmentModificationGuid: content.EquipmentModificationGuid, CurrencyType: content.CurrencyType, Currency: content.Currency, Xp: content.Xp,
+	GiftContext: content.GiftContext, GiftRarity: content.GiftRarity, Message: content.Message, Signature: null, IsSignatureValid: false,
+	Platform: -1, PlatformsToSpawnOn: -1, BalanceType: ALL_PLATFORMS,
+})
+
+// ---- prices and gifts ----
+
+/** { charge } if the requested price is the listed one in that currency; 'no-currency' or 'mismatch' otherwise. */
+function priceCheck(item, currencyType, requested) {
+	const listed = item.Prices.find((p) => p.CurrencyType === currencyType)
+	if (!listed) return 'no-currency'
+	return Number.isInteger(requested) && requested === listed.Price ? { charge: requested } : 'mismatch'
+}
+
+function giftMessage(gift) {
+	if (typeof gift?.Message !== 'string') return DEFAULT_MESSAGE
+	let text = gift.Message.slice(0, MAX_MESSAGE)
+	const last = text.charCodeAt(text.length - 1)
+	if (gift.Message.length > MAX_MESSAGE && last >= 0xd800 && last <= 0xdbff) text = text.slice(0, -1) // don't split an emoji
+	return text
+}
+
+const giftOf = (body) => (typeof body?.Gift === 'object' && body.Gift !== null ? body.Gift : null)
+const receiverOf = (gift, buyerId) => (Number.isInteger(gift?.ToPlayerId) ? gift.ToPlayerId : buyerId)
+/** Gifts say who sent them unless sent anonymously, in which case they're from Coach. */
+const senderOf = (gift, buyerId) => (gift !== null && gift.Anonymous !== true ? buyerId : COACH)
+const contextOf = (gift) => (Number.isInteger(gift?.GiftContext) ? gift.GiftContext : null)
+
+// ---- buying one store item ----
+
+store.post('/api/storefronts/v2/buyItem', requireAccount, (req, res) => {
+	const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null
+	if (!b) return res.status(400).json({ error: 'Invalid request body' })
+	if (![b.StorefrontType, b.PurchasableItemId, b.CurrencyType, b.RequestedPrice].every(Number.isInteger)) {
+		return res.status(400).json({ error: 'StorefrontType, PurchasableItemId, CurrencyType and RequestedPrice are required' })
+	}
+	const item = storefront(b.StorefrontType)?.StoreItems.find((i) => i.PurchasableItemId === b.PurchasableItemId) ?? null
+	if (!item) return res.status(404).json({ error: 'Item not found' })
+	const checked = priceCheck(item, b.CurrencyType, b.RequestedPrice)
+	if (checked === 'no-currency') return res.status(400).json({ error: 'Currency type not available for this item' })
+	if (checked === 'mismatch') return res.status(409).json({ error: 'Price has changed' })
+	if (!SPENDABLE.includes(b.CurrencyType)) return res.status(400).json({ error: 'Currency type is not spendable' })
+	const gift = giftOf(b)
+	const receiverId = receiverOf(gift, req.accountId)
+	if (receiverId !== req.accountId && !getAccount(receiverId)) return res.status(404).json({ error: 'No such player to gift to' })
+	if (checked.charge > 0 && !spend(req.accountId, checked.charge, b.CurrencyType)) return res.status(400).json({ error: 'Insufficient balance' })
+	const message = giftMessage(gift)
+	const granted = grantGiftDrop(receiverId, item.GiftDrop, message, { fromPlayerId: senderOf(gift, req.accountId), giftContext: contextOf(gift) })
+	if (receiverId !== req.accountId) pushGift(receiverId, granted.id, granted.content)
+	if (checked.charge > 0) pushPurchase(req.accountId, -checked.charge, b.CurrencyType)
+	res.json({
+		BalanceUpdates: [{ UpdateResponse: RESULT.OK, Data: [{ Id: granted.id, ...stripPackage(granted.content) }] }],
+		Balance: -checked.charge, CurrencyType: b.CurrencyType, BalanceType: ALL_PLATFORMS,
+	})
+})
+
+/** A box's fields as a balance update carries them. */
+function stripPackage(c) {
+	return {
+		FromPlayerId: c.FromPlayerId, ConsumableItemDesc: c.ConsumableItemDesc, AvatarItemDesc: c.AvatarItemDesc, AvatarItemType: c.AvatarItemType,
+		EquipmentPrefabName: c.EquipmentPrefabName, EquipmentModificationGuid: c.EquipmentModificationGuid, CurrencyType: c.CurrencyType, Currency: c.Currency,
+		Xp: c.Xp, Level: 0, Platform: -1, PlatformsToSpawnOn: -1, BalanceType: ALL_PLATFORMS, GiftContext: c.GiftContext, GiftRarity: c.GiftRarity, Message: c.Message,
+	}
+}
+
+// ---- the shopping bag ----
+
+const methodOf = (raw) => {
+	const id = typeof raw === 'object' && raw !== null ? raw : {}
+	return { Type: Number.isInteger(id.Type) ? id.Type : BY_NUMBER, NumberId: Number.isInteger(id.NumberId) ? id.NumberId : null, Guid: typeof id.Guid === 'string' ? id.Guid : null }
+}
+
+/** One bag line resolved to what it buys, or { method, code, error } for why it can't be bought. */
+function resolveLine(line, sf, currencyType, buyerId) {
+	const method = methodOf(line.ItemPurchaseMethodId)
+	const fail = (code, error) => ({ method, code, error })
+	if (line.CouponConsumablePlayerMappingId != null) return fail(RESULT.CouponNotApplicable, 'Coupons are not supported')
+	const count = line.DuplicateItemCount ?? 1
+	if (!Number.isInteger(count) || count < 1) return fail(RESULT.RequestedAmountNotAllowed, 'DuplicateItemCount must be a positive integer')
+	const gift = typeof line.Gift === 'object' && line.Gift !== null ? line.Gift : null
+	if (method.Type === BY_GUID) {
+		const item = method.Guid ? getCustomItem(method.Guid.toLowerCase()) : null
+		if (!item || item.Accessibility === 0) return fail(RESULT.NoItemAvailable, 'Item not found')
+		const receiverId = receiverOf(gift, buyerId)
+		if (item.CreatorAccountId === receiverId) return fail(RESULT.PlayerNotEligible, receiverId === buyerId ? 'Cannot buy your own item' : 'The recipient created this item')
+		if (ownsCustomItem(receiverId, item.CustomAvatarItemId)) return fail(RESULT.AlreadyOwned, 'Already owned')
+		if (currencyType !== CURRENCY.RecCenterTokens) return fail(RESULT.NoItemAvailable, 'Currency type not available for this item')
+		if (count !== 1) return fail(RESULT.RequestedAmountNotAllowed, 'This item can only be bought once per line')
+		if (line.RequestedPrice !== item.Price) return fail(RESULT.RequestedPriceDoesNotMatch, Number.isInteger(line.RequestedPrice) ? 'Price has changed' : 'RequestedPrice is required')
+		return { kind: 'custom', method, custom: item, price: item.Price, count: 1, gift }
+	}
+	if (method.Type !== BY_NUMBER || method.NumberId === null) return fail(RESULT.NoItemAvailable, 'Only storefront item ids and custom avatar item guids can be bought')
+	if (!sf) return fail(RESULT.NoItemAvailable, 'No such storefront')
+	const item = sf.StoreItems.find((i) => i.PurchasableItemId === method.NumberId)
+	if (!item) return fail(RESULT.NoItemAvailable, 'Item not found')
+	if (count > 1 && !item.GiftDrop.ConsumableItemDesc) return fail(RESULT.RequestedAmountNotAllowed, 'This item can only be bought once per line')
+	const checked = priceCheck(item, currencyType, line.RequestedPrice)
+	if (checked === 'no-currency') return fail(RESULT.NoItemAvailable, 'Currency type not available for this item')
+	if (checked === 'mismatch') return fail(RESULT.RequestedPriceDoesNotMatch, Number.isInteger(line.RequestedPrice) ? 'Price has changed' : 'RequestedPrice is required')
+	return { kind: 'catalog', method, item, price: checked.charge, count, gift }
+}
+
+store.post('/api/items/bulkpurchase', requireAccount, (req, res) => {
+	const refuse = (error, status = 200) => res.status(status).json({ Success: false, Error: error, error_id: null, Value: null })
+	const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null
+	if (!b) return refuse('Invalid request body', 400)
+	const lines = b.PurchaseItemRequests
+	if (!Array.isArray(lines) || lines.length === 0) return refuse('PurchaseItemRequests must be a non-empty array', 400)
+	if (!Number.isInteger(b.StorefrontType) || !Number.isInteger(b.CurrencyType)) return refuse('StorefrontType and CurrencyType are required', 400)
+	if (!SPENDABLE.includes(b.CurrencyType)) return refuse('Currency type is not spendable', 400)
+	const allowPartial = b.AllowPartialSuccess === true
+	const skipGiftBox = b.BypassGiftPackages === true
+	const sf = storefront(b.StorefrontType)
+	const resolved = lines.map((line) => resolveLine(line, sf, b.CurrencyType, req.accountId))
+	const buyable = resolved.filter((r) => r.kind)
+	if (buyable.reduce((n, l) => n + l.count, 0) > BULK_CAP) return refuse(`A bulk purchase is capped at ${BULK_CAP} items`, 400)
+	const firstFailure = resolved.find((r) => !r.kind)
+	if (!allowPartial && firstFailure) return refuse(firstFailure.error)
+	for (const line of buyable) {
+		const to = line.gift?.ToPlayerId
+		if (Number.isInteger(to) && to !== req.accountId && !getAccount(to)) return refuse('No such player to gift to', 404)
+	}
+	// What fits in the balance, in bag order.
+	const balance = balanceOf(req.accountId, b.CurrencyType)
+	const affordable = []
+	let total = 0
+	for (const line of buyable) {
+		const cost = line.price * line.count
+		if (total + cost > balance) continue
+		total += cost
+		affordable.push(line)
+	}
+	if (!allowPartial && affordable.length !== buyable.length) return refuse('Insufficient balance')
+	if (affordable.length === 0) return refuse(firstFailure?.error ?? 'Insufficient balance')
+	if (total > 0 && !spend(req.accountId, total, b.CurrencyType)) return refuse('Insufficient balance')
+
+	const packages = new Map()
+	for (const line of affordable) {
+		const receiverId = receiverOf(line.gift, req.accountId)
+		const fromPlayerId = senderOf(line.gift, req.accountId)
+		const message = giftMessage(line.gift)
+		const giftContext = contextOf(line.gift)
+		if (line.kind === 'custom') {
+			grantCustomItem(receiverId, line.custom.CustomAvatarItemId)
+			if (line.price > 0) credit(line.custom.CreatorAccountId, line.price, b.CurrencyType) // the creator is paid
+			if (skipGiftBox) {
+				packages.set(line, null)
+				continue
+			}
+			const content = {
+				FromPlayerId: fromPlayerId, GiftContext: giftContext ?? 0, ConsumableItemDesc: '', ConsumableCount: 0, AvatarItemDesc: '', AvatarItemType: 0,
+				CustomAvatarItemId: line.custom.CustomAvatarItemId, CurrencyType: 0, Currency: 0, Xp: 0, PackageType: 0, Message: message,
+				EquipmentPrefabName: '', EquipmentModificationGuid: '', GiftRarity: 0, Platform: -1, PlatformsToSpawnOn: -1, BalanceType: null,
+			}
+			const id = createGift(receiverId, content)
+			if (receiverId !== req.accountId) pushGift(receiverId, id, content)
+			packages.set(line, giftPackage(id, receiverId, content))
+			continue
+		}
+		const granted = grantGiftDrop(receiverId, line.item.GiftDrop, message, { fromPlayerId, giftContext, copies: line.count, skipGiftBox })
+		if (receiverId !== req.accountId && !skipGiftBox) pushGift(receiverId, granted.id, granted.content)
+		packages.set(line, skipGiftBox ? null : giftPackage(granted.id, receiverId, granted.content))
+	}
+	const bought = new Set(affordable)
+	const updates = resolved.map((line) => {
+		if (!line.kind) return { UpdateResponse: line.code, Data: { GiftPackage: null, PurchasableItemId: line.method.NumberId, CustomAvatarItem: null } }
+		const sold = bought.has(line)
+		return {
+			UpdateResponse: sold ? RESULT.OK : RESULT.NotEnoughCredit,
+			Data: { GiftPackage: packages.get(line) ?? null, PurchasableItemId: line.method.NumberId, CustomAvatarItem: sold && line.kind === 'custom' ? line.custom : null },
+		}
+	})
+	if (total > 0) pushPurchase(req.accountId, -total, b.CurrencyType)
+	res.json({ Success: true, Error: null, error_id: null, Value: { Balance: balanceOf(req.accountId, b.CurrencyType), CurrencyType: b.CurrencyType, Platform: ALL_PLATFORMS, BalanceUpdates: updates } })
+})
+
+// ---- custom avatar items as store listings ----
+
+/** The custom avatar item ids named in a JSON { Ids: [{ itemType, itemId }] } body. */
+const customIdsOf = (body) => (Array.isArray(body?.Ids) ? body.Ids : []).flatMap((ref) => (ref && ref.itemType === CUSTOM_ITEM && typeof ref.itemId === 'string' ? [ref.itemId] : []))
+
+store.post('/api/items/purchaseInfos', requireAccount, (req, res) => {
+	if (!Array.isArray(req.body?.Ids)) return res.status(400).json({ error: 'Ids is required' })
+	res.json(customIdsOf(req.body).map(getCustomItem).filter(Boolean).map((item) => ({
+		ItemId: { itemType: CUSTOM_ITEM, itemId: item.CustomAvatarItemId },
+		PurchaseMethodId: { Type: BY_GUID, NumberId: null, Guid: item.CustomAvatarItemId },
+		Prices: [{ CurrencyType: CURRENCY.RecCenterTokens, Price: item.Price, StorefrontSaleData: { SalePercent: 0, SaleStartDate: null, SaleEndDate: null } }],
+		NewUntil: null, AvailableAt: item.CreatedAt, AvailableUntil: null, CanBeGifted: true, CanApplySubscriberDiscount: false, SubscribersOnly: false, IsFeatured: item.IsFeatured,
+	})))
+})
+
+// A room's shop listings for these custom items.
+store.post('/api/ugcPurchasables/v1/items/bulk', requireAccount, (req, res) => {
+	if (!Array.isArray(req.body?.Ids)) return res.status(400).json({ error: 'Ids is required' })
+	const roomId = typeof req.body.RoomId === 'number' ? req.body.RoomId : 0
+	res.json(customIdsOf(req.body).map(getCustomItem).filter(Boolean).map((item) => ({
+		ItemType: CUSTOM_ITEM, ItemId: item.CustomAvatarItemId, Name: item.Name, Description: item.Description,
+		ImageName: item.ThumbnailImageFilename ?? item.CurrentSaves[0]?.ThumbnailFileName ?? '', RoomId: roomId, Price: item.Price, PurchaseCurrencyId: null,
+		CreatedAt: item.CreatedAt, ModifiedAt: item.ModifiedAt,
+	})))
+})
+
+// ---- "locked" avatar items: store items the avatar editor shows greyed out ----
+
+const lockedItems = (req, res) => {
+	const requested = Array.isArray(req.body?.AvatarItemDescriptions) ? req.body.AvatarItemDescriptions.filter((d) => typeof d === 'string') : []
+	if (!requested.length) return res.json([])
+	const wanted = new Set(requested)
+	res.json(catalogAvatarItems().filter((item) => wanted.has(item.AvatarItemDesc)))
+}
+store.post('/api/avatar/v1/lockeditems/bulk', lockedItems)
+
+// ---- buying an invention ----
+
+/** Pays for an invention (the maker is paid) and gives it to the buyer; { invention, balance } or an error answer. */
+function buyInvention(req, res, inventionId, requestedPrice) {
+	const invention = getInvention(inventionId)
+	if (!invention) return res.status(404).json({ error: 'Invention not found' })
+	if (!invention.IsPublished) return res.status(403).json({ error: 'Invention is not for sale' })
+	if (invention.CreatorPlayerId === req.accountId) return res.status(400).json({ error: 'Cannot buy your own invention' })
+	if (db.prepare('SELECT 1 FROM owned_inventions WHERE account_id = ? AND invention_id = ?').get(req.accountId, inventionId)) return res.status(409).json({ error: 'Already owned' })
+	if (invention.Price !== requestedPrice) return res.status(409).json({ error: 'Price has changed' })
+	if (invention.Price > 0 && !spend(req.accountId, invention.Price)) return res.status(400).json({ error: 'Insufficient balance' })
+	grantInvention(req.accountId, inventionId)
+	if (invention.Price > 0) {
+		credit(invention.CreatorPlayerId, invention.Price)
+		pushPurchase(req.accountId, -invention.Price)
+	}
+	return { invention: getInvention(inventionId), balance: balanceOf(req.accountId) }
+}
+
+store.get('/api/storefronts/v2/buyInvention', requireAccount, (req, res) => {
+	const inventionId = Number.parseInt(String(req.query.inventionId ?? ''), 10)
+	if (Number.isNaN(inventionId)) return res.status(400).json({ error: 'inventionId is required' })
+	const done = buyInvention(req, res, inventionId, Number.parseInt(String(req.query.requestedPrice ?? '0'), 10) || 0)
+	if (!done?.invention) return
+	res.json({
+		BalanceUpdateResponse: { Balance: done.balance, BalanceType: ALL_PLATFORMS, CurrencyType: CURRENCY.RecCenterTokens, BalanceUpdates: [{ UpdateResponse: 0, Data: done.invention }] },
+		InventionResponse: { Status: 0, Invention: done.invention, InventionVersion: done.invention.CurrentVersion },
+	})
+})
+
+store.post('/api/storefronts/v3/buyInvention', requireAccount, (req, res) => {
+	if (!Number.isInteger(req.body?.InventionId)) return res.status(400).json({ error: 'InventionId is required' })
+	const done = buyInvention(req, res, req.body.InventionId, Number.isInteger(req.body.RequestedPrice) ? req.body.RequestedPrice : 0)
+	if (!done?.invention) return
+	res.json({
+		InventionResponse: { Value: { Status: 0, Invention: done.invention, InventionVersion: null, TagsResponse: null }, Success: true, Error: null, error_id: null },
+		BalanceUpdateResponse: { BalanceUpdates: [{ UpdateResponse: 0, Data: done.invention }], Balance: done.balance, CurrencyType: CURRENCY.RecCenterTokens, Platform: ALL_PLATFORMS },
+	})
+})
