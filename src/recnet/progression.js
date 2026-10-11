@@ -9,6 +9,7 @@ import { Router } from 'express'
 import { getAccount, onAccountChanged } from '../accounts.js'
 import { staticJson } from '../config.js'
 import { db, now } from '../db.js'
+import { GAME_ROLES } from '../jwt.js'
 import { say } from '../log.js'
 import { presenceOf, playersIn } from '../presence.js'
 import { field, idList, requireAccount } from './common.js'
@@ -69,7 +70,17 @@ export function addXp(accountId, xp) {
 }
 
 // The panel's level and XP editor shows in game at once too.
-onAccountChanged((id, fields) => { if ('level' in fields || 'xp' in fields) pushProgression(getProgression(id)) })
+onAccountChanged((id, fields) => {
+	if ('level' in fields || 'xp' in fields) pushProgression(getProgression(id))
+	// no longer a developer: the developer badge comes off
+	if ('role' in fields) {
+		const pinned = db.prepare('SELECT selected_cheer FROM reputation WHERE account_id = ?').get(id)?.selected_cheer ?? 0
+		if (pinned && badgeRefusal(id, pinned)) {
+			db.prepare('UPDATE reputation SET selected_cheer = 0 WHERE account_id = ?').run(id)
+			notifyPlayer(id, NOTIFY.ReputationUpdate, frame(getReputation(id)))
+		}
+	}
+})
 
 const pushProgression = (p) => notifyPlayer(p.PlayerId, NOTIFY.LevelUpdate, { PlayerId: p.PlayerId, Level: p.Level, XP: p.XP })
 
@@ -197,9 +208,14 @@ export const cheerCategoryOf = (value) => {
 progression.post('/api/PlayerCheer/v1/SetSelectedCheer', requireAccount, (req, res) => {
 	const category = cheerCategory(req)
 	if (category === null) say('cheer', `SetSelectedCheer sent no category we know: ${JSON.stringify(req.body)} ${req.originalUrl}`)
-	// Any badge the game offers is stored as it's sent: beyond the five cheers there are badges like the
-	// developer's Rec Room logo, which the game shows to whoever it decides may have them.
+	// A cheer badge is yours once someone has cheered you that way (or the panel granted it). The
+	// developer's Rec Room logo (and any other badge beyond the five cheers) is for developers only.
 	if (category === null || category < NO_CHEER || category > 100_000) return cheerResult(res, 'CheerCategory is not a cheer category')
+	const why = badgeRefusal(req.accountId, category)
+	if (why) {
+		say('cheer', `account ${req.accountId} can't pin cheer ${category}: ${why}`)
+		return cheerResult(res, why)
+	}
 	const selected = category === NO_CHEER ? 0 : category
 	say('cheer', `account ${req.accountId} pinned cheer ${category} (sent ${JSON.stringify(field(req, 'CheerCategory'))})`)
 	db.prepare('INSERT INTO reputation (account_id, selected_cheer) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET selected_cheer = excluded.selected_cheer')
@@ -213,6 +229,19 @@ progression.post('/api/PlayerCheer/v1/create', requireAccount, (req, res) => {
 	if (toId === null) return cheerResult(res, 'PlayerIdTo is required')
 	cheerResult(res, giveCheer(req.accountId, toId, cheerCategory(req), { anonymous: /^(true|1)$/i.test(field(req, 'Anonymous').trim()) }))
 })
+
+export const DEV_BADGE = 9000
+
+/** Null if this player may pin this badge, otherwise why not. */
+export function badgeRefusal(accountId, category) {
+	if (category === NO_CHEER) return null
+	if (category in CHEER_COLUMN) {
+		const r = db.prepare(`SELECT ${CHEER_COLUMN[category]} AS n FROM reputation WHERE account_id = ?`).get(accountId)
+		return (r?.n ?? 0) > 0 ? null : "You haven't been given that cheer yet"
+	}
+	const account = getAccount(accountId)
+	return (GAME_ROLES[account?.role] ?? []).includes('developer') ? null : 'That badge is for developers'
+}
 
 /** One player cheers another: spends a credit, counts it, and plays it. Null, or why it was refused. */
 export function giveCheer(fromId, toId, category, { anonymous = false } = {}) {
@@ -252,6 +281,9 @@ export function setCheerCounts(accountId, counts) {
 		if (!Number.isSafeInteger(n) || n < 0) continue
 		db.prepare(`INSERT INTO reputation (account_id, ${column}) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET ${column} = excluded.${column}`).run(accountId, n)
 	}
+	// a pinned badge they no longer have comes off
+	const pinned = db.prepare('SELECT selected_cheer FROM reputation WHERE account_id = ?').get(accountId)?.selected_cheer ?? 0
+	if (pinned && badgeRefusal(accountId, pinned)) db.prepare('UPDATE reputation SET selected_cheer = 0 WHERE account_id = ?').run(accountId)
 	notifyPlayer(accountId, NOTIFY.ReputationUpdate, frame(getReputation(accountId)))
 }
 

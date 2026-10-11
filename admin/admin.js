@@ -305,7 +305,7 @@ async function loadRoute() {
   }
   if (key === "cases" && can("cases")) {
     ui.caseStatus = sub === "closed" ? "closed" : "open";
-    try { ui.cases = (await call("GET", "/cases?status=" + ui.caseStatus)).cases; } catch (err) { toast(err.message); }
+    try { const got = await call("GET", "/cases?status=" + ui.caseStatus); ui.cases = got.cases; ui.caseCounts = got.counts; } catch (err) { toast(err.message); }
   }
   if (key === "stress" && can("server")) {
     try { ui.stress = await call("GET", "/stress"); } catch (err) { toast(err.message); }
@@ -716,7 +716,11 @@ function playerPage(p) {
           </div>`).join("")}
           <div class="field"><label>Cheers received</label>
             <span class="cheer-grid">${CHEER_KINDS.map(([key, label]) => `<label class="cheer-cell"><span class="hint">${label}</span><input class="input" type="number" min="0" step="1" data-cheer="${key}" value="${p.cheers[key]}" ${off}></label>`).join("")}</span>
-            <span class="hint">Pinned on their profile: ${esc(CHEER_KINDS.find(([, , n]) => n === p.cheers.selected)?.[1] ?? "none")}. The game shows a pinned cheer with how many of it they've had.</span></div>
+            <span class="hint">Pinned on their profile: ${esc(p.cheers.selected === 9000 ? "Developer" : CHEER_KINDS.find(([, , n]) => n === p.cheers.selected)?.[1] ?? "none")}. The game shows a pinned cheer with how many of it they've had.</span></div>
+          <div class="field"><label>Cheer badges they can pin</label>
+            <span class="ban-chips">${CHEER_KINDS.map(([key, label]) => `<button class="chip badge-chip ${p.cheers[key] > 0 ? "is-on" : ""}" type="button" data-action="badge-toggle" data-cheer-key="${key}" aria-pressed="${p.cheers[key] > 0}" ${off}>${label}</button>`).join("")}
+              <span class="chip badge-chip ${p.role === "Developer" ? "is-on" : ""}" title="Every Developer has it; it can't be granted">Developer${p.role === "Developer" ? "" : " (Developers only)"}</span></span>
+            <span class="hint">A badge is theirs once someone cheers them that way. Click one to grant it (or take it away), then save. The Developer badge comes with the Developer role.</span></div>
           <div class="field"><label for="p-subs">Subscriber count shown</label>
             <input class="input" id="p-subs" name="fakeSubscribers" type="number" min="0" step="1" value="${p.subscribers.fake ?? ""}" placeholder="Real count: ${p.subscribers.real}" ${off}>
             <span class="hint">What players see on their profile. Leave it empty for the real count (${p.subscribers.real}).</span></div>
@@ -943,6 +947,12 @@ function casesPage() {
       ${bandArt}
       <h1>Cases</h1>
       <p class="lede">Every report players file in the game: of a player, a chat message, a photo, an invention, an event or an avatar item. Close each one by warning, kicking, banning or dismissing.</p>
+      ${ui.caseCounts ? `<dl class="facts">
+        <div><dt>Open</dt><dd>${ui.caseCounts.open.toLocaleString()}</dd></div>
+        <div><dt>Players reported</dt><dd>${ui.caseCounts.playersReported.toLocaleString()}</dd></div>
+        <div><dt>Closed</dt><dd>${ui.caseCounts.closed.toLocaleString()}</dd></div>
+        <div><dt>All time</dt><dd>${ui.caseCounts.total.toLocaleString()}</dd></div>
+      </dl>` : ""}
     </header>
     <section class="section">
       <div class="chips" role="group" aria-label="Show">
@@ -2219,6 +2229,14 @@ document.addEventListener("click", (event) => {
   if (action === "player-devlocker-toggle") {   // part of the form: saved with everything else
     return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
   }
+  if (action === "badge-toggle") {   // part of the form: the count is what makes the badge theirs
+    const input = el.closest("form").querySelector(`[data-cheer="${el.dataset.cheerKey}"]`);
+    const has = Number(input.value) > 0;
+    input.value = has ? 0 : 1;
+    el.classList.toggle("is-on", !has);
+    el.setAttribute("aria-pressed", String(!has));
+    return;
+  }
   if (action === "bn-open") return openPhoto(Number(el.dataset.index));
   if (action === "bn-all") {
     ui.bluenetAll = !ui.bluenetAll;
@@ -2386,6 +2404,10 @@ function giftSearch(box) {
 
 document.addEventListener("input", (event) => {
   const el = event.target;
+  if (el.dataset.cheer) {
+    const chip = el.closest("form")?.querySelector(`[data-action="badge-toggle"][data-cheer-key="${el.dataset.cheer}"]`);
+    chip?.classList.toggle("is-on", Number(el.value) > 0);
+  }
   if (el.dataset.tipField === "title" || el.dataset.tipField === "message") {
     ui.tips.tips[Number(el.dataset.index)][el.dataset.tipField] = el.value;
     ui.tipsDirty = true;

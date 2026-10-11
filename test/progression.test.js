@@ -30,17 +30,18 @@ test('a game reward pays XP once an hour per activity, levels up and leaves a le
 	assert.ok(gifts.some((g) => g.Message === 'New activity bonus!'))
 })
 
-test('the pinned cheer badge sticks and cheers count on the cheered profile', async () => {
+test('cheer badges: yours once someone cheers you that way; the developer badge is for developers', async () => {
 	const pin = (p, category) => p.call('POST', '/svc/api/api/PlayerCheer/v1/SetSelectedCheer', form({ CheerCategory: category }), FORM)
+	const selected = async (p) => (await get(p, `/svc/api/api/playerReputation/v1/${p.id}`)).SelectedCheer
 	assert.equal((await (await pin(a, 'banana')).json()).Success, false)
-	await pin(a, 50) // a badge past the five cheers, such as the developer's Rec Room logo
-	assert.equal((await get(a, `/svc/api/api/playerReputation/v1/${a.id}`)).SelectedCheer, 50)
-	await pin(a, 30)
-	assert.equal((await get(b, `/svc/api/api/playerReputation/v2/bulk?id=${a.id}`))[0].SelectedCheer, 30)
-	await pin(a, 'Creative') // by name works too
-	assert.equal((await get(a, `/svc/api/api/playerReputation/v1/${a.id}`)).SelectedCheer, 40)
-	await pin(a, -1)
-	assert.equal((await get(a, `/svc/api/api/playerReputation/v1/${a.id}`)).SelectedCheer, 0)
+	// a (account 2) is a Developer: the developer badge is theirs; b is a player: it isn't
+	assert.equal((await (await pin(a, 9000)).json()).Success, true)
+	assert.equal(await selected(a), 9000)
+	assert.equal((await get(b, `/svc/api/api/playerReputation/v2/bulk?id=${a.id}`))[0].SelectedCheer, 9000)
+	assert.equal((await (await pin(b, 9000)).json()).Success, false)
+	// nobody has cheered b yet, so no cheer badge
+	assert.equal((await (await pin(b, 10)).json()).Success, false)
+	assert.equal((await (await pin(b, 'Helpful')).json()).Success, false)
 
 	const cheer = (from, to, fields = {}) => from.call('POST', '/svc/api/api/PlayerCheer/v1/create', form({ PlayerIdTo: to.id, CheerCategory: 10, ...fields }), FORM)
 	assert.equal((await (await cheer(a, a)).json()).Success, false)
@@ -50,6 +51,12 @@ test('the pinned cheer badge sticks and cheers count on the cheered profile', as
 	assert.equal(rep.CheerHelpful, 1)
 	assert.equal((await get(a, `/svc/api/api/playerReputation/v1/${a.id}`)).CheerCredit, 19)
 	assert.ok(b.notes.some((n) => n.Id === '2' && n.Msg.Type === 50))
+	// now b has the helpful badge (by number or by name)
+	assert.equal((await (await pin(b, 'Helpful')).json()).Success, true)
+	assert.equal(await selected(b), 10)
+	assert.equal((await (await pin(b, 40)).json()).Success, false) // not creative
+	await pin(b, -1)
+	assert.equal(await selected(b), 0)
 })
 
 test('a profile change reaches the game at once', async () => {

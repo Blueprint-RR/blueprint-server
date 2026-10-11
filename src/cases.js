@@ -95,6 +95,12 @@ export function listCases({ status = 'open', playerId = null, limit = 200 } = {}
 
 export const openCaseCount = () => db.prepare("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'").get().n
 
+/** Open, closed and all cases, and how many players have an open case against them. */
+export function caseCounts() {
+	const r = db.prepare("SELECT COUNT(*) AS total, SUM(status = 'open') AS open, COUNT(DISTINCT CASE WHEN status = 'open' THEN reported_id END) AS players FROM reports").get()
+	return { open: r.open ?? 0, closed: r.total - (r.open ?? 0), total: r.total, playersReported: r.players ?? 0 }
+}
+
 export const getCase = (id) => {
 	const r = db.prepare('SELECT * FROM reports WHERE id = ?').get(id)
 	return r ? caseDto(r) : null

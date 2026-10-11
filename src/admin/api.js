@@ -44,7 +44,7 @@ import { banLength, parseDuration } from '../duration.js'
 import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
 import { subscriberCounts } from '../recnet/clubs.js'
 import { signOutNow } from '../cases.js'
-import { actOnCase, banPlayer, fileReport, getCase, listCases, openCaseCount } from '../cases.js'
+import { actOnCase, banPlayer, caseCounts, fileReport, getCase, listCases, openCaseCount } from '../cases.js'
 import { cancelMaintenance, coachAnnounce, endMaintenance, maintenanceActive, maintenanceState, scheduleMaintenance, start, startMaintenanceNow } from '../maintenance.js'
 
 export const adminApi = Router()
@@ -1096,7 +1096,7 @@ adminApi.put('/challenge', need('server'), (req, res) => {
 
 adminApi.get('/cases', need('cases'), (req, res) => {
 	const playerId = req.query.player ? Number(req.query.player) : null
-	res.json({ cases: listCases({ status: req.query.status === 'closed' ? 'closed' : 'open', playerId: Number.isSafeInteger(playerId) ? playerId : null }), open: openCaseCount() })
+	res.json({ cases: listCases({ status: req.query.status === 'closed' ? 'closed' : 'open', playerId: Number.isSafeInteger(playerId) ? playerId : null }), open: openCaseCount(), counts: caseCounts() })
 })
 
 adminApi.get('/cases/:id', need('cases'), (req, res) => {

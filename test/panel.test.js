@@ -242,3 +242,22 @@ test('a gift box from the panel can say it is from any player', async () => {
 	assert.equal((await gifts()).at(-1).FromPlayerId, me.id)
 	assert.equal((await send('nobody_by_this_name')).status, 400)
 })
+
+test('the panel grants and takes away cheer badges; taking one away unpins it', async () => {
+	const p = await player('76561190000000998')
+	const pin = (category) => p.call('POST', '/svc/api/api/PlayerCheer/v1/SetSelectedCheer', new URLSearchParams({ CheerCategory: category }).toString(), FORM)
+	assert.equal((await (await pin(40)).json()).Success, false)
+	await panel('PATCH', `/players/${p.id}`, { cheers: { creative: 1 } })
+	assert.equal((await (await pin(40)).json()).Success, true)
+	await panel('PATCH', `/players/${p.id}`, { cheers: { creative: 0 } })
+	assert.equal((await (await p.call('GET', `/svc/api/api/playerReputation/v1/${p.id}`)).json()).SelectedCheer, 0)
+	// the developer badge can't be granted, only come with the role
+	assert.equal((await (await pin(9000)).json()).Success, false)
+	await panel('PATCH', `/players/${p.id}`, { role: 'Developer' })
+	assert.equal((await (await pin(9000)).json()).Success, true)
+	await panel('PATCH', `/players/${p.id}`, { role: 'Player' })
+	assert.equal((await (await p.call('GET', `/svc/api/api/playerReputation/v1/${p.id}`)).json()).SelectedCheer, 0)
+	// case totals at the top of the Cases page
+	const counts = (await panel('GET', '/cases')).body.counts
+	assert.ok(counts.total >= counts.open && 'playersReported' in counts)
+})
