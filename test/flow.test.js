@@ -301,6 +301,7 @@ test('the avatar calls made during login answer, and a saved avatar comes back',
 	assert.equal((await (await fetch(GAME + '/svc/econ/api/avatar/v2/6')).json()).SkinColor, 'test-skin')
 	assert.equal((await fetch(GAME + '/svc/econ/api/avatar/v2')).status, 401)
 	assert.equal((await fetch(GAME + '/svc/api/api/gamesight/event', { method: 'POST' })).status, 200)
+	assert.deepEqual(await (await fetch(GAME + '/svc/api/api/relationships/v1/bulkignoreplatformusers', { ...authed, method: 'POST', body: '[]' })).json(), [])
 })
 
 test('every account starts with the Blueprint logo as its profile picture, Coach included', async () => {

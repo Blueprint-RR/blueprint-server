@@ -133,6 +133,10 @@ for (const [path, column, value] of [
 	})
 }
 
+// The game sends the players it has blocked on Steam so RecNet can ignore their accounts too. Blueprint
+// doesn't map those, so nobody new is ignored; answering at all is what lets PLAY carry on to the dorm.
+social.post('/api/relationships/v1/bulkignoreplatformusers', requireAccount, (_req, res) => res.json([]))
+
 // ---- messages ----
 
 const toMessage = (r) => ({ Id: r.id, FromPlayerId: r.from_player_id, ToPlayerId: r.to_player_id, SentTime: r.sent_at, Type: r.type, Data: r.data, RoomId: r.room_id, PlayerEventId: r.player_event_id ?? null })

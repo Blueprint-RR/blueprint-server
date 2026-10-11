@@ -89,3 +89,4 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   blanking lunar's avatar. Now avatars without OutfitSelections are refused and treated as missing (re-rolled);
   coverage uses nonexistent account 999999999. The old avatar is not recoverable; DB backed up as data/*.bak-doll.
   Other account-2 data the replay may have written is unchecked. The chat id may be fine: retry it.
+- PLAY black screen (2026-10-10): the last call before the hang was POST relationships/v1/bulkignoreplatformusers (unhandled). It now answers []. Not yet confirmed to be the cause.
