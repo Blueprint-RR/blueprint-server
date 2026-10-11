@@ -2,7 +2,7 @@
 // the community board, room filters, moderation checks, balances and the like. Most are plain reads
 // with a fixed answer for now. Shapes follow RecFlare's api and econ workers (MIT, djdevin).
 import { Router } from 'express'
-import { getAccount } from '../accounts.js'
+import { accountData, getAccount } from '../accounts.js'
 import { staticJson } from '../config.js'
 import { boardForGame } from '../board.js'
 import { fileChatReport, fileReport } from '../cases.js'
@@ -141,7 +141,22 @@ econExtras.get('/api/challenge/v2/getCurrent', (_req, res) => res.json({ ...week
 econExtras.post('/api/challenge/v2/updateProgress', (_req, res) => res.json({ success: true, error: '' }))
 econExtras.get('/api/gamerewards/v1/pending', (_req, res) => res.json([]))
 econExtras.get('/api/CampusCard/v1/SignUpBonus', (_req, res) => res.json({ RRPlusSignUpBonusId: 3, MinFreeItemsPrice: 6000, MaxFreeItemsPrice: 10000 }))
-econExtras.all('/api/CampusCard/v1/UpdateAndGetSubscription', (_req, res) => res.json({}))
+// Rec Room Plus (the client's CampusCard): set per player in the panel (hasPlus), read live, so it shows
+// without a new login. A subscription nothing sold: Gold, yearly, on every platform.
+econExtras.all('/api/CampusCard/v1/UpdateAndGetSubscription', optionalAccount, (req, res) => {
+	const account = req.accountId ? getAccount(req.accountId) : null
+	if (!account || accountData(account).hasPlus !== true) return res.json({})
+	const at = new Date()
+	const expires = new Date(at)
+	expires.setUTCFullYear(expires.getUTCFullYear() + 1)
+	res.json({
+		Subscription: {
+			SubscriptionId: 1, RecNetPlayerId: account.id, PlatformType: -1, PlatformId: '', PlatformPurchaseId: '', Level: 0, Period: 1,
+			ExpirationDate: expires.toISOString(), IsAutoRenewing: true, CreatedAt: at.toISOString(), ModifiedAt: at.toISOString(),
+		},
+		PlatformAccountSubscribedPlayerId: null,
+	})
+})
 econExtras.get('/api/subscriptionseasons/v1/seasons/current', (_req, res) => res.json([]))
 econExtras.get(['/api/makerai/checkfreetrialeligibility', '/api/incentivizedreferrals/progress'], (_req, res) => res.json(false))
 econExtras.get(['/econ/roomInventory/room/:roomId', '/econ/roomInventory/room/:roomId/player',

@@ -52,7 +52,11 @@ export function verify(token, key = signingKey()) {
 	}
 }
 
-export function issueAccessToken({ accountId, steamId, role, issuer, version }) {
+/**
+ * extraRoles: per-player roles on top of the game role (influencer, junior). privileges: the client's
+ * chat restrictions (a junior's BanVChat / BanRmChat). plus: Rec Room Plus, as RecFlare's rn.plus claim.
+ */
+export function issueAccessToken({ accountId, steamId, role, issuer, version, extraRoles = [], privileges = [], plus = false }) {
 	const nowSeconds = Math.floor(Date.now() / 1000)
 	return sign({
 		iss: issuer,
@@ -69,7 +73,9 @@ export function issueAccessToken({ accountId, steamId, role, issuer, version }) 
 		platform_id: steamId ?? '',
 		'rn.ver': version || GAME_VERSION,
 		'rn.plat': 0,
-		role: ['gameClient', ...(GAME_ROLES[role] ?? [])],
+		role: ['gameClient', ...new Set([...(GAME_ROLES[role] ?? []), ...extraRoles])],
+		...(privileges.length ? { 'rn.privilege': privileges } : {}),
+		...(plus ? { 'rn.plus': true } : {}),
 		scope: SCOPES,
 		jti: randomUUID(),
 	})

@@ -7,13 +7,14 @@ import { createHash, randomBytes } from 'node:crypto'
 import { Router } from 'express'
 import { audit } from '../audit.js'
 import {
-	accountAllowed, accountsForSteam, banMessage, checkAccess, getAccount, getAccountByUsername, hasBannedAccount, hasPassword, isLinked,
+	accountAllowed, accountData, accountsForSteam, banMessage, checkAccess, getAccount, getAccountByUsername, hasBannedAccount, hasPassword, isLinked,
 	newAccountForSteam, steamIdsOf,
 	passwordMatches, setPassword, touchLogin,
 } from '../accounts.js'
 import { db, getSetting } from '../db.js'
 import { GAME_ROLES, TOKEN_SCOPE, TOKEN_TTL_SECONDS, issueAccessToken } from '../jwt.js'
 import { verifySteamTicket } from '../steam.js'
+import { clientIp, ipBan, recordIp } from '../ipbans.js'
 import { baseUrl, field, optionalAccount, requireAccount } from './common.js'
 
 export const auth = Router()
@@ -60,6 +61,8 @@ function redeemRefreshToken(token) {
 const refused = (res, description) => res.status(400).json({ error: 'invalid_grant', error_description: description })
 
 function tokenReply(req, res, account, version, steamId = steamIdsOf(account.id)[0] ?? null) {
+	const flags = accountData(account)
+	recordIp(account.id, clientIp(req))
 	res.json({
 		access_token: issueAccessToken({
 			accountId: account.id,
@@ -67,6 +70,10 @@ function tokenReply(req, res, account, version, steamId = steamIdsOf(account.id)
 			role: account.role,
 			issuer: baseUrl(req),
 			version,
+			// Set per player in the panel; they take effect at the player's next login.
+			extraRoles: [flags.isInfluencer === true && 'influencer', flags.isJunior === true && 'junior'].filter(Boolean),
+			privileges: flags.isJunior === true ? ['BanVChat', 'BanRmChat'] : [],
+			plus: flags.hasPlus === true,
 		}),
 		expires_in: TOKEN_TTL_SECONDS,
 		token_type: 'Bearer',
@@ -124,6 +131,8 @@ auth.post('/cachedlogin/forplatformids', optionalAccount, (req, res) => {
 auth.post('/connect/token', (req, res) => {
 	const grant = field(req, 'grant_type')
 	const version = field(req, 'ver')
+	const blocked = ipBan(clientIp(req))
+	if (blocked) return refused(res, 'This connection is banned from Blueprint.' + (blocked.reason ? ` Reason: ${blocked.reason}` : ''))
 
 	if (grant === 'refresh_token') {
 		const accountId = redeemRefreshToken(field(req, 'refresh_token'))

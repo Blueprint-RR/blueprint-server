@@ -33,6 +33,9 @@ import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
 import { boardSettings, dropBoardMedia, saveBoard, storeBoardMedia } from '../board.js'
 import { playerStats } from './stats.js'
+import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
+import { subscriberCounts } from '../recnet/clubs.js'
+import { signOutNow } from '../cases.js'
 import { actOnCase, banPlayer, fileReport, getCase, listCases, openCaseCount } from '../cases.js'
 import { cancelMaintenance, coachAnnounce, endMaintenance, maintenanceActive, maintenanceState, scheduleMaintenance, start } from '../maintenance.js'
 
@@ -248,6 +251,7 @@ function state(login) {
 	out.turnedAway = can('whitelist') ? turnedAway() : []
 	out.players = playerRows()
 	out.openCases = can('cases') ? openCaseCount() : 0
+	out.ipBans = can('players') ? allIpBans() : []
 	out.audit = can('audit') ? readAudit({ limit: 300 }) : []
 	out.logins = db
 		.prepare('SELECT username, role, created_at, last_sign_in_at, must_change FROM panel_logins ORDER BY created_at')
@@ -412,6 +416,11 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		data: accountData(account),
 		avatar: getBlob(account.id, 'avatar'),
 		devLocker: accountData(account).devLocker === true,
+		hasPlus: accountData(account).hasPlus === true,
+		isInfluencer: accountData(account).isInfluencer === true,
+		isJunior: accountData(account).isJunior === true,
+		subscribers: { ...subscriberCounts(account.id), fake: Number.isSafeInteger(accountData(account).fakeSubscribers) ? accountData(account).fakeSubscribers : null },
+		ips: ipsOf(account.id),
 	})
 })
 
@@ -487,6 +496,25 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 		devLocker = body.devLocker
 		changed.push(devLocker ? 'devlocker on' : 'devlocker off')
 	}
+	// Per-player flags kept in the account data: Rec Room Plus, influencer (video partner), junior, and a
+	// subscriber count to show instead of the real one (null goes back to the real count).
+	const flags = {}
+	for (const [key, label] of [['hasPlus', 'Rec Room Plus'], ['isInfluencer', 'influencer'], ['isJunior', 'junior']]) {
+		if (typeof body[key] === 'boolean' && body[key] !== (accountData(account)[key] === true)) {
+			if (builtIn && key === 'isJunior') return fail(res, 400, "The built-in account can't be a junior.")
+			flags[key] = body[key]
+			changed.push(label + (body[key] ? ' on' : ' off'))
+		}
+	}
+	if (body.fakeSubscribers !== undefined) {
+		const fake = body.fakeSubscribers === null || body.fakeSubscribers === '' ? null : Number(body.fakeSubscribers)
+		if (fake !== null && (!Number.isSafeInteger(fake) || fake < 0 || fake > 2_000_000_000)) return fail(res, 400, 'The subscriber count has to be a whole number, 0 or more.')
+		const current = Number.isSafeInteger(accountData(account).fakeSubscribers) ? accountData(account).fakeSubscribers : null
+		if (fake !== current) {
+			flags.fakeSubscribers = fake
+			changed.push(fake === null ? 'real subscriber count' : 'subscriber count shown as ' + fake)
+		}
+	}
 	let avatar
 	if (body.avatar !== undefined) {
 		if (body.avatar !== null && (typeof body.avatar !== 'object' || Array.isArray(body.avatar))) return fail(res, 400, 'The avatar has to be a JSON object: { ... }')
@@ -513,6 +541,7 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 	if (Object.keys(fields).length) updateAccount(account.id, fields)
 	if (data !== undefined) setAccountData(account.id, data)
 	if (devLocker !== undefined) mergeAccountData(account.id, { devLocker })
+	if (Object.keys(flags).length) mergeAccountData(account.id, flags)
 	if (tokens !== undefined) setBalance(account.id, tokens)
 	if (avatar === null) db.prepare("DELETE FROM account_blobs WHERE account_id = ? AND kind = 'avatar'").run(account.id)
 	else if (avatar !== undefined) setBlob(account.id, 'avatar', avatar)
@@ -1009,6 +1038,36 @@ adminApi.delete('/players/:id/ban', need('players'), (req, res) => {
 		updateAccount(account.id, { banned: false })
 		audit('admin', 'unbanned ' + account.username, { actor: req.login.username, accountId: account.id })
 	}
+	res.json({ ok: true })
+})
+
+// ---- passwords and IP bans ----
+
+// A new game password made up for the player, shown once so it can be handed over. Their old one stops working.
+adminApi.post('/players/:id/password/reset', need('players'), (req, res) => {
+	const account = getAccount(Number(req.params.id))
+	if (!account || account.id === COACH_ID) return fail(res, 404, 'No such player.')
+	const words = randomBytes(9).toString('base64url').replace(/[-_]/g, 'x')
+	const password = 'bp-' + words.slice(0, 4) + '-' + words.slice(4, 8) + '-' + words.slice(8, 12)
+	setPassword(account.id, password)
+	audit('admin', 'reset the game password of ' + account.username, { actor: req.login.username, accountId: account.id })
+	res.json({ password })
+})
+
+adminApi.get('/ipbans', need('players'), (_req, res) => res.json(allIpBans()))
+
+// { ip, reason, accountId? }: nobody can log in from it after this; everyone seen on it is signed out now.
+adminApi.post('/ipbans', need('players'), (req, res) => {
+	const result = banIp(req.body?.ip, { reason: req.body?.reason ?? '', by: req.login.username, accountId: Number(req.body?.accountId) || null })
+	if (result.error) return fail(res, 400, result.error)
+	for (const id of result.accounts) if (id !== COACH_ID) signOutNow(id)
+	audit('admin', `banned the IP address ${result.ip}` + (result.accounts.length ? ` (used by ${result.accounts.length} ${result.accounts.length === 1 ? 'account' : 'accounts'})` : ''), { actor: req.login.username })
+	res.json({ ok: true, ip: result.ip, signedOut: result.accounts.length })
+})
+
+adminApi.delete('/ipbans/:ip', need('players'), (req, res) => {
+	if (!unbanIp(req.params.ip)) return fail(res, 404, "That address isn't banned.")
+	audit('admin', 'lifted the ban on IP address ' + req.params.ip, { actor: req.login.username })
 	res.json({ ok: true })
 })
 

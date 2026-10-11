@@ -249,7 +249,7 @@ function toast(message, undo) {
 // ---------------------------------------------------------------- pages
 
 const ui = {
-  search: "", filter: "all", renaming: null, flash: null,
+  search: "", playerSearch: "", filter: "all", renaming: null, flash: null,
   formError: "", draftId: "", draftName: "",       // whitelist add form
   signInError: "", loginError: "", passwordError: "", settingsError: "",
   newLogin: null,                                   // { username, password }: a one-time password to hand over
@@ -561,9 +561,13 @@ function playersPage() {
       </form>` : ""}
     </header>
     <section class="section">
+      <div class="section-head">
+        <div><h2>${state.players.length} ${state.players.length === 1 ? "player" : "players"}</h2></div>
+        <input class="input" type="search" placeholder="Search names, usernames, account or Steam IDs" aria-label="Search players" value="${esc(ui.playerSearch)}" data-input="player-search">
+      </div>
       <div class="panel"><table class="table">
         <thead><tr><th>Player</th><th>Steam ID</th><th>Level</th><th>Last seen</th><th>Role in game</th><th><span class="visually-hidden">Ban</span></th></tr></thead>
-        <tbody>${state.players.map((p) => `
+        <tbody>${shownPlayers().map((p) => `
           <tr class="${p.banned ? "is-paused" : ""}">
             <td><span class="person">${avatar(p.name, p.online)}
               <span>${editable ? `<a class="person-name person-link" href="#/players/${p.account}">${esc(p.name)}</a>` : `<span class="person-name">${esc(p.name)}</span>`}${p.banned ? ' <span class="pill">Banned</span>' : ""}<span class="secondary">@${esc(p.username)}, account ${p.account}</span></span></span></td>
@@ -575,8 +579,35 @@ function playersPage() {
                 ${GAME_ROLES.map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}
               </select>` : `<span class="secondary">${esc(p.role)}</span>`}</td>
             <td>${editable ? `<a class="btn btn-quiet" href="#/players/${p.account}">Edit</a>` : ""}${p.role !== "Built in" && editable ? `<button class="btn ${p.banned ? "btn-quiet" : "btn-danger"}" type="button" data-action="ban" data-id="${p.account}">${p.banned ? "Unban" : "Ban"}</button>` : ""}</td>
-          </tr>`).join("")}</tbody>
+          </tr>`).join("") || `<tr><td colspan="6"><span class="secondary">No player matches "${esc(ui.playerSearch)}".</span></td></tr>`}</tbody>
       </table></div>
+    </section>
+    ${editable ? ipBansSection() : ""}`;
+}
+
+// The players list, narrowed by the search box: name, username, account number or Steam ID.
+function shownPlayers() {
+  const q = ui.playerSearch.trim().toLowerCase();
+  if (!q) return state.players;
+  return state.players.filter((p) => p.name.toLowerCase().includes(q) || p.username.toLowerCase().includes(q)
+    || String(p.account) === q.replace(/^#/, "") || p.steamIds.some((id) => id.includes(q)));
+}
+
+function ipBansSection() {
+  const bans = state.ipBans ?? [];
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>IP bans</h2><p>Nobody can log in to any account from a banned address. Banning one signs out everyone who has played from it. Players' addresses are on their pages.</p></div></div>
+      <div class="panel">${bans.length ? `<ul class="steam-links">${bans.map((b) => `
+        <li><span><span class="steamid">${esc(b.ip)}</span>${b.reason ? ` <span class="secondary inline">${esc(b.reason)}</span>` : ""}
+          <span class="secondary">Banned ${ago(t(b.createdAt))} by ${esc(b.by || "?")}${b.accounts.length ? " · used by account " + b.accounts.map((id) => `<a class="person-link" href="#/players/${id}">${id}</a>`).join(", ") : ""}</span></span>
+          <button class="btn btn-quiet" type="button" data-action="ip-unban" data-id="${esc(b.ip)}">Lift</button></li>`).join("")}</ul>`
+        : `<div class="empty"><strong>No banned addresses</strong>Ban one from a player's page, or type it here.</div>`}</div>
+      <form class="add-form" data-form="ip-ban" novalidate>
+        <div class="field"><label for="ipb-ip">IP address</label><input class="input" id="ipb-ip" name="ip" autocomplete="off" spellcheck="false" placeholder="203.0.113.7"></div>
+        <div class="field"><label for="ipb-reason">Reason</label><input class="input" id="ipb-reason" name="reason" maxlength="300" autocomplete="off" placeholder="Optional"></div>
+        <button class="btn btn-danger" type="submit">Ban address</button>
+      </form>
     </section>`;
 }
 
@@ -649,13 +680,26 @@ function playerPage(p) {
           ${p.builtIn ? "" : `
           <div class="field"><label for="p-password">Game password: ${p.hasPassword ? "one is set" : "none set"}</label>
             <input class="input" id="p-password" name="password" type="password" autocomplete="new-password" placeholder="${p.hasPassword ? "Type a new one to replace it" : "Type one to set it"}" ${off}>
-            <span class="hint">Stored as a hash, so nobody can read it back, including you. ${p.hasPassword && editable ? `<button class="link" type="button" data-action="player-clear-password" data-id="${p.account}">Remove their password</button>` : "They can also set it themselves in the game."}</span></div>
+            <span class="hint">Stored as a hash, so nobody can read it back, including you. Type one above and save to change it. ${p.hasPassword && editable ? `<button class="link" type="button" data-action="player-clear-password" data-id="${p.account}">Remove their password</button>` : "They can also set it themselves in the game."}</span>
+            ${editable ? `<span class="hint"><button class="link" type="button" data-action="player-reset-password" data-id="${p.account}">Reset it to a new random password</button> to hand over to them.</span>` : ""}
+            ${ui.resetPassword?.account === p.account ? `<p class="handover">New password for @${esc(p.username)}: <code>${esc(ui.resetPassword.password)}</code>
+              <button class="btn btn-quiet" type="button" data-action="copy" data-id="${esc(ui.resetPassword.password)}" data-what="Password">Copy</button>
+              <span class="hint">Shown only now. They log in with their username and this, and can change it in game.</span></p>` : ""}</div>
 `}
           <div class="switch-row">
             <button class="switch" type="button" role="switch" aria-checked="${p.devLocker}" aria-labelledby="p-devlocker-label" data-action="player-devlocker-toggle" ${off}></button>
             <span id="p-devlocker-label">Devlocker</span>
             <span class="hint">Every item in the game, without it being added to their inventory: switch it off and it's all gone again. Their game shows it after they change rooms.</span>
           </div>
+          ${PLAYER_FLAGS.filter(([key]) => !(p.builtIn && key === "isJunior")).map(([key, label, hint]) => `
+          <div class="switch-row">
+            <button class="switch" type="button" role="switch" aria-checked="${p[key]}" aria-labelledby="p-${key}-label" data-action="player-flag" data-flag="${key}" ${off}></button>
+            <span id="p-${key}-label">${label}</span>
+            <span class="hint">${hint}</span>
+          </div>`).join("")}
+          <div class="field"><label for="p-subs">Subscriber count shown</label>
+            <input class="input" id="p-subs" name="fakeSubscribers" type="number" min="0" step="1" value="${p.subscribers.fake ?? ""}" placeholder="Real count: ${p.subscribers.real}" ${off}>
+            <span class="hint">What players see on their profile. Leave it empty for the real count (${p.subscribers.real}).</span></div>
         </fieldset>
 
         ${editable ? `<fieldset class="panel edit edit-wide">
@@ -724,6 +768,17 @@ function playerPage(p) {
       </form>` : ""}
     </section>
 
+    ${editable ? `
+    <section class="section">
+      <div class="section-head"><div><h2>IP addresses</h2><p>Where they've logged in from. Banning an address stops every account from logging in from it, and signs out everyone who has.</p></div></div>
+      <div class="panel">${p.ips.length ? `<ul class="steam-links">${p.ips.map((ip) => `
+        <li><span><span class="steamid">${esc(ip.ip)}</span>${ip.banned ? ' <span class="pill">Banned</span>' : ""}
+          <span class="secondary">${ip.logins} ${ip.logins === 1 ? "login" : "logins"}, last ${ago(t(ip.lastSeen))}, first ${ago(t(ip.firstSeen))}${ip.sharedWith.length ? " · also used by account " + ip.sharedWith.map((id) => `<a class="person-link" href="#/players/${id}">${id}</a>`).join(", ") : ""}</span></span>
+          ${ip.banned ? `<button class="btn btn-quiet" type="button" data-action="ip-unban" data-id="${esc(ip.ip)}">Lift ban</button>`
+            : `<button class="btn btn-danger" type="button" data-action="ip-ban" data-id="${esc(ip.ip)}" data-account="${p.account}">Ban address</button>`}</li>`).join("")}</ul>`
+        : `<div class="empty"><strong>None recorded yet</strong>Addresses are recorded each time they log in.</div>`}</div>
+    </section>` : ""}
+
     ${editable && !p.builtIn ? `
     <section class="section">
       <div class="section-head"><div><h2>Send a message</h2><p>It arrives in their in-game messages from Coach, and pops up right away if they're playing.</p></div></div>
@@ -768,6 +823,12 @@ function playerPage(p) {
 }
 
 const VISIBILITY = { 0: "Private", 1: "Public", 2: "Unlisted" };
+// Per-player switches on the player page: [field, label, what it does].
+const PLAYER_FLAGS = [
+  ["hasPlus", "Rec Room Plus", "Their game reports a Rec Room Plus subscription. Shows once their game next checks (a room change or restart). Store discounts for Plus aren't in yet."],
+  ["isInfluencer", "Influencer / video partner", "The influencer role in game, and listed among the store's influencers. Applies at their next login."],
+  ["isJunior", "Junior account", "Plays as a junior: voice and room chat are off. Applies at their next login."],
+];
 const BAN_LENGTHS = [[1, "1 hour"], [6, "6 hours"], [24, "1 day"], [72, "3 days"], [168, "1 week"], [720, "30 days"], [0, "Permanently"]];
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
@@ -1441,6 +1502,8 @@ document.addEventListener("submit", (event) => {
     if (!form.querySelector('[data-action="player-ban-toggle"]')) delete body.banned;
     const dev = form.querySelector('[data-action="player-devlocker-toggle"]');
     if (dev && !dev.disabled) body.devLocker = dev.getAttribute("aria-checked") === "true";
+    form.querySelectorAll('[data-action="player-flag"]').forEach((sw) => { if (!sw.disabled) body[sw.dataset.flag] = sw.getAttribute("aria-checked") === "true"; });
+    if (form.fakeSubscribers && !form.fakeSubscribers.disabled) body.fakeSubscribers = form.fakeSubscribers.value.trim() === "" ? null : Number(form.fakeSubscribers.value);
     try {
       if (!form.data.disabled) body.data = JSON.parse(form.data.value.trim() || "{}");
     } catch (err) {
@@ -1496,6 +1559,10 @@ document.addEventListener("submit", (event) => {
       .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); toast("Linked. It shows in their account picker next time the game starts."); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
+  }
+  if (kind === "ip-ban") {
+    if (!form.ip.value.trim()) return toast("Type an IP address first.");
+    return reloadPlayerAfter(call("POST", "/ipbans", { ip: form.ip.value.trim(), reason: form.reason.value.trim() }), "Address banned");
   }
   if (kind === "player-ban") {
     const id = form.dataset.id;
@@ -1637,6 +1704,19 @@ document.addEventListener("click", (event) => {
       .finally(() => { ui.busy = false; });
   }
   if (action === "player-unban") return reloadPlayerAfter(call("DELETE", "/players/" + id + "/ban"), "Unbanned");
+  if (action === "player-reset-password") {
+    ui.busy = true;
+    return call("POST", "/players/" + id + "/password/reset")
+      .then(async (r) => { ui.player = null; await refresh(); await loadRoute(); ui.resetPassword = { account: Number(id), password: r.password }; render(); toast("Password reset. Copy it now: it isn't shown again."); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (action === "ip-ban") {
+    const reason = prompt("Ban " + id + "? Nobody will be able to log in from it.\n\nReason (optional):");
+    if (reason === null) return;
+    return reloadPlayerAfter(call("POST", "/ipbans", { ip: id, reason, accountId: Number(el.dataset.account) || null }), "Address banned; everyone on it was signed out");
+  }
+  if (action === "ip-unban") return reloadPlayerAfter(call("DELETE", "/ipbans/" + encodeURIComponent(id)), "Ban lifted");
   if (action === "case-note" || action === "case-reopen") {
     const form = el.closest("form");
     return caseCall(id, { action: action === "case-note" ? "note" : "reopen", notes: form.notes.value }, action === "case-note" ? "Notes saved" : "Reopened");
@@ -1663,6 +1743,7 @@ document.addEventListener("click", (event) => {
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
+  if (action === "player-flag") return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
   if (action === "player-devlocker-toggle") {   // part of the form: saved with everything else
     return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
   }
@@ -1769,6 +1850,7 @@ document.addEventListener("input", (event) => {
   const el = event.target;
   if (el.dataset.gift === "search") return giftSearch(el.closest("fieldset"));
   if (el.dataset.input === "search") { ui.search = el.value; render('[data-input="search"]'); }
+  if (el.dataset.input === "player-search") { ui.playerSearch = el.value; render('[data-input="player-search"]'); }
   if (el.dataset.input === "room-search") { ui.roomSearch = el.value; render('[data-input="room-search"]'); }
   if (el.id === "steam") ui.draftId = el.value;
   if (el.id === "nick") ui.draftName = el.value;
@@ -1825,6 +1907,7 @@ document.addEventListener("keydown", (event) => {
 
 window.addEventListener("hashchange", async () => {
   ui.formError = ""; ui.loginError = ""; ui.passwordError = ""; ui.settingsError = ""; ui.playerError = ""; ui.createError = "";
+  ui.resetPassword = null;   // a handed-over password is shown once, on the page it was made on
   if (screen !== "app") return;
   await loadRoute();
   render(ui.renaming ? ".rename .input" : undefined);

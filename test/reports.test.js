@@ -130,3 +130,42 @@ test("a player's stats show what they've made and their record", async () => {
 	assert.equal(cs.social.blocked, 1)
 	assert.equal((await panel('GET', '/players/999999/stats')).status, 404)
 })
+
+test('the panel sets Plus, influencer, junior and a subscriber count, resets passwords, and bans IPs', async () => {
+	const d = await player('76561190000000605')
+	assert.equal((await panel('PATCH', `/players/${d.id}`, { hasPlus: true, isInfluencer: true, isJunior: true, fakeSubscribers: 12345 })).status, 200)
+	const shown = (await panel('GET', `/players/${d.id}`)).body
+	assert.deepEqual([shown.hasPlus, shown.isInfluencer, shown.isJunior, shown.subscribers.fake, shown.subscribers.shown], [true, true, true, 12345, 12345])
+
+	// Plus reads live; the roles ride in the next token
+	const sub = await (await d.call('POST', '/svc/econ/api/CampusCard/v1/UpdateAndGetSubscription')).json()
+	assert.equal(sub.Subscription.RecNetPlayerId, d.id)
+	assert.deepEqual(await (await a.call('POST', '/svc/econ/api/CampusCard/v1/UpdateAndGetSubscription')).json(), {})
+	assert.equal(await (await d.call('GET', `/svc/clubs/subscription/subscriberCount/${d.id}`)).json(), 12345)
+	assert.equal((await (await d.call('GET', `/svc/api/api/playerReputation/v1/${d.id}`)).json()).SubscriberCount, 12345)
+	const login = await (await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'cached_login', platform: '0', platform_id: '76561190000000605', ver: '20230616' }))).json()
+	const claims = JSON.parse(Buffer.from(login.access_token.split('.')[1], 'base64url'))
+	assert.ok(claims.role.includes('influencer') && claims.role.includes('junior'))
+	assert.deepEqual(claims['rn.privilege'], ['BanVChat', 'BanRmChat'])
+	assert.equal(claims['rn.plus'], true)
+	await panel('PATCH', `/players/${d.id}`, { fakeSubscribers: null })
+	assert.equal(await (await d.call('GET', `/svc/clubs/subscription/subscriberCount/${d.id}`)).json(), 0)
+
+	// a reset password logs in; the old one doesn't
+	await panel('PATCH', `/players/${d.id}`, { password: 'first password 1' })
+	const { password } = (await panel('POST', `/players/${d.id}/password/reset`)).body
+	assert.match(password, /^bp-\w{4}-\w{4}-\w{4}$/)
+	const byPassword = (pw) => fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'password', account_id: String(d.id), password: pw, ver: '20230616' })).then((r) => r.json())
+	assert.ok((await byPassword(password)).access_token)
+	assert.ok(!(await byPassword('first password 1')).access_token)
+
+	// logins are recorded by address; banning it keeps everyone on it out
+	const ips = (await panel('GET', `/players/${d.id}`)).body.ips
+	assert.equal(ips[0].ip, '127.0.0.1')
+	assert.equal((await panel('POST', '/ipbans', { ip: '127.0.0.1' })).status, 400) // the server's own address
+	assert.equal((await panel('POST', '/ipbans', { ip: 'not an ip' })).status, 400)
+	assert.equal((await panel('POST', '/ipbans', { ip: '203.0.113.7', reason: 'alts' })).status, 200)
+	assert.equal((await panel('GET', '/state')).body.ipBans[0].ip, '203.0.113.7')
+	assert.equal((await panel('DELETE', '/ipbans/203.0.113.7')).status, 200)
+	assert.deepEqual((await panel('GET', '/ipbans')).body, [])
+})

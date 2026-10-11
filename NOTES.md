@@ -62,6 +62,13 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   - Test players: chat messages are real DMs; join you, accept your room invite, accept room role invites,
     introduce, report.
   - Tests: test/reports.test.js, test/board.test.js. 103 pass.
+- 2026-10-11, player tools: per-player Rec Room Plus (hasPlus: CampusCard answers live, rn.plus claim),
+  influencer / video partner (isInfluencer: token role), junior (isJunior: token role + rn.privilege
+  BanVChat/BanRmChat, isJunior on the account), fakeSubscribers (subscriberCount + reputation). Password reset makes
+  a one-time bp-xxxx-xxxx-xxxx password. IP bans (src/ipbans.js; account_ips, ip_bans): addresses recorded at each
+  token issue, banned ones refused at /connect/token; uses the socket address, so behind a reverse proxy it would
+  need the proxy's header trusted. Players tab search. Not done: store Plus prices, hardware bans (needs the patch
+  to report hardware ids).
 - Batch 1 (2026-10-10): src/recnet/moderation.js (instantKick, roomModKick, voteToKick, playerwarnings, verifyRole),
   match invites + /matchmake/invite/:id, emoji whitelist, charades, gifts/generate, friendOnlineStatus, voice config,
   commerce / platformnotifications / moderation services. Tests: test/moderation.test.js. 159 -> 134 missing.

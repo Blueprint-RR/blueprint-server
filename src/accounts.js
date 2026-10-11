@@ -208,7 +208,7 @@ export function toAccountDto(account) {
 		profileImage: account.profile_image,
 		bannerImage: more.bannerImage ?? '',
 		displayEmoji: more.displayEmoji ?? '',
-		isJunior: false,
+		isJunior: more.isJunior === true,
 		platforms: steamIdsOf(account.id).length ? 1 : 0, // bitmask; bit 0 is Steam
 		personalPronouns: more.personalPronouns ?? 0,
 		identityFlags: more.identityFlags ?? 0,

@@ -116,6 +116,11 @@ export function banPlayer(playerId, { reason = null, hours = 0 } = {}) {
 	const span = Number(hours)
 	const bannedUntil = Number.isFinite(span) && span > 0 ? new Date(Date.now() + span * 3_600_000).toISOString() : null
 	updateAccount(playerId, { banned: true, banReason: text(reason, 300), bannedUntil })
+	signOutNow(playerId)
+}
+
+/** Ends a player's game session at once: their tokens stop working and their game is told to log out. */
+export function signOutNow(playerId) {
 	db.prepare('DELETE FROM refresh_tokens WHERE account_id = ?').run(playerId)
 	mergeAccountData(playerId, { tokensValidAfter: Math.floor(Date.now() / 1000) + 1 })
 	notifyPlayer(playerId, 6, { Reason: 3 }) // Logout

@@ -208,8 +208,22 @@ function getOrCreateSubscriptionClub(accountId) {
 }
 
 /** Members of a subscription club, not counting the creator. */
-const subscriberCount = (club) =>
+const realSubscriberCount = (club) =>
 	db.prepare('SELECT COUNT(*) AS n FROM club_members WHERE club_id = ? AND membership_type >= ? AND account_id != ?').get(club.ClubId, MEMBERSHIP.Member, club.CreatorAccountId).n
+
+/** A creator's subscriber count as players see it: the panel can set one (fakeSubscribers in account data). */
+const fakeSubscribersOf = (accountId) => {
+	const fake = accountData(getAccount(accountId) ?? {}).fakeSubscribers
+	return Number.isSafeInteger(fake) && fake >= 0 ? fake : null
+}
+const subscriberCount = (club) => fakeSubscribersOf(club.CreatorAccountId) ?? realSubscriberCount(club)
+
+/** For the reputation and the panel: the count players see, and the real one. */
+export function subscriberCounts(accountId) {
+	const club = subscriptionClubOf(accountId)
+	const real = club ? realSubscriberCount(club) : 0
+	return { shown: fakeSubscribersOf(accountId) ?? real, real }
+}
 
 // ---- routes ----
 
@@ -268,8 +282,7 @@ clubs.post('/subscription/:accountId(\\d+)', requireAccount, (req, res) => {
 })
 
 clubs.get('/subscription/subscriberCount/:accountId(\\d+)', (req, res) => {
-	const club = subscriptionClubOf(Number(req.params.accountId))
-	res.json(club ? subscriberCount(club) : 0)
+	res.json(subscriberCounts(Number(req.params.accountId)).shown)
 })
 
 // ---- announcements ----

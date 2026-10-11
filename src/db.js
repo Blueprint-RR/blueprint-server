@@ -617,6 +617,25 @@ const MIGRATIONS = [
 		WHERE NOT (json_extract(value, '$.AccountId') = 2 AND json_extract(value, '$.Role') = 30 AND json_extract(value, '$.LastChangedByAccountId') IS NULL)
 	)) WHERE id < 1000 AND json_type(data, '$.Roles') = 'array';
 	`,
+	`
+	-- Where each account logs in from, and banned addresses.
+	CREATE TABLE account_ips (
+		account_id INTEGER NOT NULL,
+		ip         TEXT NOT NULL,
+		first_seen TEXT NOT NULL,
+		last_seen  TEXT NOT NULL,
+		logins     INTEGER NOT NULL DEFAULT 1,
+		PRIMARY KEY (account_id, ip)
+	);
+	CREATE INDEX account_ips_ip ON account_ips(ip);
+	CREATE TABLE ip_bans (
+		ip         TEXT PRIMARY KEY,
+		reason     TEXT,
+		created_at TEXT NOT NULL,
+		created_by TEXT,
+		account_id INTEGER
+	);
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
