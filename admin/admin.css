@@ -784,7 +784,7 @@ dd.bad { color: #ff6b6b; }
 
 /* BlueNet */
 .nav-label { display: inline-flex; align-items: center; gap: 8px; }
-.nav-icon { width: 18px; height: 12px; flex: none; color: var(--sky); }
+.nav-icon { width: 22px; height: 15px; flex: none; }
 .bn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
 .bn-tile { margin: 0; background: var(--ink-1); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .bn-photo { position: relative; display: block; width: 100%; padding: 0; border: 0; background: var(--ink-2); cursor: zoom-in; aspect-ratio: 16 / 10; }
@@ -808,3 +808,5 @@ dd.bad { color: #ff6b6b; }
 .bn-info .bn-pfp { width: 40px; height: 40px; }
 .bn-desc { margin: 10px 0 0; }
 .bn-who .secondary.inline, .bn-who .secondary { margin-left: 0; }
+.bn-title { display: inline-flex; align-items: center; gap: 14px; }
+.bn-title svg { width: 1.2em; height: .82em; }

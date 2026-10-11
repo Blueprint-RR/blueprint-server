@@ -342,7 +342,7 @@ function shell(pageKey, body, entering) {
     const count = page.count ? page.count() : null;
     return `
     <a href="#/${key}" ${key === pageKey ? 'aria-current="page"' : ""}>
-      <span class="nav-label">${page.icon ? '<svg class="nav-icon" viewBox="0 0 889 599" aria-hidden="true"><use href="#blueprint-mark"/></svg>' : ""}${page.title}</span>${count !== null ? `<span class="count">${count}</span>` : ""}
+      <span class="nav-label">${page.title}${page.icon ? '<svg class="nav-icon" viewBox="0 0 1080 760" aria-hidden="true"><use href="#bluenet-mark"/></svg>' : ""}</span>${count !== null ? `<span class="count">${count}</span>` : ""}
     </a>`;
   }).join("");
   return `
@@ -1039,7 +1039,7 @@ function blueNetPage() {
     <header class="band">
       ${markPattern}
       ${bandArt}
-      <h1>BlueNet</h1>
+      <h1 class="bn-title">BlueNet <svg viewBox="0 0 1080 760" aria-hidden="true"><use href="#bluenet-mark"/></svg></h1>
       <p class="lede">Every photo players take with the Share Camera, newest first, with who took it and where. Click one to see it full size.</p>
       ${b ? `<dl class="facts"><div><dt>Photos</dt><dd>${Number(b.total).toLocaleString()}</dd></div></dl>` : ""}
     </header>`;
