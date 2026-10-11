@@ -2567,3 +2567,22 @@ setInterval(async () => {
     $app.innerHTML = `<div class="signin"><div class="signin-card"><h1>Can't reach the server</h1><p>${esc(err.message)}</p></div></div>`;
   }
 })();
+
+// A player's page with unsaved changes: a reminder once you've stopped editing for a bit, and again if
+// you leave the page.
+let unsavedTimer = null;
+function markUnsaved(event) {
+  const form = event.target.closest?.('form[data-form="player"]');
+  if (!form) return;
+  if (event.type === "click" && !event.target.closest('[data-action="badge-toggle"], [data-action="player-flag"], [data-action="player-devlocker-toggle"]')) return;
+  ui.playerUnsaved = true;
+  clearTimeout(unsavedTimer);
+  unsavedTimer = setTimeout(() => { if (ui.playerUnsaved && document.querySelector('form[data-form="player"]')) toast("You have unsaved changes. Click Save changes when you're done."); }, 8000);
+}
+for (const type of ["input", "change", "click"]) document.addEventListener(type, markUnsaved, true);
+document.addEventListener("submit", (event) => { if (event.target.closest('form[data-form="player"]')) { ui.playerUnsaved = false; clearTimeout(unsavedTimer); } }, true);
+document.addEventListener("click", (event) => { if (event.target.closest('[data-action="player-discard"]')) { ui.playerUnsaved = false; clearTimeout(unsavedTimer); } }, true);
+window.addEventListener("hashchange", () => {
+  if (ui.playerUnsaved) { ui.playerUnsaved = false; clearTimeout(unsavedTimer); toast("Your changes to that player weren't saved."); }
+});
+window.addEventListener("beforeunload", (event) => { if (ui.playerUnsaved) event.preventDefault(); });
