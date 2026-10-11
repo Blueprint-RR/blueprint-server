@@ -744,8 +744,14 @@ function playerPage(p) {
             <div class="field"><label for="g-amount">How many (tokens, XP or consumables)</label>
               <input class="input" id="g-amount" data-gift="amount" type="number" min="1" step="1" value="1"></div>
           </div>
-          <div class="field"><label for="g-message">Message on the box</label>
-            <input class="input" id="g-message" data-gift="message" maxlength="150" placeholder="A gift for you <3"></div>
+          <div class="pair">
+            <div class="field"><label for="g-from">From</label>
+              <input class="input" id="g-from" data-gift="from" list="g-from-list" autocomplete="off" spellcheck="false" placeholder="Coach">
+              <datalist id="g-from-list">${(state.players ?? []).map((pl) => `<option value="${esc(pl.name)} (@${esc(pl.username)}) #${pl.account}"></option>`).join("")}</datalist>
+              <span class="hint">Who the box says it's from. Type a username or account id, or start typing a name and pick them. Empty is Coach.</span></div>
+            <div class="field"><label for="g-message">Message on the box</label>
+              <input class="input" id="g-message" data-gift="message" maxlength="150" placeholder="A gift for you <3"></div>
+          </div>
           <button class="btn" type="button" data-action="player-gift" data-id="${p.account}">Send the gift box</button>
           <span class="hint">It arrives as a gift box in their game straight away, or waits for them if they're offline.</span>
         </fieldset>` : ""}
@@ -1812,7 +1818,6 @@ function stressPage() {
         </div>
         <div class="field"><label>What to test</label>
           <span class="check-grid">${info.areas.map((a) => `<label class="check" title="${esc(a.actions.join(", "))}"><input type="checkbox" name="area" value="${a.key}" ${!s || s.areas.includes(a.key) ? "checked" : ""}> ${esc(a.label)}</label>`).join("")}</span></div>
-        <label class="check"><input type="checkbox" name="keep"> Keep the stress players and everything they made (to look at afterwards)</label>
         <button class="btn btn-primary" type="submit" ${running ? "disabled" : ""}>Start the stress test</button>
       </div>
     </form>
@@ -2009,7 +2014,7 @@ document.addEventListener("submit", (event) => {
     const players = Number(form.players.value), seconds = Number(form.seconds.value);
     if (!confirm(`Start a stress test: ${players} players for ${seconds} seconds? The server will be slower while it runs.`)) return;
     ui.busy = true;
-    return call("POST", "/stress", { players, seconds, areas, keep: form.keep.checked })
+    return call("POST", "/stress", { players, seconds, areas })
       .then(async () => { ui.stress = await call("GET", "/stress"); render(); watchStress(); toast("Stress test started"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
@@ -2285,7 +2290,7 @@ document.addEventListener("click", (event) => {
     const box = el.closest("fieldset");
     const get = (name) => box.querySelector(`[data-gift="${name}"]`);
     const kind = get("kind").value;
-    const body = { kind, message: get("message").value, count: Number(get("amount").value) || 1, giftContext: Number(get("box").value) };
+    const body = { kind, message: get("message").value, count: Number(get("amount").value) || 1, giftContext: Number(get("box").value), from: get("from").value.trim() };
     if (kind === "tokens" || kind === "xp") body.amount = Number(get("amount").value);
     else {
       body.key = get("item").value;

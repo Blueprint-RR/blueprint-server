@@ -8,7 +8,7 @@
 // friend request that already exists), how many failed (5xx or no answer), and latency percentiles;
 // requests per second, memory and event-loop delay over time; and how many hub frames arrived.
 // Afterwards everything the swarm made is removed (accounts, rooms, saves, files, chats, clubs,
-// events, reports...) unless the panel asks to keep it.
+// events, reports...) and anything left by a run that didn't finish (a crash, a restart) is swept up at the next start and after every run.
 import { randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -268,7 +268,7 @@ function report(run) {
  * Starts a run: { players, seconds, areas, keep }. Returns the run's report, or { error } when one is
  * already going or the settings are out of range.
  */
-export function startStress({ players = 20, seconds = 30, areas = Object.keys(AREAS), keep = false } = {}, by = '') {
+export function startStress({ players = 20, seconds = 30, areas = Object.keys(AREAS) } = {}, by = '') {
 	if (current && !['done', 'stopped', 'failed'].includes(current.phase)) return { error: 'A stress test is already running.' }
 	players = Math.floor(Number(players))
 	seconds = Math.floor(Number(seconds))
@@ -277,7 +277,7 @@ export function startStress({ players = 20, seconds = 30, areas = Object.keys(AR
 	areas = (Array.isArray(areas) ? areas : []).filter((a) => a in AREAS)
 	if (!areas.length) return { error: 'Pick at least one area to test.' }
 	const run = {
-		id: randomUUID(), by, phase: 'setting up', settings: { players, seconds, areas, keep: keep === true },
+		id: randomUUID(), by, phase: 'setting up', settings: { players, seconds, areas },
 		startedAt: Date.now(), players: [], stats: new Map(), timeline: [], files: [], sockets: [],
 		hub: { sockets: 0, connected: 0, frames: 0 }, lag: null, stop: false,
 	}
@@ -286,6 +286,10 @@ export function startStress({ players = 20, seconds = 30, areas = Object.keys(AR
 		run.phase = 'failed'
 		run.error = err.message
 		say('stress', 'failed: ' + err.stack)
+		// a run that fails still leaves nothing behind
+		for (const ws of run.sockets) ws.terminate()
+		try { run.cleanup = cleanUp(run) } catch (e) { say('stress', 'clean-up failed: ' + e.message) }
+		sweepLeftovers()
 	}).finally(() => { run.endedAt ??= Date.now() })
 	return report(run)
 }
@@ -301,7 +305,7 @@ export const stressDone = () => current?.done ?? Promise.resolve()
 
 async function execute(run) {
 	const base = baseUrl()
-	const { players: count, seconds, areas, keep } = run.settings
+	const { players: count, seconds, areas } = run.settings
 	say('stress', `starting: ${count} players for ${seconds}s on ${areas.join(', ')} (by ${run.by || '?'})`)
 
 	// the swarm
@@ -383,7 +387,10 @@ async function execute(run) {
 
 	for (const ws of run.sockets) ws.terminate()
 	run.phase = 'cleaning up'
-	run.cleanup = keep ? { kept: true, players: run.players.length } : cleanUp(run)
+	run.cleanup = cleanUp(run)
+	const swept = sweepLeftovers()
+	run.cleanup.players += swept.players
+	run.cleanup.files += swept.files
 	run.phase = run.stop ? 'stopped' : 'done'
 	run.endedAt = Date.now()
 	const r = report(run)
@@ -430,3 +437,30 @@ export function cleanUp(run) {
 	for (const id of ids) { deleteAccount(id); stressAccounts.delete(id) }
 	return out
 }
+
+/**
+ * Whatever earlier runs left behind: stress players still in the database (a run cut short by a restart
+ * or a crash), and photos whose player no longer exists (their files too). Run at startup and after every run.
+ */
+export function sweepLeftovers() {
+	const out = { players: 0, files: 0 }
+	if (current && !['done', 'stopped', 'failed'].includes(current.phase)) return out // not mid-run
+	const left = db.prepare(`SELECT id FROM accounts WHERE json_extract(data, '$.stressPlayer') = 1`).all().map((r) => ({ id: r.id }))
+	if (left.length) {
+		const done = cleanUp({ players: left, files: [] })
+		out.players += done.players
+		out.files += done.files
+	}
+	const orphans = db.prepare('SELECT id, name FROM images WHERE player_id NOT IN (SELECT id FROM accounts)').all()
+	for (const img of orphans) {
+		rmSync(join(IMAGE_DIR, img.name), { force: true })
+		db.prepare('DELETE FROM image_cheers WHERE image_id = ?').run(img.id)
+		db.prepare('DELETE FROM images WHERE id = ?').run(img.id)
+		out.files++
+	}
+	if (out.players || out.files) say('stress', `swept up ${out.players} leftover stress player(s) and ${out.files} leftover file(s)`)
+	return out
+}
+
+// a run cut short by a restart left its players behind
+try { sweepLeftovers() } catch (err) { say('stress', 'sweep failed: ' + err.message) }

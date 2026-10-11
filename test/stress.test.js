@@ -37,4 +37,7 @@ test('a short stress test runs every area without a server error, then cleans up
 	assert.ok(!players.some((p) => p.username.startsWith('Stress_')))
 	assert.equal((await (await me.call('GET', '/svc/rooms/rooms/2')).json()).Stats.VisitCount, visitsBefore)
 	assert.ok(!(await (await me.call('GET', '/svc/rooms/rooms/search?query=Stress')).json()).some?.((r) => r.Name.startsWith('Stress')))
+	// no photos either: BlueNet has none from them, and none from any player who's gone
+	const photos = (await panel('GET', '/bluenet?all=1&limit=200')).body.photos
+	assert.ok(photos.every((p) => p.player.username && !p.player.username.startsWith('Stress_')), 'no stress photos left')
 })

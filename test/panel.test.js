@@ -225,3 +225,20 @@ test('BlueNet lists the photos players take, newest first, with who took them', 
 	assert.equal(older.photos[0].description, 'one')
 	assert.ok((await panel('GET', '/bluenet?player=' + snapper.id)).body.photos.every((p) => p.player.id === snapper.id))
 })
+
+test('a gift box from the panel can say it is from any player', async () => {
+	const to = await player('76561190000000997')
+	const shirt = (await panel('GET', '/catalog?kind=avatar&q=shirt')).body[0]
+	const send = (from) => panel('POST', `/players/${to.id}/gift`, { kind: 'avatar', key: shirt.key, from })
+	const gifts = async () => (await (await to.call('GET', '/svc/api/api/avatar/v2/gifts')).json())
+	assert.equal((await send('')).status, 200)
+	assert.equal((await gifts()).at(-1).FromPlayerId, 1) // Coach by default
+	const me2 = (await panel('GET', `/players/${me.id}`)).body
+	await send(String(me.id))
+	assert.equal((await gifts()).at(-1).FromPlayerId, me.id)
+	await send('@' + me2.username.toUpperCase())
+	assert.equal((await gifts()).at(-1).FromPlayerId, me.id)
+	await send(`${me2.displayName} (@${me2.username}) #${me.id}`)
+	assert.equal((await gifts()).at(-1).FromPlayerId, me.id)
+	assert.equal((await send('nobody_by_this_name')).status, 400)
+})

@@ -10,7 +10,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { Router } from 'express'
 import { audit, readAudit, turnedAway } from '../audit.js'
 import {
-	COACH_ID, accountData, accountsForSteam, clearPassword, createAccount, deleteAccount, getAccount, getWhitelistEntry, linkSteam, steamIdsOf, unlinkSteam,
+	COACH_ID, accountData, accountsForSteam, clearPassword, createAccount, deleteAccount, getAccount, getAccountByUsername, getWhitelistEntry, linkSteam, steamIdsOf, unlinkSteam,
 	hasPassword, listAccounts, mergeAccountData, setAccountData, setPassword, updateAccount,
 } from '../accounts.js'
 import { GAME_VERSION, config, savePhoton } from '../config.js'
@@ -916,12 +916,21 @@ adminApi.post('/players/:id/gift', need('players'), (req, res) => {
 	const count = Math.min(Math.max(Number(body.count) || 1, 1), 999)
 	// The box the game draws. A plain context-0 box can show "cannot display", so a store gift box by default.
 	const giftContext = Number.isInteger(body.giftContext) && body.giftContext >= 0 ? body.giftContext : 500
-	const granted = grantGiftDrop(account.id, drop, message, { copies: count, giftContext })
+	// Who the box says it's from: Coach unless the panel names someone (an id, a username, or the picker's "Name (@user) #id").
+	let from = COACH_ID
+	const fromText = String(body.from ?? '').trim()
+	if (fromText) {
+		const tagged = /#(\d+)\s*$/.exec(fromText)?.[1] ?? (/^\d+$/.test(fromText) ? fromText : null)
+		const sender = tagged ? getAccount(Number(tagged)) : getAccountByUsername(fromText.replace(/^@/, ''))
+		if (!sender) return fail(res, 400, `Nobody called "${fromText}". Use their username, their account id, or pick them from the list.`)
+		from = sender.id
+	}
+	const granted = grantGiftDrop(account.id, drop, message, { copies: count, giftContext, fromPlayerId: from })
 	if (body.kind === 'tokens') credit(account.id, drop.Currency)
 	pushGift(account.id, granted.id, granted.content)
 	let levels = []
 	if (body.kind === 'xp') levels = addXp(account.id, drop.Xp).levelsReached
-	audit('admin', `gifted ${account.username} ${what}${count > 1 && body.kind === 'consumable' ? ' x' + count : ''}`, { actor: req.login.username, accountId: account.id })
+	audit('admin', `gifted ${account.username} ${what}${count > 1 && body.kind === 'consumable' ? ' x' + count : ''}${from !== COACH_ID ? ' from ' + getAccount(from).username : ''}`, { actor: req.login.username, accountId: account.id })
 	res.json({ ok: true, giftId: granted.id, ...(body.kind === 'xp' ? { level: getAccount(account.id).level, levelsReached: levels } : {}) })
 })
 
@@ -1232,7 +1241,7 @@ adminApi.get('/stress', need('server'), (_req, res) => res.json({
 	run: stressStatus(),
 }))
 
-// { players, seconds, areas, keep }: starts a run in the background; poll GET /stress for its progress.
+// { players, seconds, areas }: starts a run in the background; poll GET /stress for its progress.
 adminApi.post('/stress', need('server'), (req, res) => {
 	const run = startStress(req.body ?? {}, req.login.username)
 	if (run.error) return fail(res, 409, run.error)

@@ -173,6 +173,11 @@ econExtras.all('/api/CampusCard/v1/UpdateAndGetSubscription', optionalAccount, (
 		PlatformAccountSubscribedPlayerId: null,
 	})
 })
+// How much a kind of reward pays, asked by the daily challenges screen (currency 2 is tokens; 100 is one
+// daily challenge, 101 all of them). Not documented anywhere; answered as the bare amount.
+const BALANCE_ADD = { 100: 25, 101: 100 }
+econExtras.get('/api/storefronts/v1/balanceAddType/:currencyType/:addType', (req, res) =>
+	res.json(Number(req.params.currencyType) === 2 ? BALANCE_ADD[Number(req.params.addType)] ?? 0 : 0))
 econExtras.get('/api/subscriptionseasons/v1/seasons/current', (_req, res) => res.json([]))
 econExtras.get(['/api/makerai/checkfreetrialeligibility', '/api/incentivizedreferrals/progress'], (_req, res) => res.json(false))
 econExtras.get(['/econ/roomInventory/room/:roomId', '/econ/roomInventory/room/:roomId/player',
