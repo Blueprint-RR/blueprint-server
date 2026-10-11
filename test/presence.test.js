@@ -36,12 +36,12 @@ test('the instance browser lists live public instances, and a private one only t
 	const b = await player('76561190000000974')
 	const rec = await (await a.call('GET', '/svc/rooms/rooms?name=RecCenter')).json()
 	const shared = (await (await a.call('POST', '/svc/match/matchmake/room/' + rec.RoomId)).json()).roomInstance
-	const list = async (p) => (await (await p.call('GET', `/svc/match/room/${rec.RoomId}/instances`)).json()).map((i) => i.roomInstanceId)
+	const list = async (p) => (await (await p.call('GET', `/svc/match/room/${rec.RoomId}/instances`)).json()).map((i) => i.RoomInstanceId)
 	assert.ok((await list(b)).includes(shared.roomInstanceId))
 	const alone = (await (await b.call('POST', '/svc/match/matchmake/room/' + rec.RoomId, 'JoinMode=2', 'application/x-www-form-urlencoded')).json()).roomInstance
 	assert.ok((await list(b)).includes(alone.roomInstanceId))
 	assert.ok(!(await list(a)).includes(alone.roomInstanceId))
-	const row = (await (await a.call('GET', `/svc/match/room/${rec.RoomId}/instances`)).json()).find((i) => i.roomInstanceId === shared.roomInstanceId)
-	assert.equal(row.name, '^RecCenter')
-	assert.equal(typeof row.photonRoomId, 'string')
+	const row = (await (await a.call('GET', `/svc/match/room/${rec.RoomId}/instances`)).json()).find((i) => i.RoomInstanceId === shared.roomInstanceId)
+	assert.deepEqual(Object.keys(row).sort(), ['CreatedAt', 'IsFull', 'PlayerIds', 'RoomId', 'RoomInstanceId', 'SubRoomId'])
+	assert.deepEqual(row.PlayerIds, [a.id])
 })

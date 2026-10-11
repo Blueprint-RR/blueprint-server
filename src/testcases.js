@@ -5,7 +5,7 @@
 // The game reads (api/testcasemanagement/...): v1/testplans, v1/testpasssummary, v1/testpass/{id}, and
 // acts on v1/testcase/{id}/claim|unclaim|comment|status. A case's status: 0 not yet tested, 1 claimed,
 // 2 failed, 3 passed, 4 blocked.
-import { Router } from 'express'
+import express, { Router } from 'express'
 import { getAccount } from './accounts.js'
 import { db, now } from './db.js'
 import { field, requireAccount } from './recnet/common.js'
@@ -224,6 +224,8 @@ function pick(body, ...names) {
 }
 
 export const bugReporting = Router()
+// logs can come as any type (a zip, plain text); whatever the app's parsers left alone is kept as bytes
+bugReporting.use(express.raw({ type: () => true, limit: '20mb' }))
 
 bugReporting.post('/ado/bug', requireAccount, async (req, res) => {
 	let body = req.body
@@ -250,26 +252,52 @@ bugReporting.post('/ado/bug', requireAccount, async (req, res) => {
 	res.json({ adoWorkItemId: id, AdoWorkItemId: id, success: true })
 })
 
-// A screenshot or log for a report: multipart with the file, and the work item's id in a field or the query.
+// A screenshot or log for a report. The game names the report's id however it likes, so any field or query
+// value named like an id is tried; failing that, it goes on the player's latest report from the last hour.
+// The file comes as multipart, or as the raw body with its name in the query.
 bugReporting.post('/ado/file', requireAccount, async (req, res) => {
 	const { multipart } = await import('./recnet/common.js')
 	const form = await multipart(req)
-	const idText = form ? form.text('adoWorkItemId') || form.text('workItemId') || form.text('id') : ''
-	const caseId = Number(idText || req.query.adoWorkItemId || req.query.workItemId || req.query.id)
-	const row = Number.isInteger(caseId) ? caseById(caseId) : null
-	if (!row || row.reporter_id !== req.accountId) return res.status(404).json({ success: false })
-	const file = form?.file
-	if (!file || file.size > MAX_FILE) return res.status(400).json({ success: false })
+	const candidates = []
+	for (const [k, v] of Object.entries(req.query)) if (/id$|workitem/i.test(k)) candidates.push(v)
+	if (form) for (const name of ['adoWorkItemId', 'AdoWorkItemId', 'workItemId', 'WorkItemId', 'bugId', 'BugId', 'id', 'Id']) candidates.push(form.text(name))
+	if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) for (const [k, v] of Object.entries(req.body)) if (/id$|workitem/i.test(k)) candidates.push(v)
+	let row = null
+	for (const c of candidates) {
+		const id = Number(c)
+		const found = Number.isInteger(id) && id > 0 ? caseById(id) : null
+		if (found && found.reporter_id === req.accountId) { row = found; break }
+	}
+	if (!row) {
+		const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+		row = db.prepare('SELECT * FROM test_cases WHERE reporter_id = ? AND created_at >= ? ORDER BY id DESC LIMIT 1').get(req.accountId, since) ?? null
+	}
+	if (!row) return res.status(404).json({ success: false })
+	let bytes = null
+	let original = ''
+	if (form?.file) {
+		if (form.file.size > MAX_FILE) return res.status(413).json({ success: false })
+		bytes = Buffer.from(await form.file.arrayBuffer())
+		original = form.file.name || ''
+	} else if (Buffer.isBuffer(req.body) && req.body.length) {
+		bytes = req.body
+		original = String(req.query.fileName ?? req.query.filename ?? req.query.name ?? '')
+	} else if (typeof req.body === 'string' && req.body.length) {
+		bytes = Buffer.from(req.body)
+		original = String(req.query.fileName ?? req.query.filename ?? 'log.txt')
+	}
+	if (!bytes || bytes.length > MAX_FILE) return res.status(400).json({ success: false })
 	const { mkdirSync, writeFileSync } = await import('node:fs')
 	const { join } = await import('node:path')
 	const { DATA_DIR } = await import('./config.js')
-	const dir = join(DATA_DIR, 'bugreports', String(caseId))
+	const dir = join(DATA_DIR, 'bugreports', String(row.id))
 	mkdirSync(dir, { recursive: true })
-	const safe = String(file.name || 'attachment').replace(/[^\w.-]+/g, '_').slice(-80) || 'attachment'
+	const isImage = bytes[0] === 0x89 || (bytes[0] === 0xff && bytes[1] === 0xd8)
+	const safe = (original || (isImage ? 'screenshot.png' : 'log.txt')).replace(/[^\w.-]+/g, '_').slice(-80)
 	const name = `${Date.now()}-${safe}`
-	writeFileSync(join(dir, name), Buffer.from(await file.arrayBuffer()))
+	writeFileSync(join(dir, name), bytes)
 	const list = JSON.parse(row.attachments || '[]')
-	list.push({ name, original: file.name || '', size: file.size, at: now() })
-	db.prepare('UPDATE test_cases SET attachments = ? WHERE id = ?').run(JSON.stringify(list), caseId)
+	list.push({ name, original: original || safe, size: bytes.length, at: now() })
+	db.prepare('UPDATE test_cases SET attachments = ? WHERE id = ?').run(JSON.stringify(list), row.id)
 	res.json({ success: true })
 })

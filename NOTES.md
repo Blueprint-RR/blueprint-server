@@ -217,3 +217,9 @@ Done 2026-10-11 (bug list):
   scrapers to stop.
 - Credit imported rooms ("from the Splootybean archive"); the owner says credit is optional but appreciated.
 - Before building: look at one room folder's layout, ideally one lunar downloads or names.
+- 2026-10-11 wrap-up: instance browser rows are {RoomInstanceId, RoomId, SubRoomId, IsFull, CreatedAt, PlayerIds}
+  (from the game's own formatter; a missing PlayerIds list fails the whole answer). Bug report attachments
+  (/svc/bugreporting/ado/file) take the report id under any id-like field or query, or else go on the player's
+  latest report from the last hour; the body may be multipart, raw or text. In game, the private rooms fix
+  and test case management are confirmed working. Next session: VPS move (copy data/ by hand), then the
+  room importer (see Planned).

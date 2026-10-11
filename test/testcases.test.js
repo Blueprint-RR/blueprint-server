@@ -53,12 +53,15 @@ test('a bug sent from the game lands in Bug reports with its screenshot, and sho
 	shot.append('file', new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }), 'screen.png')
 	assert.equal((await reporter.call('POST', '/svc/bugreporting/ado/file', shot, null)).status, 200)
 
+	// a log with no id at all, as a plain body: it goes on the reporter's latest report
+	assert.equal((await reporter.call('POST', '/svc/bugreporting/ado/file?fileName=game.log', 'line one\nline two', 'text/plain')).status, 200)
 	const plan = (await panel('GET', '/testcases')).body.find((p) => p.Name === 'Bug reports')
 	const bug = plan.cases.find((c) => c.id === sent.adoWorkItemId)
 	assert.equal(bug.title, 'Dorm door does nothing')
 	assert.deepEqual(bug.tags, ['bug', 'RC'])
 	assert.equal(bug.reporter.id, reporter.id)
-	assert.equal(bug.attachments.length, 1)
+	assert.equal(bug.attachments.length, 2)
+	assert.match(bug.attachments[1].name, /game\.log$/)
 	const open = plan.passes.find((p) => !p.WasManuallyClosed)
 	assert.match(open.TestCases.find((c) => Number(c.Id) === bug.id).Comments[0].Comment, /^Reported by/)
 	const inGame = await (await reporter.call('GET', '/svc/api/api/testcasemanagement/v1/testpasssummary')).json()

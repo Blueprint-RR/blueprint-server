@@ -513,6 +513,10 @@ match.get('/room/:roomId/instances', requireAccount, (req, res) => {
 	res.json(allInstances()
 		.filter((i) => i.roomId === roomId && i.players.length > 0 && (!hiddenInstance(i) || i.roomInstanceId === mine))
 		.sort((a, b) => b.players.length - a.players.length || a.roomInstanceId - b.roomInstanceId)
-		.map((i) => ({ ...publicInstance(i), isFull: i.maxCapacity > 0 && i.players.length >= i.maxCapacity })))
+		// the browser's row: these six fields only, and PlayerIds must be there (a missing list fails the whole answer)
+		.map((i) => ({
+			RoomInstanceId: i.roomInstanceId, RoomId: i.roomId, SubRoomId: i.subRoomId,
+			IsFull: i.maxCapacity > 0 && i.players.length >= i.maxCapacity, CreatedAt: i.createdAt, PlayerIds: i.players,
+		})))
 })
 match.get(['/rooms/requiring/developer', '/rooms/requiring/rrplus'], (_req, res) => res.json([]))
