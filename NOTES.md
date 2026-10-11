@@ -207,3 +207,13 @@ Done 2026-10-11 (bug list):
 - 11 maintenance: the game only shows its notice at 1-60 min. "Now" sent 0, which showed nothing. Now clamped, plus a 60-min reminder.
 - 12 stress rating (score %, stars, good/okay/bad/shitty).
 - subscriptions: unsubscribe (DELETE subscription/{id}, subscription/v1/cancel) and top/creators/today.
+
+## Planned (not started, lunar said "not rn", 2026-10-11): panel room importer
+- Panel section to import rooms as playable rooms from uploaded zips or .room files (a room's saves, datablobs,
+  thumbnail and json, plus only the asset bundles it uses).
+- Also import from archival sites by room link, e.g. archive.splootybean.com (Rooms/, ParsedData/, Inventions/).
+  One room at a time, picked by lunar. Fetch only that room's files and only the asset bundles its BakedUnityAsset
+  json lists. No bulk crawling: the archive's NOTICE.txt asks crawlers to go easy (no rate limit) and asks AI
+  scrapers to stop.
+- Credit imported rooms ("from the Splootybean archive"); the owner says credit is optional but appreciated.
+- Before building: look at one room folder's layout, ideally one lunar downloads or names.
