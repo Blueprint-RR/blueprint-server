@@ -33,8 +33,12 @@
 :root[data-theme="midnight"] { --ink-0: #050507; --ink-1: #0d0d12; --ink-2: #16161d; --ink-3: #21212b; --line: #25252f; --text: #ececf3; --muted: #9b9bab; --faint: #62626f; }
 :root[data-theme="violet"] { --ink-0: #0a0614; --ink-1: #120b24; --ink-2: #1b1238; --ink-3: #271a4f; --line: #2b1e55; --text: #f2ebff; --muted: #ab9dd3; --faint: #6e619b; --cobalt: #7b3cff; --azure: #a05cff; --sky: #c77dff; --cyan: #f0a6ff; }
 :root[data-theme="emerald"] { --ink-0: #04100c; --ink-1: #081a14; --ink-2: #0e2a20; --ink-3: #163b2d; --line: #183e30; --text: #e7fff5; --muted: #8dc5ad; --faint: #5a8f78; --cobalt: #00a86b; --azure: #00c98a; --sky: #2fe6a6; --cyan: #8dffd0; }
-:root[data-theme="sunset"] { --ink-0: #120806; --ink-1: #1c0f0b; --ink-2: #2a1712; --ink-3: #3b2119; --line: #41261c; --text: #fff2eb; --muted: #d2a797; --faint: #977262; --cobalt: #ff3d3d; --azure: #ff6a2b; --sky: #ff9a3c; --cyan: #ffd166; }
 :root[data-theme="light"] { --ink-0: #eef3ff; --ink-1: #ffffff; --ink-2: #e6ecfa; --ink-3: #d6e0f8; --line: #c8d4f1; --text: #0b1638; --muted: #4a5985; --faint: #7a87ae; --cobalt: #0057e0; --azure: #0a84ff; --sky: #0aa5e0; --cyan: #00b8d4; color-scheme: light; }
+:root[data-theme="recroom"] { --ink-0: #f7f0ea; --ink-1: #ffffff; --ink-2: #f4ebe3; --ink-3: #efdfd2; --line: #ead7c8; --text: #2a1a12; --muted: #7c6052; --faint: #a88f80; --cobalt: #ed622a; --azure: #f27a3e; --sky: #f7a264; --cyan: #ffc99a; color-scheme: light; }
+:root[data-theme="terminal"] { --ink-0: #000000; --ink-1: #040b05; --ink-2: #08160a; --ink-3: #0e2412; --line: #123a18; --text: #b9ffc4; --muted: #4fc26a; --faint: #2c7a3e; --cobalt: #00a82d; --azure: #00e03c; --sky: #39ff6a; --cyan: #b6ff3c; --display: ui-monospace, "Cascadia Mono", Consolas, monospace; --body: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+:root[data-theme="crimson"] { --ink-0: #0f0507; --ink-1: #19080c; --ink-2: #260d13; --ink-3: #36121b; --line: #3d1520; --text: #ffecef; --muted: #d197a3; --faint: #946270; --cobalt: #b5122e; --azure: #e01e3c; --sky: #ff4d63; --cyan: #ff9aa6; }
+:root[data-theme="bubblegum"] { --ink-0: #13060f; --ink-1: #1d0a17; --ink-2: #2b1023; --ink-3: #3c1631; --line: #431a37; --text: #ffeaf7; --muted: #dc9cc6; --faint: #9e6489; --cobalt: #d63aa0; --azure: #ff5fc1; --sky: #ff8fd6; --cyan: #ffc2ea; }
+:root[data-theme="gold"] { --ink-0: #0e0b04; --ink-1: #171207; --ink-2: #241c0b; --ink-3: #332710; --line: #3a2d12; --text: #fff8e4; --muted: #d4be86; --faint: #978455; --cobalt: #c98a00; --azure: #e8a800; --sky: #ffc83d; --cyan: #ffe38a; }
 :root { color-scheme: dark; }
 
 * { box-sizing: border-box; }
@@ -593,7 +597,7 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 /* breathing waves across the whole sign-in screen, held back in the middle so the box stays the focus */
 .signin-waves {
   position: absolute; inset: 0; overflow: hidden;
-  background: #040b2e;
+  background: color-mix(in srgb, var(--cobalt) 18%, var(--ink-0));
   -webkit-mask-image: radial-gradient(ellipse 62% 62% at 50% 50%, rgba(0,0,0,.6) 0%, #000 100%);
           mask-image: radial-gradient(ellipse 62% 62% at 50% 50%, rgba(0,0,0,.6) 0%, #000 100%);
 }
@@ -832,3 +836,6 @@ dd.bad { color: #ff6b6b; }
 
 .theme-pick { display: flex; align-items: center; gap: 8px; padding: 0 8px 10px; font-size: 13px; color: var(--muted); }
 .theme-pick select { flex: 1; min-width: 0; padding: 6px 8px; border-radius: var(--r-control); border: 1px solid var(--line); background: var(--ink-2); color: var(--text); }
+
+/* the logo is a button for the falling-logos easter egg, not a link */
+button.brand { background: none; border: 0; margin: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }

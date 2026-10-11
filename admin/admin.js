@@ -104,11 +104,11 @@ const rolePill = (role) => `<span class="pill ${role === "Owner" || role === "Co
 // The logo's waves: the same four blues, as thick parallel strokes.
 const bandArt = `
   <svg class="band-art" viewBox="0 0 600 240" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
-    <rect width="600" height="240" fill="#0a8fd6"/>
+    <rect width="600" height="240" style="fill: color-mix(in srgb, var(--azure) 85%, #000)"/>
     <g fill="none" stroke-linecap="butt">
-      <path d="M300 -230 C 460 -110, 590 20, 870 130" stroke="#22aef2" stroke-width="170"/>
-      <path d="M40 30 C 200 150, 330 280, 610 390" stroke="#0a6ac8" stroke-width="330"/>
-      <path d="M40 30 C 200 150, 330 280, 610 390" stroke="#0a45b8" stroke-width="170"/>
+      <path d="M300 -230 C 460 -110, 590 20, 870 130" style="stroke: var(--sky)" stroke-width="170"/>
+      <path d="M40 30 C 200 150, 330 280, 610 390" style="stroke: color-mix(in srgb, var(--cobalt) 80%, #000)" stroke-width="330"/>
+      <path d="M40 30 C 200 150, 330 280, 610 390" style="stroke: color-mix(in srgb, var(--cobalt) 62%, #000)" stroke-width="170"/>
     </g>
   </svg>`;
 
@@ -116,7 +116,7 @@ const bandArt = `
 // Both are blurred until the bands melt into one another, and they breathe: as one swells and brightens the
 // other settles back. Only each layer's size and opacity animate, which keeps it cheap to draw.
 // the lowest band is a deep blue, not a near-black: a black trough read as a stripe cutting across the page
-const WAVE_BLUES = ["#0a2c9a", "#0047d6", "#0088f0", "#00bfef", "#0088f0", "#0047d6"];
+const WAVE_BLUES = ["color-mix(in srgb, var(--cobalt) 55%, #000)", "var(--cobalt)", "var(--azure)", "var(--sky)", "var(--azure)", "var(--cobalt)"]; // the theme's
 const signinWaves = (() => {
   const line = [[-300, 40], [200, 400], [480, 60], [780, 380], [1080, 700], [1340, 600], [1800, 1000]];
   const at = (k) => line.map(([x, y]) => `${x + 80 * k} ${y - 190 * k}`);
@@ -124,7 +124,7 @@ const signinWaves = (() => {
     let out = "";
     for (let i = 0; i < 12; i++) {
       const p = at(i - 6), q = at(i - 5);
-      out += `<path d="M${p[0]} C${p[1]} ${p[2]} ${p[3]} C${p[4]} ${p[5]} ${p[6]} L${q[6]} C${q[5]} ${q[4]} ${q[3]} C${q[2]} ${q[1]} ${q[0]} Z" fill="${WAVE_BLUES[(i + shift) % 6]}"/>`;
+      out += `<path d="M${p[0]} C${p[1]} ${p[2]} ${p[3]} C${p[4]} ${p[5]} ${p[6]} L${q[6]} C${q[5]} ${q[4]} ${q[3]} C${q[2]} ${q[1]} ${q[0]} Z" style="fill: ${WAVE_BLUES[(i + shift) % 6]}"/>`;
     }
     return out;
   };
@@ -278,9 +278,9 @@ const pages = {
   logins: { title: "Panel logins", render: loginsPage, count: () => state.logins.length },
 };
 // Panel themes (admin.css), kept in this browser only.
-const THEMES = [["blueprint", "Blueprint"], ["midnight", "Midnight"], ["violet", "Violet"], ["emerald", "Emerald"], ["sunset", "Sunset"], ["light", "Light"]];
+const THEMES = [["blueprint", "Blueprint"], ["midnight", "Midnight"], ["terminal", "Terminal"], ["violet", "Violet"], ["emerald", "Emerald"], ["recroom", "Rec Room orange"], ["crimson", "Crimson"], ["bubblegum", "Bubblegum"], ["gold", "Gold"], ["light", "Light"]];
 function currentTheme() {
-  try { return localStorage.getItem("bp-theme") || "blueprint"; } catch { return "blueprint"; }
+  try { const t = localStorage.getItem("bp-theme") || "blueprint"; return t === "sunset" ? "recroom" : t; } catch { return "blueprint"; }
 }
 function setTheme(theme) {
   if (theme === "blueprint") document.documentElement.removeAttribute("data-theme");
@@ -371,10 +371,10 @@ function shell(pageKey, body, entering) {
   return `
     <div class="shell ${entering ? "is-entering" : ""}">
       <aside class="sidebar">
-        <a class="brand" href="#/overview">
+        <button class="brand" type="button" aria-label="Blueprint">
           <svg viewBox="0 0 889 599" aria-hidden="true"><use href="#blueprint-mark"/></svg>
           <span><span class="brand-name">Blueprint</span><span class="brand-sub">Admin panel</span></span>
-        </a>
+        </button>
         <nav class="nav" aria-label="Sections">${nav}</nav>
         <div class="sidebar-foot">
           <label class="theme-pick">Theme
@@ -2290,7 +2290,7 @@ document.addEventListener("submit", (event) => {
 
 document.addEventListener("click", (event) => {
   const brand = event.target.closest(".brand");
-  if (brand) logoRain(brand);   // the link still takes you to Overview
+  if (brand) logoRain(brand);   // just the easter egg: the logo goes nowhere
 
   // a click anywhere but an item search closes its dropdown
   for (const list of document.querySelectorAll(".combo-list:not([hidden])")) {
