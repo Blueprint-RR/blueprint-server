@@ -97,3 +97,4 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   "Uploading Crash Report" lines are only that 404. Next: find what the PLAY flow awaits after
   defaultbaseavataritems (Ghidra: callers around the dorm load / Photon connect). Check whether Photon
   connects at all; the PingNetworkRegions wait took 5s.
+- 2026-10-11: deleted coverage junk from the live DB (backup data/*.bak-junk): 6 chat threads, 8 empty saves on dorm template room 1, 7 blank messages, club 1. The chat list had failed as Malformed Response.
