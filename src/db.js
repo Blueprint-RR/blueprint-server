@@ -552,6 +552,32 @@ const MIGRATIONS = [
 	);
 	CREATE INDEX room_key_holders_account ON room_key_holders(account_id);
 	`,
+	`
+	-- Cheers: what each player has been cheered for and the badge they pinned, and how many cheers
+	-- they have left to give in their current 24-hour window. Game rewards claimed, for the hourly limit.
+	CREATE TABLE reputation (
+		account_id       INTEGER PRIMARY KEY,
+		cheer_general    INTEGER NOT NULL DEFAULT 0,
+		cheer_helpful    INTEGER NOT NULL DEFAULT 0,
+		cheer_creative   INTEGER NOT NULL DEFAULT 0,
+		cheer_great_host INTEGER NOT NULL DEFAULT 0,
+		cheer_sportsman  INTEGER NOT NULL DEFAULT 0,
+		selected_cheer   INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE player_cheer (
+		player_id   INTEGER PRIMARY KEY,
+		cheers_left INTEGER NOT NULL,
+		created     TEXT NOT NULL
+	);
+	CREATE TABLE reward_status (
+		account_id   INTEGER NOT NULL,
+		reward_type  TEXT NOT NULL,
+		gift_context TEXT NOT NULL DEFAULT '',
+		granted_at   TEXT NOT NULL,
+		grant_count  INTEGER NOT NULL DEFAULT 1,
+		PRIMARY KEY (account_id, reward_type, gift_context)
+	);
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')

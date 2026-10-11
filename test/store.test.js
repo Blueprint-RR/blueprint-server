@@ -41,7 +41,8 @@ test('a gift goes to the receiver, says who sent it unless anonymous, and the bu
 	assert.deepEqual([box.FromPlayerId, box.Message, box.AvatarItemDesc], [a.id, 'for you', HELMET_DESC])
 	assert.ok(b.notes.some((n) => n.Msg?.Id === box.Id))
 	assert.equal((await buy(a, { ...HELMET, Gift: { ToPlayerId: 999999 } })).status, 404)
-	assert.equal((await buy(a, HELMET)).status, 400) // 1000 left: can't afford it
+	const broke = await (await buy(a, HELMET)).json() // 1000 left: can't afford it
+	assert.deepEqual([broke.BalanceUpdates[0].UpdateResponse, broke.Balance], [2, 0])
 	assert.equal(await balance(a), 1000)
 
 	const anon = await (await buy(b, { StorefrontType: CONSUMABLE.sf, PurchasableItemId: CONSUMABLE.id, CurrencyType: 2, RequestedPrice: CONSUMABLE.price, Gift: { ToPlayerId: a.id, Anonymous: true } })).json()

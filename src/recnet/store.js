@@ -16,7 +16,7 @@ import { getCustomItem } from './customitems.js'
 import { getInvention, grantInvention } from './inventions.js'
 import {
 	ALL_PLATFORMS, CURRENCY, balanceOf, consumableCount, createGift, credit, grantConsumable, grantCustomItem, grantEquipment, grantItem,
-	ownedAvatarItems, ownedEquipment, ownsCustomItem, pushGift, pushPurchase, spend,
+	ownedAvatarItems, ownedEquipment, ownsCustomItem, pushBalance, pushGift, pushPurchase, spend,
 } from './wallet.js'
 
 export const store = Router()
@@ -162,7 +162,12 @@ store.post('/api/storefronts/v2/buyItem', requireAccount, (req, res) => {
 	const gift = giftOf(b)
 	const receiverId = receiverOf(gift, req.accountId)
 	if (receiverId !== req.accountId && !getAccount(receiverId)) return res.status(404).json({ error: 'No such player to gift to' })
-	if (checked.charge > 0 && !spend(req.accountId, checked.charge, b.CurrencyType)) return res.status(400).json({ error: 'Insufficient balance' })
+	if (checked.charge > 0 && !spend(req.accountId, checked.charge, b.CurrencyType)) {
+		// Refused as the store's own "not enough credit" with no change, never an HTTP error: the client
+		// subtracts the price on a failed buy and showed players a negative balance. The real one is pushed too.
+		pushBalance(req.accountId, b.CurrencyType)
+		return res.json({ BalanceUpdates: [{ UpdateResponse: RESULT.NotEnoughCredit, Data: [] }], Balance: 0, CurrencyType: b.CurrencyType, BalanceType: ALL_PLATFORMS })
+	}
 	const message = giftMessage(gift)
 	const granted = grantGiftDrop(receiverId, item.GiftDrop, message, { fromPlayerId: senderOf(gift, req.accountId), giftContext: contextOf(gift) })
 	if (receiverId !== req.accountId) pushGift(receiverId, granted.id, granted.content)

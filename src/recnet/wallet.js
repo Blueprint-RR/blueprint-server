@@ -61,6 +61,11 @@ export function setBalance(accountId, amount, currencyType = CURRENCY.RecCenterT
 	notifyPlayer(accountId, NOTIFY.BalanceUpdate, { Balance: amount, CurrencyType: currencyType, Platform: ALL_PLATFORMS })
 }
 
+/** Tells the player's game what their balance really is. */
+export function pushBalance(accountId, currencyType = CURRENCY.RecCenterTokens) {
+	notifyPlayer(accountId, NOTIFY.BalanceUpdate, { Balance: balanceOf(accountId, currencyType), CurrencyType: currencyType, Platform: ALL_PLATFORMS })
+}
+
 /** Tells the player's game a purchase moved their balance (so it animates the change). */
 export function pushPurchase(accountId, delta, currencyType = CURRENCY.RecCenterTokens) {
 	notifyPlayer(accountId, NOTIFY.BalancePurchase, { BalanceAddType: 1400, Delta: delta, Balance: balanceOf(accountId, currencyType), Platform: ALL_PLATFORMS, CurrencyType: currencyType })

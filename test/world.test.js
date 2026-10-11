@@ -163,7 +163,11 @@ test('friend requests arrive over the hub as they happen, and friends see where 
 	const accepted = await (await b.call('POST', '/svc/api/api/relationships/v2/acceptfriendrequest?id=' + a.id)).json()
 	assert.equal(accepted.RelationshipType, 3)
 	const list = await (await a.call('GET', '/svc/api/api/relationships/v2/get')).json()
-	assert.deepEqual(list.map((r) => [r.PlayerId, r.RelationshipType]), [[b.id, 3]])
+	assert.deepEqual(list.map((r) => [r.PlayerID, r.RelationshipType]), [[b.id, 3]])
+	// the id in a form body, not the query, finds the player too
+	const removed = await (await a.call('POST', '/svc/api/api/relationships/v2/removefriend', 'PlayerId=' + b.id, 'application/x-www-form-urlencoded')).json()
+	assert.deepEqual([removed.PlayerID, removed.RelationshipType], [b.id, 0])
+	await a.call('POST', '/svc/api/api/relationships/v2/addfriend', 'id=' + b.id, 'application/x-www-form-urlencoded')
 	const messages = await (await b.call('GET', '/svc/api/api/messages/v2/get')).json()
 	assert.equal(messages[0].FromPlayerId, a.id)
 

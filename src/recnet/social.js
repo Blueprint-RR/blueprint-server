@@ -16,9 +16,10 @@ function row(ownerId, otherId) {
 	return db.prepare('SELECT * FROM relationships WHERE owner_id = ? AND other_id = ?').get(ownerId, otherId)
 }
 
+// PlayerID with a capital D: the client's model spells it so, and PlayerId leaves friend requests unmatched.
 function toResponse(ownerId, otherId) {
 	const r = row(ownerId, otherId)
-	return { PlayerId: otherId, RelationshipType: r?.type ?? 0, Favorited: r?.favorited ?? 0, Ignored: r?.ignored ?? 0, Muted: r?.muted ?? 0 }
+	return { PlayerID: otherId, RelationshipType: r?.type ?? 0, Favorited: r?.favorited ?? 0, Ignored: r?.ignored ?? 0, Muted: r?.muted ?? 0 }
 }
 
 function setType(ownerId, otherId, type) {
@@ -45,7 +46,7 @@ function pushBoth(a, b) {
 
 /** The other player a relationship call is about, from ?id=, ?playerId= or the body. */
 function target(req) {
-	const raw = req.query.id ?? req.query.playerId ?? field(req, 'PlayerId') ?? field(req, 'playerId') ?? field(req, 'Id')
+	const raw = req.query.playerId ?? req.query.id ?? (field(req, 'PlayerId') || field(req, 'playerId') || field(req, 'Id') || field(req, 'id'))
 	const id = Number(raw)
 	return Number.isSafeInteger(id) && id > 0 && id !== req.accountId && getAccount(id) ? id : null
 }

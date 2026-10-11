@@ -16,31 +16,7 @@ const communityBoard = staticJson('community-board.json')
 const weeklyChallenge = staticJson('weekly-challenge.json')
 const adCarousel = staticJson('ad-carousel-items.json')
 
-// ---- levels and reputation ----
-
-const progression = (id) => {
-	const account = getAccount(id)
-	return { PlayerId: id, Level: account?.level ?? 1, XP: account?.xp ?? 0 }
-}
-
-const reputation = (id) => ({
-	AccountId: id, IsCheerful: true, Noteriety: 0, SelectedCheer: 0, CheerCredit: 20, CheerGeneral: 0, CheerHelpful: 0,
-	CheerCreative: 0, CheerGreatHost: 0, CheerSportsman: 0, SubscriberCount: 0, SubscribedCount: 0,
-})
-
-/** Ids from ?id=, a form or JSON body ({ Ids } or a bare list). */
-const askedIds = (req) => {
-	const body = req.body
-	return idList(req.query.id ?? (Array.isArray(body) ? body : body?.Ids ?? body?.ids ?? body?.id ?? body?.PlayerIds))
-}
-
-apiExtras.get('/api/players/v1/progression/:id', (req, res) => res.json(progression(Number(req.params.id))))
-apiExtras.all(['/api/players/v1/progression/bulk', '/api/players/v2/progression/bulk', '/api/v1/progression/bulk'], (req, res) =>
-	res.json(askedIds(req).map(progression))
-)
-apiExtras.get('/api/playerReputation/v1/:id', (req, res) => res.json(reputation(Number(req.params.id))))
-apiExtras.all(['/api/playerReputation/v1/bulk', '/api/playerReputation/v2/bulk'], (req, res) => res.json(askedIds(req).map(reputation)))
-apiExtras.post(['/api/PlayerCheer/v1/create', '/api/PlayerCheer/v1/SetSelectedCheer'], requireAccount, (_req, res) => res.json({ Success: true, Message: null }))
+// ---- levels and reputation: see progression.js ----
 
 // On this build a 204 is the only safe "no event": RecFlare's bare 0 makes it fetch event 0 and throw.
 apiExtras.get('/api/progressionEvents/active', (_req, res) => res.status(204).end())
@@ -151,7 +127,6 @@ apiExtras.all('/api/PlayerReporting/v1/deviceId', (_req, res) => res.status(200)
 econExtras.get('/api/storefronts/v1/adcarouselitems', (_req, res) => res.json(adCarousel))
 econExtras.get('/api/challenge/v2/getCurrent', (_req, res) => res.json({ ...weeklyChallenge, ServerTime: new Date().toISOString() }))
 econExtras.post('/api/challenge/v2/updateProgress', (_req, res) => res.json({ success: true, error: '' }))
-econExtras.all('/api/gamerewards/v1/request', (_req, res) => res.json([]))
 econExtras.get('/api/gamerewards/v1/pending', (_req, res) => res.json([]))
 econExtras.get('/api/CampusCard/v1/SignUpBonus', (_req, res) => res.json({ RRPlusSignUpBonusId: 3, MinFreeItemsPrice: 6000, MaxFreeItemsPrice: 10000 }))
 econExtras.all('/api/CampusCard/v1/UpdateAndGetSubscription', (_req, res) => res.json({}))
