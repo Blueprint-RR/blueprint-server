@@ -98,3 +98,9 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   defaultbaseavataritems (Ghidra: callers around the dorm load / Photon connect). Check whether Photon
   connects at all; the PingNetworkRegions wait took 5s.
 - 2026-10-11: deleted coverage junk from the live DB (backup data/*.bak-junk): 6 chat threads, 8 empty saves on dorm template room 1, 7 blank messages, club 1. The chat list had failed as Malformed Response.
+- 2026-10-11: PLAY BLACK SCREEN FIXED. Cause was the client patch, not the server: blueprint-patch src/Photon.cs set
+  AppSettings.FixedRegion, so Photon skipped GetRegions and the region list the login flow awaits never arrived
+  (no error, no request; PLAY never sent matchmake). Removed in blueprint-patch 5e821f0. Dorm loads.
+  - Photon needs a PUN app for realtime (a Realtime-type app was in use before) and a Voice app; chat is optional.
+  - There is no offline mode: with no app ids Photon rejects the join at 0%.
+  - /voice/config must be { AccountId: '', ApiKey: '' }; {} fails as "Failed to download ToxMod configuration".

@@ -23,13 +23,13 @@ Client side is a BepInEx 6 IL2CPP patch in a separate folder (not in this repo).
 - `tools/coverage.mjs`: lists the RecFlare routes this server doesn't answer (logged as `[STUB]`).
 
 ## State (2026-10-11)
-- Login works. PLAY used to hang on a black screen right after `GET /api/avatar/v1/defaultbaseavataritems`: no matchmake call, Photon never connects.
+- Login and PLAY work: the dorm loads (fixed 2026-10-11, see NOTES.md). PLAY used to hang on a black screen right after `GET /api/avatar/v1/defaultbaseavataritems`: no matchmake call, Photon never connects.
   - Last fix attempted: deleted coverage junk from the live DB. That was 8 empty saves on dorm template room 1, 6 chat threads (the game rejected `/chat/thread` as "Malformed Response"), 7 blank messages, and 1 club.
   - Not yet confirmed fixed. If it still hangs, find what the client's PLAY flow awaits after the avatar loads (decompile it); RecFlare's client calls `/matchmake/none` or `/matchmake/dorm` next.
 - `relationships/v1/bulkignoreplatformusers` now answers `[]`.
 - Avatars without `OutfitSelections` are refused on save and re-rolled on read. An empty avatar caused login error `code: doll`.
 - The Photon Chat app id is set again. It was wrongly blamed for `doll`.
-- `store.js` is mounted but has no tests yet.
+- `store.js` has tests (test/store.test.js). Room economy is `roomecon.js` (test/roomecon.test.js).
 
 ## Next
 1. Write `test/store.test.js`. Cover:
