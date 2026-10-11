@@ -263,6 +263,7 @@ const pages = {
   overview: { title: "Overview", render: overviewPage },
   whitelist: { title: "Whitelist", render: whitelistPage, needs: "whitelist", count: () => state.whitelist.length },
   players: { title: "Players", render: playersPage, count: () => state.players.length },
+  gifts: { title: "Mass gift", render: massGiftPage, needs: "players" },
   bluenet: { title: "BlueNet", render: blueNetPage, needs: "cases", icon: true },
   rooms: { title: "Rooms", render: roomsPage, needs: "rooms" },
   audit: { title: "Audit log", render: auditPage, needs: "audit" },
@@ -585,6 +586,25 @@ function giftFields(x) {
 `;
 }
 
+function massGiftPage() {
+  return `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Mass gift</h1>
+      <p class="lede">One gift box to every player, or to everyone in the game now.</p>
+    </header>
+    <section class="section">
+
+      <fieldset class="panel edit">
+        <legend>Mass gift</legend>
+        ${giftFields("m")}
+        <div class="field"><label for="m-to">To</label><select class="select" id="m-to" data-gift="to"><option value="all">Every player</option><option value="online">Everyone online now</option></select></div>
+        <button class="btn" type="button" data-action="mass-gift">Send to everyone</button>
+      </fieldset>
+    </section>`;
+}
+
 function playersPage() {
   const editable = can("players");
   return `
@@ -648,13 +668,6 @@ function ipBansSection() {
   const bans = state.ipBans ?? [];
   return `
     <section class="section">
-      ${editable ? `<div class="section-head"><div><h2>Gift everyone</h2><p>One gift box to every player, or to everyone in the game now.</p></div></div>
-      <fieldset class="panel edit">
-        <legend>Mass gift</legend>
-        ${giftFields("m")}
-        <div class="field"><label for="m-to">To</label><select class="select" id="m-to" data-gift="to"><option value="all">Every player</option><option value="online">Everyone online now</option></select></div>
-        <button class="btn" type="button" data-action="mass-gift">Send to everyone</button>
-      </fieldset>` : ""}
       <div class="section-head"><div><h2>IP bans</h2><p>Nobody can log in to any account from a banned address. Banning one signs out everyone who has played from it. Players' addresses are on their pages.</p></div></div>
       <div class="panel">${bans.length ? `<ul class="steam-links">${bans.map((b) => `
         <li><span><span class="steamid">${esc(b.ip)}</span>${b.reason ? ` <span class="secondary inline">${esc(b.reason)}</span>` : ""}
