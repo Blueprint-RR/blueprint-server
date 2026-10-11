@@ -14,6 +14,20 @@ if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(COACH_ID)) {
 		"INSERT INTO accounts (id, username, display_name, role, level, created_at) VALUES (?, 'Coach', 'Coach', 'Developer', 99, ?)"
 	).run(COACH_ID, now())
 }
+// Coach's defaults, given once (whatever the panel changes afterwards stays): the Maker Pen everywhere,
+// the devlocker and Rec Room Plus (not the influencer program), and every cheer badge.
+if (db.prepare("SELECT json_type(data, '$.coachDefaults') AS t FROM accounts WHERE id = ?").get(COACH_ID).t === null) {
+	db.prepare(`UPDATE accounts SET data = json_set(data, '$.makerPenEverywhere', json('true'), '$.devLocker', json('true'), '$.hasPlus', json('true'),
+		'$.coachDefaults', json('true')) WHERE id = ?`).run(COACH_ID)
+	db.prepare(`INSERT INTO reputation (account_id, cheer_general, cheer_helpful, cheer_creative, cheer_great_host, cheer_sportsman) VALUES (?, 1, 1, 1, 1, 1)
+		ON CONFLICT(account_id) DO UPDATE SET cheer_general = MAX(cheer_general, 1), cheer_helpful = MAX(cheer_helpful, 1),
+			cheer_creative = MAX(cheer_creative, 1), cheer_great_host = MAX(cheer_great_host, 1), cheer_sportsman = MAX(cheer_sportsman, 1)`).run(COACH_ID)
+}
+// Coach comes with the Maker Pen everywhere, the devlocker and Rec Room Plus (not the influencer program).
+// Set once each: switched off on the panel, it stays off.
+for (const flag of ['makerPenEverywhere', 'devLocker', 'hasPlus']) {
+	db.prepare(`UPDATE accounts SET data = json_set(data, '$.${flag}', json('true')) WHERE id = ? AND json_type(data, '$.${flag}') IS NULL`).run(COACH_ID)
+}
 
 // Accounts made before names were generated were called Player<id>. Give each one a proper name once,
 // and rename the dorm that was named after it. Anyone who already chose a display name keeps it.

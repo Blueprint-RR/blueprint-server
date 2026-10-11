@@ -261,3 +261,16 @@ test('the panel grants and takes away cheer badges; taking one away unpins it', 
 	const counts = (await panel('GET', '/cases')).body.counts
 	assert.ok(counts.total >= counts.open && 'playersReported' in counts)
 })
+
+test('Coach comes with the Maker Pen everywhere, the devlocker and Rec Room Plus, but not the influencer program', async () => {
+	const coach = (await panel('GET', '/players/1')).body
+	assert.equal(coach.devLocker, true)
+	assert.deepEqual([coach.data.makerPenEverywhere, coach.data.hasPlus, coach.data.isInfluencer ?? false], [true, true, false])
+})
+
+test('Coach comes with the Maker Pen everywhere, the devlocker, Rec Room Plus and every cheer badge, not the influencer program', async () => {
+	const coach = (await panel('GET', '/players/1')).body
+	assert.equal(coach.devLocker, true)
+	assert.deepEqual([coach.data.makerPenEverywhere, coach.data.hasPlus, coach.data.isInfluencer ?? false], [true, true, false])
+	for (const key of ['general', 'helpful', 'sportsman', 'greatHost', 'creative']) assert.ok(coach.cheers[key] >= 1, key)
+})
