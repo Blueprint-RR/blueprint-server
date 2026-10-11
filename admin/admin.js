@@ -277,6 +277,20 @@ const pages = {
   stress: { title: "Stress test", render: stressPage, needs: "server" },
   logins: { title: "Panel logins", render: loginsPage, count: () => state.logins.length },
 };
+// Panel themes (admin.css), kept in this browser only.
+const THEMES = [["blueprint", "Blueprint"], ["midnight", "Midnight"], ["violet", "Violet"], ["emerald", "Emerald"], ["sunset", "Sunset"], ["light", "Light"]];
+function currentTheme() {
+  try { return localStorage.getItem("bp-theme") || "blueprint"; } catch { return "blueprint"; }
+}
+function setTheme(theme) {
+  if (theme === "blueprint") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem("bp-theme", theme); } catch { /* private window: just for now */ }
+}
+document.addEventListener("change", (event) => {
+  if (event.target.matches?.("[data-action-theme]")) setTheme(event.target.value);
+});
+
 const allowed = (key) => !pages[key].needs || can(pages[key].needs);
 
 const route = () => location.hash.replace(/^#\/?/, "").split("/");
@@ -363,6 +377,9 @@ function shell(pageKey, body, entering) {
         </a>
         <nav class="nav" aria-label="Sections">${nav}</nav>
         <div class="sidebar-foot">
+          <label class="theme-pick">Theme
+            <select data-action-theme aria-label="Panel theme">${THEMES.map(([v, l]) => `<option value="${v}"${v === currentTheme() ? " selected" : ""}>${l}</option>`).join("")}</select>
+          </label>
           <div class="me">
             ${avatar(me.username)}
             <span><span class="me-name">${esc(me.username)}</span><br><span class="me-role">${esc(ROLE_NAMES[me.role] ?? me.role)}</span></span>
