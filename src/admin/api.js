@@ -908,11 +908,15 @@ setInterval(() => { for (const id of testOnline) touchPresence(id) }, 30_000).un
 
 const isTestPlayer = (account) => !!account && accountData(account).testPlayer === true
 const testPlayers = () => listAccounts().filter(isTestPlayer)
+const isTestTarget = (account) => !!account && !isTestPlayer(account) && account.id !== COACH_ID && !stressAccounts.has(account.id) && !!presenceOf(account.id)
 
 adminApi.get('/testing', need('players'), (_req, res) => {
 	res.json({
 		players: testPlayers().map((a) => ({ account: a.id, username: a.username, online: testOnline.has(a.id), relationships: relationshipsOf(a.id) })),
-		realPlayers: listAccounts().filter((a) => !isTestPlayer(a) && a.id !== COACH_ID).map((a) => ({ account: a.id, username: a.username })),
+		// only players in the game right now can be acted on
+		realPlayers: listAccounts().filter(isTestTarget).map((a) => ({ account: a.id, username: a.username })),
+		// names for the relationships listed above, online or not
+		names: Object.fromEntries(listAccounts().map((a) => [a.id, a.username])),
 	})
 })
 
@@ -969,6 +973,7 @@ adminApi.post('/testing/players/:id/act', need('players'), (req, res) => {
 	if (!fn) return fail(res, 400, 'Unknown action.')
 	const other = getAccount(Number(req.body?.target))
 	if (!other || other.id === account.id) return fail(res, 400, 'Pick a player for the test player to act on.')
+	if (!isTestTarget(other)) return fail(res, 400, other.username + " isn't online. Test players only act on players in the game right now.")
 	// Joining someone puts the test player online (it has to be, to be in a room).
 	if (['join', 'accept-invite'].includes(action)) { testOnline.add(account.id); touchPresence(account.id) }
 	const result = fn(account.id, other.id, String(req.body?.text ?? '').slice(0, 500))

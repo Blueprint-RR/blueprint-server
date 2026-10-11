@@ -1179,11 +1179,13 @@ const TEST_ACTIONS = [
 const REL = ["none", "request sent", "request received", "friends"];
 
 function testingPage() {
-  const t = ui.testing ?? { players: [], realPlayers: [] };
-  const targets = t.realPlayers.map((p) => `<option value="${p.account}">${esc(p.username)}</option>`).join("");
+  const t = ui.testing ?? { players: [], realPlayers: [], names: {} };
+  const targets = t.realPlayers.map((p) => `<option value="${p.account}">${esc(p.username)}</option>`).join("")
+    || '<option value="" disabled selected>Nobody is online</option>';
+  const nobody = t.realPlayers.length === 0;
   const rows = t.players.map((p) => {
     const about = p.relationships.filter((r) => r.RelationshipType || r.Ignored || r.Muted).map((r) => {
-      const who = t.realPlayers.find((x) => x.account === r.PlayerID)?.username ?? "#" + r.PlayerID;
+      const who = t.names?.[r.PlayerID] ?? "#" + r.PlayerID;
       const bits = [REL[r.RelationshipType] ?? "", r.Ignored ? "blocked" : "", r.Muted ? "muted" : ""].filter((b) => b && b !== "none");
       return `${esc(who)}: ${bits.join(", ")}`;
     }).join(" · ");
@@ -1192,11 +1194,11 @@ function testingPage() {
         <div class="section-head"><div><h3>${esc(p.username)} <span class="hint">account ${p.account}${p.online ? " · online" : ""}</span></h3>
           <p class="hint">${about || "No friends, blocks or mutes yet."}</p></div></div>
         <div class="pair">
-          <div class="field"><label>Acts on</label><select class="select" name="who">${targets}</select></div>
+          <div class="field"><label>Acts on (online players only)</label><select class="select" name="who">${targets}</select></div>
           <div class="field"><label>Do</label><select class="select" name="todo">${TEST_ACTIONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
         </div>
         <div class="field"><label>Message text (for a chat message, an introduction or a report)</label><input class="input" name="text" maxlength="500" placeholder="Hi from a test player"></div>
-        <button class="btn btn-primary" type="submit">Do it</button>
+        <button class="btn btn-primary" type="submit"${nobody ? " disabled" : ""}>Do it</button>
         <button class="btn btn-quiet" type="button" data-action="test-online" data-id="${p.account}" data-on="${!p.online}">${p.online ? "Show as offline" : "Show as online"}</button>
         <button class="link" type="button" data-action="test-remove" data-id="${p.account}">Remove this test player</button>
       </form>`;

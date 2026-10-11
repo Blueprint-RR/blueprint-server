@@ -117,10 +117,10 @@ test('chat keeps swearing and any Unicode, and masks slurs, here and in the game
 		return JSON.parse(r.chatThread.latestMessage.contents).Data
 	}
 	assert.equal(await said('what the fuck lol ʕ•ᴥ•ʔ 🔥'), 'what the fuck lol ʕ•ᴥ•ʔ 🔥')
-	assert.equal(await said('shut up n1gg@'), 'shut up *****')
+	assert.equal(await said('shut up n1gg@'), 'shut up [REDACTED]')
 	const sanitize = async (Value, extra = {}) => (await a.call('POST', '/svc/api/api/sanitize/v1', { Value, ...extra })).json()
 	assert.equal(await sanitize('damn this ┻━┻'), 'damn this ┻━┻')
-	assert.equal(await sanitize('you f a g', { ReplacementChar: '#' }), 'you # # #')
+	assert.equal(await sanitize('you f a g', { ReplacementChar: '42' }), 'you [REDACTED]')
 	const pure = async (Value) => (await (await a.call('POST', '/svc/api/api/sanitize/v1/isPure', { Value })).json()).IsPure
 	assert.equal(await pure('shit happens'), true)
 	assert.equal(await pure('R E T A R D'), false)

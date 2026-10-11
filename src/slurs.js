@@ -1,6 +1,6 @@
 // The chat filter: slurs only. Swearing is allowed and passes through untouched, and so does any
 // Unicode (symbols, emoji, kaomoji, other alphabets, fancy letters): nothing is ever removed or blocked
-// for what characters it uses. Only a slur is masked, however it's dressed up. Before matching, text is reduced to a skeleton of plain letters:
+// for what characters it uses. Only a slur is replaced (with [REDACTED]), however it's dressed up. Before matching, text is reduced to a skeleton of plain letters:
 //   - accents and fancy Unicode go (é, ｆ, 𝐟 become e, f, f)
 //   - look-alike letters from other alphabets become Latin (Cyrillic а, Greek ο ...)
 //   - leetspeak becomes letters (1 i, 3 e, 4 a, @ a, 0 o, 5 s, $ s, 7 t, 9 g, ph f ...)
@@ -125,14 +125,15 @@ export function findSlurs(text) {
 
 export const hasSlur = (text) => findSlurs(text).length > 0
 
-/** The text with every slur masked, character for character (spaces inside a masked span stay). */
-export function censorSlurs(text, replacement = '*') {
+/** The text with each slur swapped for [REDACTED], and nothing else touched. A slur spelled across
+ * several words (n i g g e r, nig ger) is one [REDACTED]. */
+export const REDACTED = '[REDACTED]'
+export function censorSlurs(text) {
 	const value = String(text ?? '')
-	const mark = [...String(replacement || '*')][0]
 	let out = ''
 	let at = 0
 	for (const [start, end] of findSlurs(value)) {
-		out += value.slice(at, start) + [...value.slice(start, end)].map((ch) => (/\s/.test(ch) ? ch : mark)).join('')
+		out += value.slice(at, start) + REDACTED
 		at = end
 	}
 	return out + value.slice(at)

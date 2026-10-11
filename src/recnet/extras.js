@@ -43,10 +43,11 @@ apiExtras.get('/api/keepsakes/categories', (_req, res) => res.json({ Results: []
 apiExtras.get('/api/CircuitChipLists/:list', (_req, res) => res.json([]))
 
 // Free text through the game's filter (chat, names, titles). Blueprint lets swearing and any Unicode
-// through and masks slurs only (src/slurs.js). PreRemoveBlockedCharacters is ignored: no character is
-// ever removed for being unusual.
+// through and swaps each slur for [REDACTED] (src/slurs.js). The game's ReplacementChar is ignored (it
+// sends a character code, 42 for *), and so is PreRemoveBlockedCharacters: no character is ever removed
+// for being unusual.
 const sanitizeValue = (req) => field(req, 'Value') || field(req, 'value') || ''
-apiExtras.post('/api/sanitize/v1', (req, res) => res.json(censorSlurs(sanitizeValue(req), field(req, 'ReplacementChar') || '*')))
+apiExtras.post('/api/sanitize/v1', (req, res) => res.json(censorSlurs(sanitizeValue(req))))
 apiExtras.post('/api/sanitize/v1/isPure', (req, res) => res.json({ IsPure: !hasSlur(sanitizeValue(req)) }))
 
 // ---- moderation ----

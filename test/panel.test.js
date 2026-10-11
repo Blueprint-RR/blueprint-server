@@ -16,6 +16,13 @@ test('a test player friends, blocks and mutes a real player, and is never in its
 	tester = t.players[0]
 	assert.equal(tester.username, 'Test_1')
 	assert.ok(t.realPlayers.some((p) => p.account === me.id))
+	// someone who made an account but isn't in the game can't be picked or acted on
+	const away = await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000992' }))
+	const awayId = Number(JSON.parse(Buffer.from((await away.json()).access_token.split('.')[1], 'base64url')).sub)
+	assert.ok(!(await panel('GET', '/testing')).body.realPlayers.some((p) => p.account === awayId))
+	const refused = await panel('POST', `/testing/players/${tester.account}/act`, { action: 'friend-request', target: awayId })
+	assert.equal(refused.status, 400)
+	assert.match(refused.body.error, /isn't online/)
 
 	const act = (action, extra = {}) => panel('POST', `/testing/players/${tester.account}/act`, { action, target: me.id, ...extra })
 	await act('friend-request')
@@ -151,16 +158,16 @@ test('a co-owner does everything an owner does except make or touch owners', asy
 test('a test player cheers you for real, and the panel sets the cheers a player has had', async () => {
 	await panel('POST', '/testing/players', { count: 1 })
 	const tester = (await panel('GET', '/testing')).body.players.at(-1)
-	me.notes.length = 0
-	assert.equal((await panel('POST', `/testing/players/${tester.account}/act`, { action: 'cheer', target: me.id, text: 'great host' })).status, 200)
+	const fan = await player('76561190000000993') // in the game now (maintenance above signed `me` out)
+	assert.equal((await panel('POST', `/testing/players/${tester.account}/act`, { action: 'cheer', target: fan.id, text: 'great host' })).status, 200)
 	await wait()
-	assert.ok(me.notes.some((n) => n.Id === '2' && n.Msg.Type === 50 && n.Msg.Data === '30'), 'the cheer plays')
-	const rep = async () => (await (await me.call('GET', `/svc/api/api/playerReputation/v1/${me.id}`)).json())
+	assert.ok(fan.notes.some((n) => n.Id === '2' && n.Msg.Type === 50 && n.Msg.Data === '30'), 'the cheer plays')
+	const rep = async () => (await (await fan.call('GET', `/svc/api/api/playerReputation/v1/${fan.id}`)).json())
 	assert.equal((await rep()).CheerGreatHost, 1)
-	assert.equal((await panel('POST', `/testing/players/${tester.account}/act`, { action: 'cheer', target: me.id, text: 'banana' })).status, 400)
+	assert.equal((await panel('POST', `/testing/players/${tester.account}/act`, { action: 'cheer', target: fan.id, text: 'banana' })).status, 400)
 
-	const saved = await panel('PATCH', `/players/${me.id}`, { cheers: { helpful: 12, creative: 3 } })
+	const saved = await panel('PATCH', `/players/${fan.id}`, { cheers: { helpful: 12, creative: 3 } })
 	assert.ok(saved.body.changed.some((c) => c.startsWith('cheers')))
 	assert.deepEqual([(await rep()).CheerHelpful, (await rep()).CheerCreative, (await rep()).CheerGreatHost], [12, 3, 1])
-	assert.equal((await panel('GET', `/players/${me.id}`)).body.cheers.helpful, 12)
+	assert.equal((await panel('GET', `/players/${fan.id}`)).body.cheers.helpful, 12)
 })

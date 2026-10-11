@@ -34,11 +34,11 @@ test('slurs are masked, however they are dressed up', () => {
 })
 
 test('only the slur is masked; everything around it is kept', () => {
-	assert.equal(censorSlurs('shut up you faggot lol'), 'shut up you ****** lol')
-	assert.equal(censorSlurs('what the fuck nigga'), 'what the fuck *****')
-	assert.equal(censorSlurs('n i g g e r', '#'), '# # # # # #')
-	assert.equal(censorSlurs('dumb retard'), 'dumb ******')
-	assert.equal(censorSlurs('nig ger'), '*** ***')
+	assert.equal(censorSlurs('shut up you faggot lol'), 'shut up you [REDACTED] lol')
+	assert.equal(censorSlurs('what the fuck nigga'), 'what the fuck [REDACTED]')
+	assert.equal(censorSlurs('n i g g e r'), '[REDACTED]')
+	assert.equal(censorSlurs('dumb retard'), 'dumb [REDACTED]')
+	assert.equal(censorSlurs('nig ger'), '[REDACTED]')
 })
 
 test('any Unicode on its own goes through exactly as typed', () => {
