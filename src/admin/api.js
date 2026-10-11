@@ -473,15 +473,15 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 		changed.push('profile image')
 	}
 	for (const [key, label, max] of [['level', 'level', 9999], ['xp', 'XP', MAX_INT]]) {
-		if (body[key] === undefined || count(body[key]) === account[key]) continue
-		const value = count(body[key])
+		if (body[key] === undefined || panelNumber(body[key]) === account[key]) continue
+		const value = panelNumber(body[key])
 		if (!Number.isInteger(value) || value < 0 || value > max) return fail(res, 400, 'The ' + label + ' has to be from 0 to ' + max.toLocaleString('en-US') + '.')
 		fields[key] = value
 		changed.push(label)
 	}
 	let tokens
-	if (body.tokens !== undefined && count(body.tokens) !== balanceOf(account.id)) {
-		tokens = count(body.tokens)
+	if (body.tokens !== undefined && panelNumber(body.tokens) !== balanceOf(account.id)) {
+		tokens = panelNumber(body.tokens)
 		if (!Number.isInteger(tokens) || tokens < 0 || tokens > MAX_INT) return fail(res, 400, 'Tokens have to be from 0 to 2,147,483,647.')
 		changed.push('tokens (' + tokens + ')')
 	}
@@ -964,7 +964,7 @@ adminApi.delete('/testcases/passes/:id', need('server'), (req, res) => {
 /** The game keeps balances as 32-bit numbers; nothing the panel sets goes past this. */
 const MAX_INT = 2_147_483_647
 /** A number from the panel, written with or without commas (2,147,483,647). */
-const count = (v) => (typeof v === 'string' ? Number(v.replace(/[,\s_]/g, '')) : Number(v))
+const panelNumber = (v) => (typeof v === 'string' ? Number(v.replace(/[,\s_]/g, '')) : Number(v))
 
 const STORE_CURRENCIES = { 2: 'Tokens', 0: 'Tickets', 3: 'Gold', 4: 'Silver' }
 const itemKind = (d) => (d.IsQuery ? 'random' : d.AvatarItemDesc ? 'avatar' : d.EquipmentModificationGuid ? 'equipment' : d.ConsumableItemDesc ? 'consumable' : 'other')
@@ -1012,7 +1012,7 @@ adminApi.patch('/store/:type/items/:id', need('server'), (req, res) => {
 	const item = found.sf.StoreItems.find((i) => i.PurchasableItemId === Number(req.params.id))
 	if (!item) return fail(res, 404, 'That storefront has no such item.')
 	const body = req.body ?? {}
-	if (body.price !== undefined) body.price = count(body.price)
+	if (body.price !== undefined) body.price = panelNumber(body.price)
 	if (body.price !== undefined) {
 		if (!validPrice(body.price)) return fail(res, 400, 'A price is from 0 to 2,147,483,647.')
 		const currencyType = Number(body.currencyType ?? item.Prices[0]?.CurrencyType ?? 2)
@@ -1048,7 +1048,7 @@ adminApi.post('/store/:type/items', need('server'), (req, res) => {
 	if (!list) return fail(res, 400, 'Pick what kind of item it is.')
 	const entry = list.find((i) => (i.AvatarItemDesc ?? i.ModificationGuid ?? i.ConsumableItemDesc) === body.key)
 	if (!entry) return fail(res, 404, 'No such item in the catalog.')
-	body.price = count(body.price)
+	body.price = panelNumber(body.price)
 	if (!validPrice(body.price)) return fail(res, 400, 'A price is from 0 to 2,147,483,647.')
 	const currencyType = Number(body.currencyType ?? 2)
 	if (!(currencyType in STORE_CURRENCIES)) return fail(res, 400, 'No such currency.')
@@ -1098,13 +1098,13 @@ function giftHandler(req, res) {
 	let drop
 	let what
 	if (body.kind === 'tokens') {
-		const amount = count(body.amount)
+		const amount = panelNumber(body.amount)
 		if (!Number.isInteger(amount) || amount <= 0 || amount > MAX_INT) return fail(res, 400, 'Tokens have to be from 1 to 2,147,483,647.')
 		drop = { Currency: amount, CurrencyType: 2, Rarity: 0, Context: 0 }
 		what = amount + ' tokens'
 	} else if (body.kind === 'xp') {
 		// XP in a gift box: added at once (levelling up as far as it reaches), and the box shows how much
-		const amount = count(body.amount)
+		const amount = panelNumber(body.amount)
 		if (!Number.isInteger(amount) || amount <= 0 || amount > MAX_INT) return fail(res, 400, 'XP has to be from 1 to 2,147,483,647.')
 		drop = { Xp: amount, Rarity: 0, Context: 0 }
 		what = amount + ' XP'

@@ -26,6 +26,11 @@ test('a new player starts with the starting tokens, on either service, and the p
 	await wait()
 	assert.equal(a.notes.find((n) => n.Id === '61').Msg.Balance, 500)
 	assert.equal((await get(a, '/svc/econ/api/storefronts/v4/balance/2'))[0].Balance, 500)
+	// numbers typed with commas, up to the game's own 2,147,483,647
+	assert.equal((await panel('PATCH', `/players/${a.id}`, { tokens: '2,147,483,647' })).status, 200)
+	assert.equal((await panel('GET', `/players/${a.id}`)).body.tokens, 2147483647)
+	assert.equal((await panel('PATCH', `/players/${a.id}`, { tokens: '2,147,483,648' })).status, 400)
+	await panel('PATCH', `/players/${a.id}`, { tokens: 500 })
 })
 
 test('outfits save into slots and come back', async () => {
