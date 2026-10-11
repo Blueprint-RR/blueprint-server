@@ -59,7 +59,6 @@ apiExtras.get('/api/rooms/v1/filters', (_req, res) => res.json({
 	PopularFilters: ['pvp', 'quest', 'game', 'hangout', 'art'],
 	TrendingFilters: ['quest', 'pvp', 'hangout', 'game', 'art', 'store'],
 }))
-apiExtras.get(['/api/roomkeys/v1/mine', '/api/roomkeys/v1/room'], (_req, res) => res.json([]))
 apiExtras.get('/api/quickPlay/v1/getandclear', (_req, res) => res.json({ RoomName: null, ActionCode: null, TargetPlayerId: null }))
 apiExtras.get('/api/rooms/v1/verifyRole', optionalAccount, (req, res) => {
 	const room = findRoom(req.query.roomId ?? req.query.RoomId ?? '')
@@ -158,8 +157,8 @@ econExtras.get('/api/CampusCard/v1/SignUpBonus', (_req, res) => res.json({ RRPlu
 econExtras.all('/api/CampusCard/v1/UpdateAndGetSubscription', (_req, res) => res.json({}))
 econExtras.get('/api/subscriptionseasons/v1/seasons/current', (_req, res) => res.json([]))
 econExtras.get(['/api/makerai/checkfreetrialeligibility', '/api/incentivizedreferrals/progress'], (_req, res) => res.json(false))
-econExtras.get(['/api/roomcurrencies/v1/currencies', '/econ/roomInventory/room/:roomId', '/econ/roomInventory/room/:roomId/player',
-	'/econ/roomInventoryItemTags/room/:roomId', '/econ/roomGiftDropShops/room/:roomId', '/api/roomconsumables/v1/roomConsumable/room/:roomId',
+econExtras.get(['/econ/roomInventory/room/:roomId', '/econ/roomInventory/room/:roomId/player',
+	'/econ/roomInventoryItemTags/room/:roomId', '/econ/roomGiftDropShops/room/:roomId',
 	'/api/roomconsumables/v1/roomConsumable/room/:roomId/me', '/api/ugcPurchasables/v1/items/room/:roomId'], (_req, res) => res.json([]))
 econExtras.get('/econ/roomOffer/room/:roomId/purchaseCounts', (_req, res) => res.json([]))
 econExtras.get('/econ/roomEconConfig/:roomId', (_req, res) => res.json({}))

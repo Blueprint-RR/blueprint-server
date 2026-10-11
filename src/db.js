@@ -489,6 +489,69 @@ const MIGRATIONS = [
 	CREATE UNIQUE INDEX wishlist_player_purchasable ON wishlist(player_id, purchasable_item_id) WHERE purchasable_item_id IS NOT NULL;
 	CREATE UNIQUE INDEX wishlist_player_custom ON wishlist(player_id, custom_avatar_item_id) WHERE custom_avatar_item_id IS NOT NULL;
 	`,
+	`
+	-- A room's own economy. Currencies a room mints (offers sell them for tokens, as JSON), what players
+	-- hold of them, the consumables a room lists and who owns them, and room keys and who holds them.
+	CREATE TABLE room_currencies (
+		currency_id     TEXT PRIMARY KEY,
+		room_id         INTEGER NOT NULL,
+		name            TEXT NOT NULL,
+		description     TEXT NOT NULL,
+		limit_amount    INTEGER NOT NULL,
+		shape           INTEGER NOT NULL,
+		color           INTEGER NOT NULL,
+		image_name      TEXT,
+		purchase_offers TEXT,
+		created_at      TEXT NOT NULL,
+		modified_at     TEXT NOT NULL
+	);
+	CREATE INDEX room_currencies_room ON room_currencies(room_id);
+	CREATE TABLE room_balances (
+		currency_id TEXT NOT NULL,
+		player_id   INTEGER NOT NULL,
+		amount      INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (currency_id, player_id)
+	);
+	CREATE TABLE room_consumables (
+		room_consumable_id   TEXT PRIMARY KEY,
+		room_id              INTEGER NOT NULL,
+		name                 TEXT NOT NULL,
+		description          TEXT NOT NULL,
+		image_name           TEXT,
+		price                INTEGER NOT NULL,
+		purchase_currency_id TEXT,
+		max_per_purchase     INTEGER NOT NULL DEFAULT 0,
+		created_at           TEXT NOT NULL,
+		modified_at          TEXT NOT NULL
+	);
+	CREATE INDEX room_consumables_room ON room_consumables(room_id);
+	CREATE TABLE room_inventory (
+		player_id     INTEGER NOT NULL,
+		consumable_id TEXT NOT NULL,
+		quantity      INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (player_id, consumable_id)
+	);
+	CREATE TABLE room_keys (
+		id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+		replication_id       TEXT NOT NULL,
+		room_id              INTEGER NOT NULL,
+		key_type             INTEGER NOT NULL DEFAULT 0,
+		name                 TEXT NOT NULL,
+		description          TEXT NOT NULL,
+		price                INTEGER NOT NULL,
+		purchase_currency_id TEXT,
+		image_name           TEXT,
+		created_at           TEXT NOT NULL
+	);
+	CREATE INDEX room_keys_room ON room_keys(room_id);
+	CREATE TABLE room_key_holders (
+		room_key_id INTEGER NOT NULL,
+		account_id  INTEGER NOT NULL,
+		awarded_at  TEXT NOT NULL,
+		PRIMARY KEY (room_key_id, account_id)
+	);
+	CREATE INDEX room_key_holders_account ON room_key_holders(account_id);
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
