@@ -843,3 +843,5 @@ button.brand { background: none; border: 0; margin: 0; color: inherit; font: inh
 .tc-desc { white-space: pre-wrap; }
 .tc-comments { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
 .pill.good { color: #2e9d57; } .pill.bad { color: var(--danger); } .pill.warn { color: var(--warn); }
+.tc-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.tc-files img { height: 72px; border-radius: 8px; border: 1px solid var(--line); }

@@ -36,6 +36,15 @@ test('the panel edits a storefront and the game sees it', async () => {
 	assert.equal((await panel('DELETE', `/store/3/items/${added.body.id}`)).status, 200)
 	assert.ok(!(await game()).some((i) => i.PurchasableItemId === added.body.id))
 
+	// item sets: the same name groups items under one set id; an empty name takes an item out
+	const two = front.items.filter((i) => i.kind === 'consumable').slice(1, 3)
+	for (const i of two) assert.equal((await panel('PATCH', `/store/3/items/${i.id}`, { set: 'Snack Pack' })).body.set, 'Snack Pack')
+	const drops = (await game()).filter((i) => two.some((t) => t.id === i.PurchasableItemId)).map((i) => i.GiftDrop)
+	assert.ok(drops[0].ItemSetId > 0)
+	assert.equal(drops[0].ItemSetId, drops[1].ItemSetId)
+	assert.equal(drops[0].ItemSetFriendlyName, 'Snack Pack')
+	assert.equal((await panel('PATCH', `/store/3/items/${two[0].id}`, { set: '' })).body.set, '')
+
 	// back to the original
 	assert.equal((await panel('GET', '/store')).body.storefronts.find((f) => f.type === 3).edited, true)
 	assert.equal((await panel('POST', '/store/3/reset')).status, 200)

@@ -1032,7 +1032,7 @@ function testCasesPage() {
       ${markPattern}
       ${bandArt}
       <h1>Test cases</h1>
-      <p class="lede">The build's bug and to-do list. Make a test plan, add what needs checking, then start a test pass: testers see it in the game's Test Case Management, claim cases, pass, fail or block them and leave comments. Their results show up here.</p>
+      <p class="lede">Bug reports and planning for the build. Bugs sent from the game's Send Bug Report land in "Bug reports" with their screenshots and logs. Make your own plans for what to build or check next. Everything open shows in the game's Test Case Management, where testers claim things, mark them passed, failed or blocked, and comment.</p>
     </header>`;
   if (!plans) return head + '<section class="section"><p class="hint">Loading...</p></section>';
   const newPlan = `
@@ -1054,7 +1054,11 @@ function testCasesPage() {
       return `<tr>
         <td><strong>${esc(c.key)} ${esc(c.title)}</strong>
           <span class="secondary">${c.roomName ? esc(c.roomName) + " · " : ""}${c.tags.map(esc).join(", ")}${c.link ? ` · <a href="${esc(c.link)}" target="_blank" rel="noopener">link</a>` : ""}</span>
+          ${c.reporter ? `<span class="secondary">Reported by <a class="person-link" href="#/players/${c.reporter.id}">${esc(c.reporter.name)}</a> ${esc(ago(Date.parse(c.createdAt)))}</span>` : ""}
           ${c.description ? `<span class="secondary tc-desc">${esc(c.description)}</span>` : ""}
+          ${c.attachments.length ? `<span class="tc-files">${c.attachments.map((a) => /\.(png|jpe?g|webp)$/i.test(a.name)
+            ? `<a href="api/testcases/cases/${c.id}/files/${encodeURIComponent(a.name)}" target="_blank" rel="noopener"><img src="api/testcases/cases/${c.id}/files/${encodeURIComponent(a.name)}" alt="Screenshot" loading="lazy"></a>`
+            : `<a class="btn btn-quiet" href="api/testcases/cases/${c.id}/files/${encodeURIComponent(a.name)}" target="_blank" rel="noopener">${esc(a.original || "Log")}</a>`).join("")}</span>` : ""}
           ${r?.Comments?.length ? `<ul class="tc-comments">${r.Comments.map((m) => `<li>${esc(m.Comment)} <span class="hint">${esc(ago(Date.parse(m.CreatedAt)))}</span></li>`).join("")}</ul>` : ""}</td>
         <td>${r ? `<span class="pill ${TC_CLASS[r.Status]}">${TC_STATUS[r.Status] ?? r.Status}</span>${r.AssignedPlayerNames.length ? `<span class="secondary">${r.AssignedPlayerNames.map(esc).join(", ")}</span>` : ""}` : '<span class="hint">Not in a pass</span>'}</td>
         <td><button class="btn btn-quiet" type="button" data-action="tc-case-delete" data-id="${c.id}">Remove</button></td>
@@ -1115,11 +1119,12 @@ function storePage() {
   const matches = sf.items.filter((i) => !q || i.name.toLowerCase().includes(q) || i.key.toLowerCase() === q || String(i.id) === q);
   const rows = matches.slice(0, STORE_SHOWN).map((i) => `
     <tr>
-      <td><strong>${esc(i.name)}</strong><span class="secondary">${STORE_KINDS[i.kind] ?? i.kind} · rarity ${i.rarity} · #${i.id}</span></td>
+      <td><strong>${esc(i.name)}</strong><span class="secondary">${STORE_KINDS[i.kind] ?? i.kind} · rarity ${i.rarity} · #${i.id}${i.set ? " · set: " + esc(i.set) : ""}</span></td>
       <td><form class="store-row" data-form="store-item" data-id="${i.id}" novalidate>
         <input class="input input-short" name="price" type="number" min="0" step="1" value="${i.prices[0]?.price ?? 0}" aria-label="Price">
         ${currencySelect("currencyType", i.prices[0]?.currencyType ?? 2)}
         <label class="check"><input type="checkbox" name="featured"${i.featured ? " checked" : ""}> Featured</label>
+        <input class="input input-short" name="set" value="${esc(i.set)}" placeholder="Set" aria-label="Item set" list="store-sets">
         <button class="btn" type="submit">Save</button>
         <button class="btn btn-quiet" type="button" data-action="store-remove" data-id="${i.id}">Remove</button>
       </form></td>
@@ -1150,6 +1155,7 @@ function storePage() {
           <div class="field"><label for="sa-price">Price</label><input class="input input-short" id="sa-price" name="price" type="number" min="0" step="1" value="500"></div>
           <div class="field"><label>Currency</label>${currencySelect("currencyType", 2)}</div>
         </div>
+        <div class="field"><label for="sa-set">Item set (optional)</label><input class="input" id="sa-set" name="set" list="store-sets" placeholder="Items with the same set name are grouped"></div>
         <label class="check"><input type="checkbox" name="featured"> Featured</label>
         <div class="edit-actions"><button class="btn btn-primary" type="submit">Put it up for sale</button></div>
       </fieldset>
@@ -1158,6 +1164,7 @@ function storePage() {
       <div class="section-head"><div><h2>${esc(sf.name)}: ${sf.items.length.toLocaleString()} items</h2>
         <p>${sf.edited ? "Edited in the panel." : "The original, untouched."}${matches.length > STORE_SHOWN ? ` Showing the first ${STORE_SHOWN} of ${matches.length.toLocaleString()}; search to find the rest.` : ""}</p></div>
         ${sf.edited ? `<button class="btn btn-danger" type="button" data-action="store-reset" data-id="${sf.type}">Reset to the original</button>` : ""}</div>
+      <datalist id="store-sets">${[...new Set(sf.items.map((i) => i.set).filter(Boolean))].map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>
       <input class="input" type="search" data-input="store-search" placeholder="Search by name or item id" value="${esc(ui.storeSearch ?? "")}">
       <div class="panel"><table class="table">
         <thead><tr><th>Item</th><th>Price</th></tr></thead>
@@ -2265,7 +2272,7 @@ document.addEventListener("submit", (event) => {
     const price = Number(form.price.value);
     if (!Number.isInteger(price) || price < 0) return toast("A price is a whole number from 0 up.");
     ui.busy = true;
-    return call("PATCH", `/store/${ui.storefront.type}/items/${form.dataset.id}`, { price, currencyType: Number(form.currencyType.value), featured: form.featured.checked })
+    return call("PATCH", `/store/${ui.storefront.type}/items/${form.dataset.id}`, { price, currencyType: Number(form.currencyType.value), featured: form.featured.checked, set: form.set.value })
       .then(async (row) => { await reloadStore(); toast(`Saved ${row.name}`); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
@@ -2275,7 +2282,7 @@ document.addEventListener("submit", (event) => {
     if (!form.key.value) return toast("Pick an item from the list first.");
     if (!Number.isInteger(price) || price < 0) return toast("A price is a whole number from 0 up.");
     ui.busy = true;
-    return call("POST", `/store/${ui.storefront.type}/items`, { kind: form.kind.value, key: form.key.value, price, currencyType: Number(form.currencyType.value), featured: form.featured.checked })
+    return call("POST", `/store/${ui.storefront.type}/items`, { kind: form.kind.value, key: form.key.value, price, currencyType: Number(form.currencyType.value), featured: form.featured.checked, set: form.set.value })
       .then(async (row) => { await reloadStore(); toast(`${row.name} is for sale`); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });

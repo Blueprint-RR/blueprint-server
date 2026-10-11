@@ -196,3 +196,80 @@ testCaseManagement.all(`${C}/fail`, requireAccount, setStatus('failed'))
 testCaseManagement.all(`${C}/block`, requireAccount, setStatus('blocked'))
 // A retest puts the case back to untested, marked as wanting another look.
 testCaseManagement.all(`${C}/retest`, requireAccount, act((r) => ({ ...r, status: STATUS.NotYetTested, retest: true })))
+
+// ---- bug reports from the game's own "Send Bug Report" screen ----
+//
+// The game posts a report to BugReporting /ado/bug (in Rec Room's day, an Azure DevOps work item) and
+// gets back its adoWorkItemId, then posts each screenshot and log to /ado/file with that id. Here a
+// report becomes a test case in the "Bug reports" plan, which always has an open pass, so it also shows
+// in the game's Test Case Management where testers can claim it and mark it fixed.
+
+const BUG_PLAN = 'Bug reports'
+const PHASES = ['PreBVT', 'BVT', 'RC', 'Live', 'Unknown']
+const MAX_FILE = 15 * 1024 * 1024
+
+/** The plan bug reports go to, and its open pass; both made the first time they're needed. */
+function bugPlan() {
+	let plan = db.prepare('SELECT * FROM test_plans WHERE name = ?').get(BUG_PLAN)
+	if (!plan) plan = planById(createPlan({ name: BUG_PLAN, description: 'Sent from the game with Send Bug Report.' }))
+	if (!passesOf(plan.id).some((p) => !p.closed)) startPass(plan.id, { name: 'Open bugs' })
+	return plan
+}
+
+/** A field from a report, whatever case or casing the client used. */
+function pick(body, ...names) {
+	if (!body || typeof body !== 'object') return undefined
+	for (const [k, v] of Object.entries(body)) if (names.includes(k.toLowerCase())) return v
+	return undefined
+}
+
+export const bugReporting = Router()
+
+bugReporting.post('/ado/bug', requireAccount, async (req, res) => {
+	let body = req.body
+	if (Buffer.isBuffer(body) || typeof body === 'string') {
+		try { body = JSON.parse(String(body)) } catch { body = {} }
+	}
+	const title = text(pick(body, 'title', 'name', 'summary'), 255) || 'Bug report'
+	const description = text(pick(body, 'description', 'body', 'reprosteps', 'details'))
+	const phaseRaw = pick(body, 'sdlcphase', 'phase')
+	const phase = typeof phaseRaw === 'number' ? PHASES[phaseRaw] : typeof phaseRaw === 'string' ? phaseRaw : ''
+	const account = getAccount(req.accountId)
+	const reporter = account?.display_name || account?.username || `Player ${req.accountId}`
+	const { presenceOf } = await import('./presence.js')
+	const instance = presenceOf(req.accountId)?.roomInstance
+	const room = instance?.name ? String(instance.name).replace(/^[\^@]/, '') : ''
+	const plan = bugPlan()
+	const id = createCase(plan.id, { title, description, roomName: room, tags: ['bug', ...(phase ? [phase] : [])] })
+	db.prepare('UPDATE test_cases SET reporter_id = ? WHERE id = ?').run(req.accountId, id)
+	const pass = passesOf(plan.id).find((p) => !p.closed)
+	if (pass) {
+		const comment = { text: `Reported by ${reporter}${room ? ` in ${room}` : ''}`, at: now() }
+		db.prepare('UPDATE test_results SET comments = ? WHERE pass_id = ? AND case_id = ?').run(JSON.stringify([comment]), pass.id, id)
+	}
+	res.json({ adoWorkItemId: id, AdoWorkItemId: id, success: true })
+})
+
+// A screenshot or log for a report: multipart with the file, and the work item's id in a field or the query.
+bugReporting.post('/ado/file', requireAccount, async (req, res) => {
+	const { multipart } = await import('./recnet/common.js')
+	const form = await multipart(req)
+	const idText = form ? form.text('adoWorkItemId') || form.text('workItemId') || form.text('id') : ''
+	const caseId = Number(idText || req.query.adoWorkItemId || req.query.workItemId || req.query.id)
+	const row = Number.isInteger(caseId) ? caseById(caseId) : null
+	if (!row || row.reporter_id !== req.accountId) return res.status(404).json({ success: false })
+	const file = form?.file
+	if (!file || file.size > MAX_FILE) return res.status(400).json({ success: false })
+	const { mkdirSync, writeFileSync } = await import('node:fs')
+	const { join } = await import('node:path')
+	const { DATA_DIR } = await import('./config.js')
+	const dir = join(DATA_DIR, 'bugreports', String(caseId))
+	mkdirSync(dir, { recursive: true })
+	const safe = String(file.name || 'attachment').replace(/[^\w.-]+/g, '_').slice(-80) || 'attachment'
+	const name = `${Date.now()}-${safe}`
+	writeFileSync(join(dir, name), Buffer.from(await file.arrayBuffer()))
+	const list = JSON.parse(row.attachments || '[]')
+	list.push({ name, original: file.name || '', size: file.size, at: now() })
+	db.prepare('UPDATE test_cases SET attachments = ? WHERE id = ?').run(JSON.stringify(list), caseId)
+	res.json({ success: true })
+})

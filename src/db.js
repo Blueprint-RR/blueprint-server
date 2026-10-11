@@ -751,6 +751,12 @@ const MIGRATIONS = [
 		PRIMARY KEY (pass_id, case_id)
 	);
 	`,
+	`
+	-- Bug reports from the game's own "Send Bug Report" screen land as test cases: who sent it, and the
+	-- screenshots and logs it attached (files under data/bugreports/<case id>/).
+	ALTER TABLE test_cases ADD COLUMN reporter_id INTEGER;
+	ALTER TABLE test_cases ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]';
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')

@@ -52,7 +52,8 @@ export function useServer(name) {
 		const call = (method, path, body, type = 'application/json') =>
 			fetch(game + path, {
 				method,
-				headers: { authorization: 'Bearer ' + token, ...(body === undefined ? {} : { 'content-type': type }) },
+				// type null: the body sets its own (a FormData upload)
+				headers: { authorization: 'Bearer ' + token, ...(body === undefined || type === null ? {} : { 'content-type': type }) },
 				body: body === undefined ? undefined : type === 'application/json' ? JSON.stringify(body) : body,
 			})
 		const negotiate = await (await call('POST', '/svc/notify/hub/v1/negotiate?negotiateVersion=1')).json()

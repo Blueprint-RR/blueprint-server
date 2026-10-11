@@ -13,7 +13,7 @@ import {
 	COACH_ID, accountData, accountsForSteam, clearPassword, createAccount, deleteAccount, getAccount, getAccountByUsername, getWhitelistEntry, linkSteam, steamIdsOf, unlinkSteam,
 	hasPassword, listAccounts, mergeAccountData, setAccountData, setPassword, updateAccount,
 } from '../accounts.js'
-import { GAME_VERSION, config, savePhoton } from '../config.js'
+import { DATA_DIR, GAME_VERSION, config, savePhoton } from '../config.js'
 import { allSettings, db, getBlob, now, setBlob, setSetting } from '../db.js'
 import { GAME_ROLES } from '../jwt.js'
 import { clearUnanswered, recentRequests, unansweredRequests, uptimeSeconds } from '../log.js'
@@ -472,17 +472,17 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 		fields.profileImage = body.profileImage.trim()
 		changed.push('profile image')
 	}
-	for (const [key, label, max] of [['level', 'level', 9999], ['xp', 'XP', 2_000_000_000]]) {
-		if (body[key] === undefined || Number(body[key]) === account[key]) continue
-		const value = Number(body[key])
-		if (!Number.isInteger(value) || value < 0 || value > max) return fail(res, 400, 'The ' + label + ' has to be a whole number from 0 to ' + max + '.')
+	for (const [key, label, max] of [['level', 'level', 9999], ['xp', 'XP', MAX_INT]]) {
+		if (body[key] === undefined || count(body[key]) === account[key]) continue
+		const value = count(body[key])
+		if (!Number.isInteger(value) || value < 0 || value > max) return fail(res, 400, 'The ' + label + ' has to be from 0 to ' + max.toLocaleString('en-US') + '.')
 		fields[key] = value
 		changed.push(label)
 	}
 	let tokens
-	if (body.tokens !== undefined && Number(body.tokens) !== balanceOf(account.id)) {
-		tokens = Number(body.tokens)
-		if (!Number.isInteger(tokens) || tokens < 0 || tokens > 2_000_000_000) return fail(res, 400, 'Tokens have to be a whole number from 0 to 2000000000.')
+	if (body.tokens !== undefined && count(body.tokens) !== balanceOf(account.id)) {
+		tokens = count(body.tokens)
+		if (!Number.isInteger(tokens) || tokens < 0 || tokens > MAX_INT) return fail(res, 400, 'Tokens have to be from 0 to 2,147,483,647.')
 		changed.push('tokens (' + tokens + ')')
 	}
 	if (typeof body.role === 'string' && body.role !== account.role) {
@@ -891,7 +891,11 @@ adminApi.delete('/unanswered', need('server'), (req, res) => {
 
 const planDetail = (plan) => ({
 	...tcm.planView(plan),
-	cases: tcm.casesOf(plan.id).map((c) => ({ id: c.id, key: `BP-${c.id}`, title: c.title, description: c.description, roomName: c.room_name, tags: JSON.parse(c.tags), link: c.link })),
+	cases: tcm.casesOf(plan.id).map((c) => ({
+		id: c.id, key: `BP-${c.id}`, title: c.title, description: c.description, roomName: c.room_name, tags: JSON.parse(c.tags), link: c.link,
+		reporter: c.reporter_id ? { id: c.reporter_id, name: getAccount(c.reporter_id)?.display_name ?? `Account ${c.reporter_id}` } : null,
+		attachments: JSON.parse(c.attachments || '[]'), createdAt: c.created_at,
+	})),
 	passes: tcm.passesOf(plan.id).map(tcm.panelPass),
 })
 const idOf = (req, name = 'id') => Number(req.params[name])
@@ -922,6 +926,14 @@ adminApi.patch('/testcases/cases/:id', need('server'), (req, res) => {
 	if (!c || !tcm.updateCase(c.id, req.body ?? {})) return fail(res, 404, 'No such test case.')
 	res.json(planDetail(tcm.planById(c.plan_id)))
 })
+// A screenshot or log a bug report attached, as the game sent it.
+adminApi.get('/testcases/cases/:id/files/:name', need('server'), (req, res) => {
+	const c = tcm.caseById(idOf(req))
+	const file = c && JSON.parse(c.attachments || '[]').find((a) => a.name === req.params.name)
+	if (!file) return fail(res, 404, 'No such attachment.')
+	res.sendFile(join(DATA_DIR, 'bugreports', String(c.id), file.name), { dotfiles: 'deny' })
+})
+
 adminApi.delete('/testcases/cases/:id', need('server'), (req, res) => {
 	const c = tcm.caseById(idOf(req))
 	if (!c) return fail(res, 404, 'No such test case.')
@@ -949,20 +961,38 @@ adminApi.delete('/testcases/passes/:id', need('server'), (req, res) => {
 
 // ---- the store: what each storefront sells, and for how much ----
 
+/** The game keeps balances as 32-bit numbers; nothing the panel sets goes past this. */
+const MAX_INT = 2_147_483_647
+/** A number from the panel, written with or without commas (2,147,483,647). */
+const count = (v) => (typeof v === 'string' ? Number(v.replace(/[,\s_]/g, '')) : Number(v))
+
 const STORE_CURRENCIES = { 2: 'Tokens', 0: 'Tickets', 3: 'Gold', 4: 'Silver' }
 const itemKind = (d) => (d.IsQuery ? 'random' : d.AvatarItemDesc ? 'avatar' : d.EquipmentModificationGuid ? 'equipment' : d.ConsumableItemDesc ? 'consumable' : 'other')
 const toStoreRow = (item) => ({
 	id: item.PurchasableItemId, name: item.GiftDrop.FriendlyName || '(unnamed)', kind: itemKind(item.GiftDrop), rarity: item.GiftDrop.Rarity ?? 0,
 	key: item.GiftDrop.AvatarItemDesc || item.GiftDrop.EquipmentModificationGuid || item.GiftDrop.ConsumableItemDesc || '',
 	prices: item.Prices.map((p) => ({ currencyType: p.CurrencyType, price: p.Price })), featured: !!item.IsFeatured,
+	set: item.GiftDrop.ItemSetId ? item.GiftDrop.ItemSetFriendlyName || `Set ${item.GiftDrop.ItemSetId}` : '',
 })
+/**
+ * Puts an item in a set (the store groups a set's items together), by the set's name: a name any
+ * storefront already uses keeps that set's id, a new one gets the next id. An empty name takes it out.
+ */
+function setItemSet(drop, name) {
+	const n = String(name ?? '').trim().slice(0, 80)
+	if (!n) { drop.ItemSetId = 0; drop.ItemSetFriendlyName = ''; return }
+	const all = storefrontTypes().flatMap((t) => storefront(t)?.StoreItems ?? []).map((i) => i.GiftDrop)
+	const same = all.find((d) => d.ItemSetId && (d.ItemSetFriendlyName || '').toLowerCase() === n.toLowerCase())
+	drop.ItemSetId = same ? same.ItemSetId : Math.max(0, ...all.map((d) => d.ItemSetId || 0)) + 1
+	drop.ItemSetFriendlyName = n
+}
 const storeType = (req, res) => {
 	const type = Number(req.params.type)
 	const sf = Number.isSafeInteger(type) ? storefront(type) : null
 	if (!sf) { fail(res, 404, 'No such storefront.'); return null }
 	return { type, sf: structuredClone(sf) }
 }
-const validPrice = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 10_000_000
+const validPrice = (v) => Number.isSafeInteger(v) && v >= 0 && v <= MAX_INT
 
 adminApi.get('/store', need('server'), (_req, res) => res.json({
 	currencies: STORE_CURRENCIES,
@@ -982,8 +1012,9 @@ adminApi.patch('/store/:type/items/:id', need('server'), (req, res) => {
 	const item = found.sf.StoreItems.find((i) => i.PurchasableItemId === Number(req.params.id))
 	if (!item) return fail(res, 404, 'That storefront has no such item.')
 	const body = req.body ?? {}
+	if (body.price !== undefined) body.price = count(body.price)
 	if (body.price !== undefined) {
-		if (!validPrice(body.price)) return fail(res, 400, 'A price is a whole number from 0 up.')
+		if (!validPrice(body.price)) return fail(res, 400, 'A price is from 0 to 2,147,483,647.')
 		const currencyType = Number(body.currencyType ?? item.Prices[0]?.CurrencyType ?? 2)
 		if (!(currencyType in STORE_CURRENCIES)) return fail(res, 400, 'No such currency.')
 		const price = { CurrencyType: currencyType, Price: body.price, StorefrontSaleData: null, Type: 0 }
@@ -991,6 +1022,7 @@ adminApi.patch('/store/:type/items/:id', need('server'), (req, res) => {
 		item.SubscriberPrices = [{ ...price }]
 	}
 	if (body.featured !== undefined) item.IsFeatured = body.featured === true
+	if (body.set !== undefined) setItemSet(item.GiftDrop, body.set)
 	saveStorefront(found.type, found.sf)
 	audit('admin', `changed ${item.GiftDrop.FriendlyName || 'an item'} in storefront ${found.type}`, { actor: req.login.username })
 	res.json(toStoreRow(item))
@@ -1016,7 +1048,8 @@ adminApi.post('/store/:type/items', need('server'), (req, res) => {
 	if (!list) return fail(res, 400, 'Pick what kind of item it is.')
 	const entry = list.find((i) => (i.AvatarItemDesc ?? i.ModificationGuid ?? i.ConsumableItemDesc) === body.key)
 	if (!entry) return fail(res, 404, 'No such item in the catalog.')
-	if (!validPrice(body.price)) return fail(res, 400, 'A price is a whole number from 0 up.')
+	body.price = count(body.price)
+	if (!validPrice(body.price)) return fail(res, 400, 'A price is from 0 to 2,147,483,647.')
 	const currencyType = Number(body.currencyType ?? 2)
 	if (!(currencyType in STORE_CURRENCIES)) return fail(res, 400, 'No such currency.')
 	const already = found.sf.StoreItems.find((i) => [i.GiftDrop.AvatarItemDesc, i.GiftDrop.EquipmentModificationGuid, i.GiftDrop.ConsumableItemDesc].includes(body.key))
@@ -1033,6 +1066,7 @@ adminApi.post('/store/:type/items', need('server'), (req, res) => {
 		},
 		IsFeatured: body.featured === true, Prices: [price], PurchasableItemId: id, SubscriberPrices: [{ ...price }], Type: 0,
 	}
+	if (body.set) setItemSet(item.GiftDrop, body.set)
 	found.sf.StoreItems.unshift(item)
 	saveStorefront(found.type, found.sf)
 	audit('admin', `put ${item.GiftDrop.FriendlyName || 'an item'} up for sale in storefront ${found.type}`, { actor: req.login.username })
@@ -1064,14 +1098,14 @@ function giftHandler(req, res) {
 	let drop
 	let what
 	if (body.kind === 'tokens') {
-		const amount = Number(body.amount)
-		if (!Number.isInteger(amount) || amount <= 0 || amount > 1_000_000_000) return fail(res, 400, 'Tokens have to be a whole number above 0.')
+		const amount = count(body.amount)
+		if (!Number.isInteger(amount) || amount <= 0 || amount > MAX_INT) return fail(res, 400, 'Tokens have to be from 1 to 2,147,483,647.')
 		drop = { Currency: amount, CurrencyType: 2, Rarity: 0, Context: 0 }
 		what = amount + ' tokens'
 	} else if (body.kind === 'xp') {
 		// XP in a gift box: added at once (levelling up as far as it reaches), and the box shows how much
-		const amount = Number(body.amount)
-		if (!Number.isInteger(amount) || amount <= 0 || amount > 10_000_000) return fail(res, 400, 'XP has to be a whole number above 0.')
+		const amount = count(body.amount)
+		if (!Number.isInteger(amount) || amount <= 0 || amount > MAX_INT) return fail(res, 400, 'XP has to be from 1 to 2,147,483,647.')
 		drop = { Xp: amount, Rarity: 0, Context: 0 }
 		what = amount + ' XP'
 	} else {

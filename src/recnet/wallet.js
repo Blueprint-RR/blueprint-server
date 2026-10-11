@@ -41,7 +41,7 @@ export function credit(accountId, amount, currencyType = CURRENCY.RecCenterToken
 	if (!Number.isInteger(amount) || amount <= 0) throw new Error('credit: amount must be a positive integer')
 	ensureBalances(accountId)
 	db.prepare(`INSERT INTO balances (account_id, currency_type, amount) VALUES (?, ?, ?)
-		ON CONFLICT(account_id, currency_type) DO UPDATE SET amount = amount + excluded.amount`).run(accountId, currencyType, amount)
+		ON CONFLICT(account_id, currency_type) DO UPDATE SET amount = MIN(amount + excluded.amount, 2147483647)`).run(accountId, currencyType, amount) // the game's balances are 32-bit
 	const balance = balanceOf(accountId, currencyType)
 	notifyPlayer(accountId, NOTIFY.BalanceUpdate, { Balance: balance, CurrencyType: currencyType, Platform: ALL_PLATFORMS })
 	return balance
