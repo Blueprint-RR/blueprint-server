@@ -770,7 +770,7 @@ function playerPage(p) {
             <span class="hint">Developer unlocks the dev-only settings in game. It applies at their next login.</span></div>
           <div class="pair">
             <div class="field"><label for="p-level">Level</label>
-              <input class="input" id="p-level" name="level" type="text" inputmode="numeric" data-number min="0" max="9999" step="1" value="${p.level}" ${off}></div>
+              <input class="input" id="p-level" name="level" type="text" data-number max="9999" step="1" value="${p.level}" ${off}></div>
             <div class="field"><label for="p-xp">XP</label>
               <input class="input" id="p-xp" name="xp" type="text" inputmode="numeric" data-number min="0" step="1" value="${p.xp}" ${off}></div>
           </div>

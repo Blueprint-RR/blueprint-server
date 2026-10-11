@@ -431,6 +431,7 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		isInfluencer: accountData(account).isInfluencer === true,
 		isJunior: accountData(account).isJunior === true,
 		makerPenEverywhere: accountData(account).makerPenEverywhere === true,
+		hideAvatar: accountData(account).hideAvatar === true, // without this the switch always showed off after a reload
 		subscribers: { ...subscriberCounts(account.id), fake: Number.isSafeInteger(accountData(account).fakeSubscribers) ? accountData(account).fakeSubscribers : null },
 		ips: ipsOf(account.id),
 		cheers: cheerCounts(account.id),
@@ -472,10 +473,10 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 		fields.profileImage = body.profileImage.trim()
 		changed.push('profile image')
 	}
-	for (const [key, label, max] of [['level', 'level', 9999], ['xp', 'XP', MAX_INT]]) {
+	for (const [key, label, max, min] of [['level', 'level', 9999, -MAX_INT], ['xp', 'XP', MAX_INT, 0]]) {
 		if (body[key] === undefined || panelNumber(body[key]) === account[key]) continue
 		const value = panelNumber(body[key])
-		if (!Number.isInteger(value) || value < 0 || value > max) return fail(res, 400, 'The ' + label + ' has to be from 0 to ' + max.toLocaleString('en-US') + '.')
+		if (!Number.isInteger(value) || value < min || value > max) return fail(res, 400, 'The ' + label + ' has to be from ' + min.toLocaleString('en-US') + ' to ' + max.toLocaleString('en-US') + '.')
 		fields[key] = value
 		changed.push(label)
 	}

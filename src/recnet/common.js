@@ -9,7 +9,8 @@ import { accountIdFromRequest } from '../jwt.js'
  */
 export function baseUrl(req) {
 	if (config.publicUrl) return config.publicUrl
-	return 'https://' + (req.headers.host ?? 'localhost:' + config.port)
+	// x-forwarded-host: the fixed workers.dev address in front of the tunnel (worker/src/index.js)
+	return 'https://' + (req.headers['x-forwarded-host'] ?? req.headers.host ?? 'localhost:' + config.port)
 }
 
 /** Each RecNet service lives under its own path, so two services can use the same route names. */
