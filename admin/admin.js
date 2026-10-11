@@ -883,6 +883,7 @@ const PLAYER_FLAGS = [
   ["hasPlus", "Rec Room Plus", "Their game reports a Rec Room Plus subscription. Shows once their game next checks (a room change or restart). Store discounts for Plus aren't in yet."],
   ["isInfluencer", "Influencer / video partner", "The influencer role in game, and listed among the store's influencers. Applies at their next login."],
   ["isJunior", "Junior account", "Plays as a junior: voice and room chat are off. Applies at their next login."],
+  ["hideAvatar", "Hide avatar on profile", "Everyone else sees the starting avatar on their profile instead of theirs."],
   ["makerPenEverywhere", "Maker Pen everywhere", "The Maker Pen in every room, theirs or not (saving still needs the room's creator or a co-owner). Applies when they next enter a room."],
 ];
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });

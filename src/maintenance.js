@@ -13,8 +13,8 @@ import { sendMessage } from './recnet/social.js'
 
 const NOTIFY = { ServerMaintenance: 25, Logout: 6, MessageReceived: 2 }
 const LOGOUT_FORCED = 3
-// A text message from Coach, the kind the game shows as a popup (and keeps in the Messages inbox).
-const TEXT_MESSAGE = 30
+// A Coach message (MessageType.CoachMessage), sent to each player.
+const COACH_MESSAGE = 100
 // "Now" still gives the game a moment to play its maintenance warning before everyone is signed out.
 const NOW_GRACE_MS = 15_000
 const REMINDERS_MIN = [30, 15, 5, 1]
@@ -38,7 +38,7 @@ export function coachAnnounce(text, { keep = false } = {}) {
 	const online = connectedAccountIds()
 	const ids = keep ? db.prepare('SELECT id FROM accounts').all().map((r) => r.id) : online
 	for (const id of ids) {
-		const message = sendMessage(COACH_ID, id, TEXT_MESSAGE, text, null, null, { queue: false })
+		const message = sendMessage(COACH_ID, id, COACH_MESSAGE, text, null, null, { queue: false })
 		if (!keep) db.prepare('DELETE FROM messages WHERE id = ?').run(message.Id)
 	}
 	return online.length

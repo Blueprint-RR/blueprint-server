@@ -67,8 +67,8 @@ test('a Coach announcement shows now and stays in the inbox', async () => {
 	assert.equal((await panel('POST', '/broadcast', { message: 'Party in the Rec Center' })).status, 200)
 	await wait()
 	// sent to each player as a message from Coach to them, like a one-to-one Coach message
-	assert.ok(me.notes.some((n) => n.Id === '2' && n.Msg.Type === 30 && n.Msg.FromPlayerId === 1 && n.Msg.ToPlayerId === me.id && n.Msg.Data === 'Party in the Rec Center'))
-	assert.ok((await (await me.call('GET', '/svc/api/api/messages/v2/get')).json()).some((m) => m.Type === 30 && m.FromPlayerId === 1 && m.Data === 'Party in the Rec Center'))
+	assert.ok(me.notes.some((n) => n.Id === '2' && n.Msg.Type === 100 && n.Msg.FromPlayerId === 1 && n.Msg.ToPlayerId === me.id && n.Msg.Data === 'Party in the Rec Center'))
+	assert.ok((await (await me.call('GET', '/svc/api/api/messages/v2/get')).json()).some((m) => m.Type === 100 && m.FromPlayerId === 1 && m.Data === 'Party in the Rec Center'))
 	// without keep, it's shown and not kept
 	me.notes.length = 0
 	await panel('POST', '/broadcast', { message: 'just a heads up', keep: false })

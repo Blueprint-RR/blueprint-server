@@ -6,7 +6,7 @@
 //     change off a changing roomInstanceId and hangs otherwise
 //   - an empty `location` (the scene id) makes the client reject the session
 import { Router } from 'express'
-import { getAccount, steamIdsOf } from '../accounts.js'
+import { COACH_ID, getAccount, steamIdsOf } from '../accounts.js'
 import { GAME_VERSION, config } from '../config.js'
 import { db, now } from '../db.js'
 import { signClaims, verify } from '../jwt.js'
@@ -181,6 +181,7 @@ export function sendToDorm(accountId) {
 }
 
 export function pushPresence(accountId) {
+	if (accountId === COACH_ID) return // Coach always looks offline to everyone else
 	const presence = presenceOf(accountId)
 	const friends = friendIds(accountId)
 	if (friends.length === 0) return
@@ -247,7 +248,7 @@ match.post('/player/heartbeat', requireAccount, (req, res) => {
 // Several players' presence at once.
 const batchPlayers = (req, res) => {
 	const ids = idList(req.query.id ?? req.body?.id)
-	res.json(ids.map((id) => playerPayload(id, presenceOf(id))))
+	res.json(ids.map((id) => playerPayload(id, id === COACH_ID && id !== req.accountId ? null : presenceOf(id))))
 }
 match.get('/player', batchPlayers)
 match.post('/player', batchPlayers)

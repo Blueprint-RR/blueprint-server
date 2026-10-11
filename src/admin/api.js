@@ -510,7 +510,7 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 	// Per-player flags kept in the account data: Rec Room Plus, influencer (video partner), junior, and a
 	// subscriber count to show instead of the real one (null goes back to the real count).
 	const flags = {}
-	for (const [key, label] of [['hasPlus', 'Rec Room Plus'], ['isInfluencer', 'influencer'], ['isJunior', 'junior'], ['makerPenEverywhere', 'Maker Pen everywhere']]) {
+	for (const [key, label] of [['hasPlus', 'Rec Room Plus'], ['isInfluencer', 'influencer'], ['isJunior', 'junior'], ['makerPenEverywhere', 'Maker Pen everywhere'], ['hideAvatar', 'avatar hidden']]) {
 		if (typeof body[key] === 'boolean' && body[key] !== (accountData(account)[key] === true)) {
 			if (builtIn && key === 'isJunior') return fail(res, 400, "The built-in account can't be a junior.")
 			flags[key] = body[key]
@@ -799,7 +799,7 @@ adminApi.post('/players/:id/message', need('players'), (req, res) => {
 	if (!account || account.id === COACH_ID) return fail(res, 404, 'No such player.')
 	const text = String(req.body?.message ?? '').trim()
 	if (!text || text.length > 500) return fail(res, 400, 'A message is 1 to 500 characters.')
-	sendMessage(COACH_ID, account.id, 30, text)
+	sendMessage(COACH_ID, account.id, 100, text) // a Coach message, not a text message
 	audit('admin', 'messaged ' + account.username + ': ' + text, { actor: req.login.username, accountId: account.id })
 	res.json({ ok: true })
 })

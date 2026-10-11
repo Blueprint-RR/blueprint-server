@@ -2,7 +2,8 @@
 // game reads while logging in. Routes, shapes and the default catalogs in ../../static come from
 // RecFlare's econ worker (MIT, djdevin).
 import { Router } from 'express'
-import { getAccount } from '../accounts.js'
+import { accountData, getAccount } from '../accounts.js'
+import { accountIdFromRequest } from '../jwt.js'
 import { staticJson } from '../config.js'
 import { db, getBlob, setBlob } from '../db.js'
 import { requireAccount } from './common.js'
@@ -13,6 +14,7 @@ const defaultAvatarItems = staticJson('default-avatar-items.json')
 const defaultBaseAvatarItems = staticJson('default-base-avatar-items.json')
 const defaultAvatar = staticJson('default-avatar.json')
 const myProgress = staticJson('my-progress.json')
+const startingAvatar = staticJson('starting-avatar.json')
 const starting = staticJson('starting-avatar.json')
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)]
@@ -73,7 +75,9 @@ econ.post('/api/avatar/v2/set', requireAccount, (req, res) => {
 econ.get('/api/avatar/v2/:id', (req, res, next) => {
 	const id = Number(req.params.id)
 	if (!Number.isSafeInteger(id)) return next()
-	const avatar = avatarOf(id)
+	// a player whose avatar is hidden (panel switch) shows everyone else the starting avatar
+	const hidden = accountData(getAccount(id) ?? {}).hideAvatar === true && accountIdFromRequest(req) !== id
+	const avatar = hidden ? startingAvatar : avatarOf(id)
 	res.json({
 		OutfitSelections: avatar.OutfitSelections,
 		FaceFeatures: avatar.FaceFeatures,
