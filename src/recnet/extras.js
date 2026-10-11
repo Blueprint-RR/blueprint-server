@@ -5,6 +5,7 @@ import { Router } from 'express'
 import { accountData, getAccount } from '../accounts.js'
 import { staticJson } from '../config.js'
 import { boardForGame } from '../board.js'
+import { currentWeek, recordProgress } from '../challenges.js'
 import { fileChatReport, fileReport } from '../cases.js'
 import { censorSlurs, hasSlur } from '../slurs.js'
 import { presenceOf } from '../presence.js'
@@ -15,7 +16,6 @@ import { field, idList, optionalAccount, requireAccount } from './common.js'
 export const apiExtras = Router()
 export const econExtras = Router()
 
-const weeklyChallenge = staticJson('weekly-challenge.json')
 const adCarousel = staticJson('ad-carousel-items.json')
 
 // ---- levels and reputation: see progression.js ----
@@ -142,8 +142,18 @@ apiExtras.all('/api/PlayerReporting/v1/deviceId', (_req, res) => res.status(200)
 // ---- econ: money and the store ----
 
 econExtras.get('/api/storefronts/v1/adcarouselitems', (_req, res) => res.json(adCarousel))
-econExtras.get('/api/challenge/v2/getCurrent', (_req, res) => res.json({ ...weeklyChallenge, ServerTime: new Date().toISOString() }))
-econExtras.post('/api/challenge/v2/updateProgress', (_req, res) => res.json({ success: true, error: '' }))
+// The weekly challenge (src/challenges.js): this week's five, with the caller's progress stamped in.
+econExtras.get('/api/challenge/v2/getCurrent', optionalAccount, (req, res) => res.json(currentWeek(req.accountId ?? null)))
+// The client reports a challenge's rule tree with its running counts, and whether it's done. The reply
+// echoes what's now stored (completion sticks for the week).
+econExtras.post('/api/challenge/v2/updateProgress', requireAccount, (req, res) => {
+	const challengeMapId = Number(field(req, 'ChallengeMapId')) || 0
+	const challengeId = Number(field(req, 'ChallengeId')) || 0
+	const config = typeof req.body?.Config === 'string' ? req.body.Config : null
+	const complete = /^true$/i.test(field(req, 'Complete'))
+	const stored = recordProgress(req.accountId, { challengeMapId, challengeId, complete, config })
+	res.json({ ChallengeMapId: challengeMapId, ChallengeId: challengeId, Config: stored.config ?? '', Complete: stored.complete })
+})
 econExtras.get('/api/gamerewards/v1/pending', (_req, res) => res.json([]))
 econExtras.get('/api/CampusCard/v1/SignUpBonus', (_req, res) => res.json({ RRPlusSignUpBonusId: 3, MinFreeItemsPrice: 6000, MaxFreeItemsPrice: 10000 }))
 // Rec Room Plus (the client's CampusCard): set per player in the panel (hasPlus), read live, so it shows

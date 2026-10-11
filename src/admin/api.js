@@ -35,6 +35,7 @@ import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
 import { boardSettings, dropBoardMedia, importYouTube, saveBoard, storeBoardMedia } from '../board.js'
 import { playerStats } from './stats.js'
+import { challengeOverview, saveChallengeSettings } from '../challenges.js'
 import { AREAS, MAX_PLAYERS, MAX_SECONDS, startStress, stopStress, stressStatus } from '../stress.js'
 import { stressAccounts } from '../stressids.js'
 import { addXp, cheerCategoryOf, cheerCounts, giveCheer, setCheerCounts } from '../recnet/progression.js'
@@ -1024,6 +1025,21 @@ adminApi.delete('/testing/players/:id', need('players'), (req, res) => {
 	res.json({ ok: true })
 })
 
+
+// ---- the weekly challenge ----
+
+adminApi.get('/challenge', need('server'), (_req, res) => res.json(challengeOverview()))
+adminApi.put('/challenge', need('server'), (req, res) => {
+	const body = req.body ?? {}
+	const result = saveChallengeSettings({
+		reward: body.reward === null ? null : body.reward ? { kind: String(body.reward.kind), key: String(body.reward.key) } : undefined,
+		required: body.required,
+	})
+	if (result.error) return fail(res, 400, result.error)
+	const view = challengeOverview()
+	audit('admin', 'set the weekly challenge reward to ' + (view.reward?.random ? 'a random skin each week' : view.reward?.name) + ' (' + view.required + ' of 5 challenges)', { actor: req.login.username })
+	res.json(view)
+})
 
 // ---- cases: reports from the game ----
 

@@ -675,6 +675,27 @@ const MIGRATIONS = [
 		PRIMARY KEY (sub_room_id, permission, role)
 	);
 	`,
+	`
+	-- Weekly challenges (RecFlare's challenge_status and challenge_gift): each player's progress on a
+	-- challenge (the client's rule tree with its running counts, and whether it's done), and the week's
+	-- reward, handed out once.
+	CREATE TABLE challenge_status (
+		account_id       INTEGER NOT NULL,
+		challenge_id     INTEGER NOT NULL,
+		challenge_map_id INTEGER NOT NULL,
+		complete         INTEGER NOT NULL DEFAULT 0,
+		config           TEXT,
+		updated_at       TEXT NOT NULL,
+		PRIMARY KEY (account_id, challenge_id)
+	);
+	CREATE TABLE challenge_gift (
+		account_id       INTEGER NOT NULL,
+		challenge_map_id INTEGER NOT NULL,
+		gift_id          INTEGER,
+		granted_at       TEXT NOT NULL,
+		PRIMARY KEY (account_id, challenge_map_id)
+	);
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
@@ -740,6 +761,9 @@ const DEFAULTS = {
 	maintenanceActive: false,
 	// The dorm's community board, as the panel's Board page sets it (null: the built-in one).
 	communityBoard: null,
+	// The weekly challenge, as the panel's Weekly challenge page sets it: the reward (null: a random
+	// equipment skin each week) and how many of the week's challenges earn it.
+	weeklyChallenge: { reward: null, required: 3 },
 }
 
 export function getSetting(key) {

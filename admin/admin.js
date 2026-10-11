@@ -267,6 +267,7 @@ const pages = {
   audit: { title: "Audit log", render: auditPage, needs: "audit" },
   cases: { title: "Cases", render: casesPage, needs: "cases", count: () => state.openCases || null },
   board: { title: "Board", render: boardPage, needs: "server" },
+  challenge: { title: "Weekly challenge", render: challengePage, needs: "server" },
   server: { title: "Server", render: serverPage, needs: "server", count: () => state.server.unanswered.length || null },
   testing: { title: "Testing", render: testingPage, needs: "players" },
   stress: { title: "Stress test", render: stressPage, needs: "server" },
@@ -310,6 +311,9 @@ async function loadRoute() {
   }
   if (key === "board" && can("server")) {
     try { ui.board = await call("GET", "/board"); } catch (err) { toast(err.message); }
+  }
+  if (key === "challenge" && can("server")) {
+    try { ui.challenge = await call("GET", "/challenge"); } catch (err) { toast(err.message); }
   }
   const id = currentPlayerId();
   if (id === null) { ui.player = null; ui.stats = null; return; }
@@ -805,15 +809,11 @@ function playerPage(p) {
             <p>${p.banReason ? "Reason: " + esc(p.banReason) + ". " : ""}They're told this when the game refuses them. ${p.bannedUntil ? "The ban lifts by itself when it runs out." : ""}</p></div>
           <button class="btn btn-quiet" type="button" data-action="player-unban" data-id="${p.account}">Unban</button>
         </div>` : `
-        <form class="setting" data-form="player-ban" data-id="${p.account}" novalidate>
+        <div class="setting">
           <div><strong>Ban</strong>
             <p>Refused at login for as long as you pick, and signed out of the game at once. The reason is what they see.</p></div>
-          <span class="setting-field ban-field">
-            <input class="input" name="reason" maxlength="300" autocomplete="off" placeholder="Reason (they'll see this)" aria-label="Ban reason">
-            <input class="input" name="length" autocomplete="off" spellcheck="false" placeholder="30s, 10m, 2h, 7d or permanent" aria-label="Ban length">
-            <button class="btn btn-danger" type="submit">Ban</button>
-          </span>
-        </form>`}
+          <button class="btn btn-danger" type="button" data-action="ban-open" data-id="${p.account}" data-name="${esc(p.displayName)}">Ban</button>
+        </div>`}
         <div class="setting">
           <div><strong>Sign out of the game</strong>
             <p>Ends their session right away. They can log straight back in if they're still allowed to.</p></div>
@@ -936,6 +936,52 @@ function casesPage() {
         <a class="chip" href="#/cases/closed" aria-pressed="${!open}">Closed</a>
       </div>
       ${rows || `<div class="panel"><div class="empty"><strong>${open ? "No open cases" : "No closed cases yet"}</strong>${open ? "Reports from the game show up here." : ""}</div></div>`}
+    </section>`;
+}
+
+// The weekly challenge: this week's five (picked by the server each week), and the reward for finishing them.
+function challengePage() {
+  const c = ui.challenge;
+  const head = `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Weekly challenge</h1>
+      <p class="lede">The challenges on the watch. Five new ones every Wednesday at 21:00 UTC, the same for everyone. Finish enough of them and the reward arrives as a gift box.</p>
+    </header>`;
+  if (!c) return head + '<section class="section"><p class="hint">Loading...</p></section>';
+  const r = c.reward;
+  const n = (v) => Number(v).toLocaleString();
+  return head + `
+    <section class="section">
+      <div class="section-head"><div><h2>This week</h2><p>${esc(when(c.week.startAt))} to ${esc(when(c.week.endAt))}. ${n(c.started)} ${c.started === 1 ? "player has" : "players have"} made progress; ${n(c.finished.length)} finished.</p></div></div>
+      <div class="panel"><ol class="challenge-list">${c.week.challenges.map((ch) => `<li><strong>${esc(ch.description)}</strong><span class="hint">${esc(ch.tooltip)}</span></li>`).join("")}</ol></div>
+      ${c.finished.length ? `<p class="hint finished-list">Finished: ${c.finished.map((f) => `<a class="person-link" href="#/players/${f.id}">${esc(f.displayName ?? "#" + f.id)}</a>`).join(", ")}</p>` : ""}
+    </section>
+    <section class="section">
+      <div class="section-head"><div><h2>Reward</h2>
+        <p>Right now: <strong>${r ? esc(r.name) : "nothing"}</strong>${r?.random ? " (a random skin, a different one each week)" : r ? (r.kind === "avatar" ? " (clothing)" : " (equipment skin)") : ""}. Anyone who already owns it gets a 4-star box instead.</p></div></div>
+      <fieldset class="panel edit">
+        <legend>Change it</legend>
+        <div class="pair">
+          <div class="field"><label for="c-kind">What</label>
+            <select class="select" id="c-kind" data-gift="kind">
+              <option value="avatar" ${r && !r.random && r.kind === "avatar" ? "selected" : ""}>Clothing and accessories</option>
+              <option value="equipment" ${r && (r.random || r.kind === "equipment") ? "selected" : ""}>Equipment skins</option>
+            </select></div>
+          <div class="field combo" data-gift="pick-field"><label for="c-search">Item</label>
+            <input class="input" id="c-search" data-gift="search" placeholder="Start typing a name" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="c-list">
+            <input type="hidden" data-gift="item">
+            <ul class="combo-list" id="c-list" data-gift="list" role="listbox" hidden></ul></div>
+        </div>
+        <div class="field"><label for="c-required">Challenges to finish for it (of 5)</label>
+          <input class="input input-short" id="c-required" data-challenge="required" type="number" min="1" max="5" step="1" value="${c.required}"></div>
+        <div class="edit-actions">
+          <button class="btn btn-primary" type="button" data-action="challenge-save">Save</button>
+          ${r && !r.random ? '<button class="btn btn-quiet" type="button" data-action="challenge-random">Go back to a random skin each week</button>' : ""}
+        </div>
+        <p class="hint">A change shows on the watch the next time a player opens it. Anyone who already got this week's reward keeps what they got.</p>
+      </fieldset>
     </section>`;
 }
 
@@ -1397,6 +1443,63 @@ function showPlayerError(form) {
 }
 
 // A ban or unban from the player page, then the page again with the new state.
+// The ban popup, from the Players list or a player's page: a reason they'll see and how long it lasts.
+// It lives outside the page, so a redraw underneath doesn't close it.
+const BAN_LENGTHS = [["1h", "1 hour"], ["1d", "1 day"], ["7d", "7 days"], ["30d", "30 days"], ["permanent", "Permanent"]];
+function openBanDialog(id, name) {
+  document.querySelector(".ban-dialog")?.remove();
+  const dialog = document.createElement("dialog");
+  dialog.className = "ban-dialog";
+  dialog.innerHTML = `
+    <form method="dialog" novalidate>
+      <h2>Ban ${esc(name)}</h2>
+      <p class="hint">They're refused at login until it runs out, and signed out of the game right now.</p>
+      <div class="field"><label for="ban-reason">Reason</label>
+        <input class="input" id="ban-reason" name="reason" maxlength="300" autocomplete="off" placeholder="What they'll see when the game refuses them"></div>
+      <div class="field"><label for="ban-length">How long</label>
+        <input class="input" id="ban-length" name="length" autocomplete="off" spellcheck="false" placeholder="30m, 2h, 7d, 1w, or permanent">
+        <span class="ban-chips">${BAN_LENGTHS.map(([v, l]) => `<button class="chip" type="button" data-length="${v}">${l}</button>`).join("")}</span></div>
+      <p class="form-msg" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" type="button" value="cancel" data-close>Cancel</button>
+        <button class="btn btn-ban" type="submit">Ban</button>
+      </div>
+    </form>`;
+  document.body.append(dialog);
+  const form = dialog.querySelector("form"), msg = dialog.querySelector(".form-msg");
+  dialog.addEventListener("close", () => dialog.remove());
+  dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+  // a click on the dimmed backdrop (outside the box) closes it too
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  for (const chip of dialog.querySelectorAll("[data-length]")) {
+    chip.addEventListener("click", () => {
+      form.length.value = chip.dataset.length;
+      msg.textContent = "";
+      for (const c of dialog.querySelectorAll("[data-length]")) c.classList.toggle("is-on", c === chip);
+    });
+  }
+  form.length.addEventListener("input", () => { msg.textContent = ""; for (const c of dialog.querySelectorAll("[data-length]")) c.classList.toggle("is-on", c.dataset.length === form.length.value.trim()); });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const length = form.length.value.trim();
+    if (!length) { msg.textContent = "Type how long the ban lasts, like 30m, 2h or 7d, or pick one."; return form.length.focus(); }
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true; msg.textContent = "";
+    try {
+      await call("POST", "/players/" + id + "/ban", { reason: form.reason.value.trim(), length });
+      dialog.close();
+      ui.player = null;
+      await refresh(); await loadRoute(); render();
+      toast(`Banned ${name}. They've been signed out of the game.`);
+    } catch (err) {
+      msg.textContent = err.message;
+      submit.disabled = false;
+    }
+  });
+  dialog.showModal();
+  form.reason.focus();
+}
+
 function reloadPlayerAfter(request, done) {
   ui.busy = true;
   return request
@@ -1743,11 +1846,6 @@ document.addEventListener("submit", (event) => {
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
-  if (kind === "player-ban") {
-    const id = form.dataset.id;
-    if (!form.length.value.trim()) return toast("Type how long the ban lasts, like 30m, 2h, 7d, or permanent.");
-    return reloadPlayerAfter(call("POST", "/players/" + id + "/ban", { reason: form.reason.value.trim(), length: form.length.value }), "Banned. They've been signed out of the game.");
-  }
   if (kind === "case") {
     const payload = { action: form.todo.value, reason: form.reason.value.trim(), notes: form.notes.value, length: form.length.value, closeOthers: form.closeOthers.checked };
     if (payload.action === "ban" && !payload.length.trim()) return toast("Type how long the ban lasts, like 30m, 2h, 7d, or permanent.");
@@ -1872,10 +1970,10 @@ document.addEventListener("click", (event) => {
   }
   if (action === "ban") {
     const player = state.players.find((p) => String(p.account) === id);
-    return act(() => call("PATCH", "/players/" + id, { banned: !player.banned }), {
-      done: player.banned ? `Unbanned ${player.name}` : `Banned ${player.name}. They can't log in any more.`,
-    });
+    if (!player.banned) return openBanDialog(id, player.name);
+    return act(() => call("DELETE", "/players/" + id + "/ban"), { done: `Unbanned ${player.name}` });
   }
+  if (action === "ban-open") return openBanDialog(id, el.dataset.name);
   if (action === "room-filter") { ui.roomFilter = id; return render(`[data-action="room-filter"][data-id="${id}"]`); }
   if (action === "room-restore" || action === "room-clear") {
     const sub = el.dataset.sub;
@@ -1947,6 +2045,18 @@ document.addEventListener("click", (event) => {
   if (action === "player-flag") return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
   if (action === "player-devlocker-toggle") {   // part of the form: saved with everything else
     return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
+  }
+  if (action === "challenge-save" || action === "challenge-random") {
+    const box = el.closest("fieldset");
+    const body = { required: Number(box.querySelector('[data-challenge="required"]').value) };
+    if (action === "challenge-random") body.reward = null;
+    else {
+      const key = box.querySelector('[data-gift="item"]').value;
+      if (key) body.reward = { kind: box.querySelector('[data-gift="kind"]').value, key };
+      else if (box.querySelector('[data-gift="search"]').value.trim()) return toast("Pick the item from the list as you type.");
+    }
+    return act(async () => { ui.challenge = await call("PUT", "/challenge", body); },
+      { done: () => action === "challenge-random" ? "The reward is a random skin each week again" : "Saved. The reward is " + (ui.challenge.reward?.name ?? "set") });
   }
   if (action === "gift-pick") {
     const box = el.closest("fieldset");
