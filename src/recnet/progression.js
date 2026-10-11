@@ -197,7 +197,9 @@ export const cheerCategoryOf = (value) => {
 progression.post('/api/PlayerCheer/v1/SetSelectedCheer', requireAccount, (req, res) => {
 	const category = cheerCategory(req)
 	if (category === null) say('cheer', `SetSelectedCheer sent no category we know: ${JSON.stringify(req.body)} ${req.originalUrl}`)
-	if (category === null || !(category === NO_CHEER || category in CHEER_COLUMN)) return cheerResult(res, 'CheerCategory is not a cheer category')
+	// Any badge the game offers is stored as it's sent: beyond the five cheers there are badges like the
+	// developer's Rec Room logo, which the game shows to whoever it decides may have them.
+	if (category === null || category < NO_CHEER || category > 100_000) return cheerResult(res, 'CheerCategory is not a cheer category')
 	const selected = category === NO_CHEER ? 0 : category
 	say('cheer', `account ${req.accountId} pinned cheer ${category} (sent ${JSON.stringify(field(req, 'CheerCategory'))})`)
 	db.prepare('INSERT INTO reputation (account_id, selected_cheer) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET selected_cheer = excluded.selected_cheer')

@@ -3,6 +3,8 @@
 // its subrooms inside it. Subroom ids come from one global sequence, never per room.
 import { db, now, transaction } from './db.js'
 import { staticJson } from './config.js'
+import { stressAccounts } from './stressids.js'
+import { hasSlur } from './slurs.js'
 
 export const ACCESSIBILITY = { Private: 0, Public: 1, Unlisted: 2 }
 export const ROLE = { None: 0, Host: 10, Moderator: 20, CoOwner: 30, Creator: 255 }
@@ -90,7 +92,8 @@ export function searchRooms(query) {
 export const roomsCreatedBy = (accountId) => db.prepare('SELECT * FROM rooms WHERE creator_id = ? ORDER BY id').all(accountId).map(hydrate)
 
 export function recordVisit(roomId, accountId) {
-	db.prepare('UPDATE rooms SET visits = visits + 1 WHERE id = ?').run(roomId)
+	// a stress test's made-up players don't count towards a room's visits
+	if (!stressAccounts.has(accountId)) db.prepare('UPDATE rooms SET visits = visits + 1 WHERE id = ?').run(roomId)
 	if (accountId) {
 		db.prepare(
 			'INSERT INTO room_interactions (account_id, room_id, last_visited_at) VALUES (?, ?, ?) ' +
@@ -320,6 +323,7 @@ const DEFAULT_SUBROOM_SCENE = '76d98498-60a1-430c-ab76-b54a29b7a163'
 export function roomNameRejection(value, label) {
 	if (value.length > MAX_ROOM_NAME_LENGTH) return `Your ${label} can be at most ${MAX_ROOM_NAME_LENGTH} characters.`
 	if (!/^[A-Za-z0-9_]+$/.test(value)) return `Your ${label} can only contain letters, numbers and underscores.`
+	if (hasSlur(value) || hasSlur(value.replace(/_/g, ' '))) return `That ${label} isn't allowed.`
 	return null
 }
 

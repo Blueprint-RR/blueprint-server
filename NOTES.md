@@ -83,6 +83,19 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   Board videos: no request for the video ever reached the server. Patch now hooks VideoPlayer.url
   (src/Video.cs in blueprint-patch): logs "[Video] <url>", sends rec.net and https-to-us over plain http.
   Test harness picks a free port (random ports collided now and then).
+- Cheer badge, take 2: the picker offers badges past the five cheers (the developer's Rec Room logo); the
+  server refused any category it didn't know without a log line. Any integer from -1 up is now stored.
+- Maker Pen everywhere is a panel switch (makerPenEverywhere), no longer part of the Developer role.
+- Password login: username in any case, with or without @.
+- Chat filter (src/slurs.js): swearing and any Unicode pass; slurs are masked through leetspeak, symbols,
+  spacing, repeats, invisible characters, look-alike letters and letter emoji. Long slurs anywhere in a word,
+  short ones only whole. Used by sanitize/v1, isPure, Messages-app chat, bios, room descriptions; names and
+  room names with one are refused. Word-list check: 149 of 370k English words flagged, nearly all obscure.
+- data/config.json is written with blank Photon ids on first run; the log says what's missing.
+- Stress tests (src/stress.js, panel page "Stress test"): a swarm of Stress_N players over loopback, every
+  area, per-action latency/errors, req/s, memory, event-loop delay, hub sockets; cleans up after itself.
+  Stress players don't count towards room visits and aren't logged (x-blueprint-stress, loopback only).
+- Alpaca Shirt removed from the default unlocked items (the starting outfit uses the plain crew neck).
 - Batch 1 (2026-10-10): src/recnet/moderation.js (instantKick, roomModKick, voteToKick, playerwarnings, verifyRole),
   match invites + /matchmake/invite/:id, emoji whitelist, charades, gifts/generate, friendOnlineStatus, voice config,
   commerce / platformnotifications / moderation services. Tests: test/moderation.test.js. 159 -> 134 missing.

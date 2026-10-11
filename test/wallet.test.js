@@ -123,3 +123,9 @@ test('the panel sends gift boxes and switches devlocker on and off', async () =>
 	assert.equal(await count(), normal)
 	assert.ok((await get(a, '/svc/econ/api/consumables/v2/getUnlocked')).length < 10)
 })
+
+test("the Alpaca Shirt isn't one of the items everyone has", async () => {
+	const defaults = await get(a, '/svc/econ/api/avatar/v1/defaultunlocked')
+	assert.ok(defaults.length > 200)
+	assert.ok(!defaults.some((i) => i.FriendlyName === 'Alpaca Shirt'))
+})

@@ -33,6 +33,8 @@ import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
 import { boardSettings, dropBoardMedia, importYouTube, saveBoard, storeBoardMedia } from '../board.js'
 import { playerStats } from './stats.js'
+import { AREAS, MAX_PLAYERS, MAX_SECONDS, startStress, stopStress, stressStatus } from '../stress.js'
+import { stressAccounts } from '../stressids.js'
 import { addXp, cheerCategoryOf, cheerCounts, giveCheer, setCheerCounts } from '../recnet/progression.js'
 import { banLength, parseDuration } from '../duration.js'
 import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
@@ -227,7 +229,7 @@ function whitelistRows() {
 }
 
 function playerRows() {
-	return listAccounts().map((account) => {
+	return listAccounts().filter((account) => !stressAccounts.has(account.id)).map((account) => {
 		const presence = presenceOf(account.id)
 		return {
 			account: account.id,
@@ -422,6 +424,7 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		hasPlus: accountData(account).hasPlus === true,
 		isInfluencer: accountData(account).isInfluencer === true,
 		isJunior: accountData(account).isJunior === true,
+		makerPenEverywhere: accountData(account).makerPenEverywhere === true,
 		subscribers: { ...subscriberCounts(account.id), fake: Number.isSafeInteger(accountData(account).fakeSubscribers) ? accountData(account).fakeSubscribers : null },
 		ips: ipsOf(account.id),
 		cheers: cheerCounts(account.id),
@@ -503,7 +506,7 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 	// Per-player flags kept in the account data: Rec Room Plus, influencer (video partner), junior, and a
 	// subscriber count to show instead of the real one (null goes back to the real count).
 	const flags = {}
-	for (const [key, label] of [['hasPlus', 'Rec Room Plus'], ['isInfluencer', 'influencer'], ['isJunior', 'junior']]) {
+	for (const [key, label] of [['hasPlus', 'Rec Room Plus'], ['isInfluencer', 'influencer'], ['isJunior', 'junior'], ['makerPenEverywhere', 'Maker Pen everywhere']]) {
 		if (typeof body[key] === 'boolean' && body[key] !== (accountData(account)[key] === true)) {
 			if (builtIn && key === 'isJunior') return fail(res, 400, "The built-in account can't be a junior.")
 			flags[key] = body[key]
@@ -1126,6 +1129,24 @@ adminApi.delete('/ipbans/:ip', need('players'), (req, res) => {
 	audit('admin', 'lifted the ban on IP address ' + req.params.ip, { actor: req.login.username })
 	res.json({ ok: true })
 })
+
+// ---- stress tests ----
+
+adminApi.get('/stress', need('server'), (_req, res) => res.json({
+	areas: Object.entries(AREAS).map(([key, a]) => ({ key, label: a.label, actions: Object.keys(a.actions) })),
+	limits: { players: MAX_PLAYERS, seconds: MAX_SECONDS },
+	run: stressStatus(),
+}))
+
+// { players, seconds, areas, keep }: starts a run in the background; poll GET /stress for its progress.
+adminApi.post('/stress', need('server'), (req, res) => {
+	const run = startStress(req.body ?? {}, req.login.username)
+	if (run.error) return fail(res, 409, run.error)
+	audit('admin', `started a stress test: ${run.settings.players} players for ${run.settings.seconds}s`, { actor: req.login.username })
+	res.json(run)
+})
+
+adminApi.delete('/stress', need('server'), (_req, res) => res.json({ stopping: stopStress() }))
 
 // Must stay last.
 adminApi.use((_req, res) => fail(res, 404, 'No such panel route.'))

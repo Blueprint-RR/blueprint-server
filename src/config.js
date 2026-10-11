@@ -21,7 +21,26 @@ function readJson(path) {
 	}
 }
 
-const file = readJson(join(DATA_DIR, 'config.json'))
+export const CONFIG_PATH = join(DATA_DIR, 'config.json')
+
+// No config yet (a fresh install): write one with every setting in it and the Photon app ids blank,
+// so there's a file to fill in. The startup log says what's still missing.
+export let configCreated = false
+if (!existsSync(CONFIG_PATH)) {
+	const template = {
+		port: 2306,
+		bind: '0.0.0.0',
+		publicUrl: '',
+		photonRealtimeAppId: '',
+		photonVoiceAppId: '',
+		photonChatAppId: '',
+		photonRegion: 'us',
+	}
+	writeFileSync(CONFIG_PATH, JSON.stringify(template, null, 2) + '\n', { mode: 0o600 })
+	configCreated = true
+}
+
+const file = readJson(CONFIG_PATH)
 const pick = (envName, key, fallback) => process.env[envName] ?? file[key] ?? fallback
 
 export const config = {
@@ -49,7 +68,7 @@ export const config = {
  * changed; the rest of the file is kept as it was.
  */
 export function savePhoton({ realtimeAppId, voiceAppId, chatAppId, region }) {
-	const path = join(DATA_DIR, 'config.json')
+	const path = CONFIG_PATH
 	const current = readJson(path)
 	if (realtimeAppId !== undefined) { current.photonRealtimeAppId = realtimeAppId; config.photon.realtimeAppId = realtimeAppId }
 	if (voiceAppId !== undefined) { current.photonVoiceAppId = voiceAppId; config.photon.voiceAppId = voiceAppId }

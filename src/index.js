@@ -9,7 +9,7 @@ import net from 'node:net'
 import { join } from 'node:path'
 import express from 'express'
 import { adminApi } from './admin/api.js'
-import { ROOT, config, GAME_VERSION } from './config.js'
+import { CONFIG_PATH, ROOT, config, configCreated, GAME_VERSION } from './config.js'
 import './db.js'
 import { accountIdFromRequest } from './jwt.js'
 import { recordRequest, say } from './log.js'
@@ -53,6 +53,8 @@ app.use((req, res, next) => {
 	const started = Date.now()
 	res.on('finish', () => {
 		if (req.originalUrl.startsWith('/admin')) return
+		// a stress test's own requests (loopback, marked) would bury the log
+		if (req.headers['x-blueprint-stress'] === '1' && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return
 		const stub = res.locals.unanswered === true
 		recordRequest({ method: req.method, path: req.originalUrl, status: res.statusCode, ms: Date.now() - started, stub, account: req.accountId })
 		say(stub ? 'STUB' : String(res.statusCode), req.method + ' ' + req.originalUrl)
@@ -148,5 +150,16 @@ listener.listen(config.port, config.bind, () => {
 	say('ready', 'Blueprint server for build ' + GAME_VERSION + ' on port ' + config.port)
 	say('ready', 'game address:  https://localhost:' + config.port + (config.publicUrl ? '   (friends: ' + config.publicUrl + ')' : ''))
 	say('ready', 'admin panel:   http://localhost:' + config.port + '/admin/')
-	if (!config.photon.realtimeAppId) say('ready', 'no Photon app ids set yet (data/config.json): rooms will not load (Photon refuses an empty app id)')
+	if (configCreated) say('config', 'made a new config file: ' + CONFIG_PATH)
+	const missing = [
+		!config.photon.realtimeAppId && 'photonRealtimeAppId (a Photon PUN app: rooms)',
+		!config.photon.voiceAppId && 'photonVoiceAppId (a Photon Voice app: voice chat)',
+	].filter(Boolean)
+	if (missing.length) {
+		say('config', 'Photon isn\'t configured yet, so rooms won\'t load. Missing:')
+		for (const m of missing) say('config', '  - ' + m)
+		say('config', 'Set them on the admin panel\'s Server page, or fill them in in ' + CONFIG_PATH + ' and restart.')
+		say('config', 'Free app ids: https://dashboard.photonengine.com (make a PUN app and a Voice app).')
+	} else if (!config.photon.chatAppId) say('config', 'photonChatAppId is empty: optional, the game runs without Photon Chat')
+
 })

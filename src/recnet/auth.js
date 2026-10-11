@@ -148,7 +148,8 @@ auth.post('/connect/token', (req, res) => {
 
 	// Logging in with a username (or account id) and password instead of by Steam account.
 	if (grant !== 'cached_login' && grant !== 'create_account') {
-		const username = field(req, 'username').trim()
+		// any case, and with or without the @ the game shows usernames with
+		const username = field(req, 'username').trim().replace(/^@/, '')
 		const postedId = Number(field(req, 'account_id'))
 		const account = username ? getAccountByUsername(username) : Number.isSafeInteger(postedId) ? getAccount(postedId) : null
 		// one answer for "no such account", "no password set" and "wrong password", so none of them can be probed

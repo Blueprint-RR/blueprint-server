@@ -269,6 +269,7 @@ const pages = {
   board: { title: "Board", render: boardPage, needs: "server" },
   server: { title: "Server", render: serverPage, needs: "server", count: () => state.server.unanswered.length || null },
   testing: { title: "Testing", render: testingPage, needs: "players" },
+  stress: { title: "Stress test", render: stressPage, needs: "server" },
   logins: { title: "Panel logins", render: loginsPage, count: () => state.logins.length },
 };
 const allowed = (key) => !pages[key].needs || can(pages[key].needs);
@@ -302,6 +303,10 @@ async function loadRoute() {
   if (key === "cases" && can("cases")) {
     ui.caseStatus = sub === "closed" ? "closed" : "open";
     try { ui.cases = (await call("GET", "/cases?status=" + ui.caseStatus)).cases; } catch (err) { toast(err.message); }
+  }
+  if (key === "stress" && can("server")) {
+    try { ui.stress = await call("GET", "/stress"); } catch (err) { toast(err.message); }
+    watchStress();
   }
   if (key === "board" && can("server")) {
     try { ui.board = await call("GET", "/board"); } catch (err) { toast(err.message); }
@@ -833,6 +838,7 @@ const PLAYER_FLAGS = [
   ["hasPlus", "Rec Room Plus", "Their game reports a Rec Room Plus subscription. Shows once their game next checks (a room change or restart). Store discounts for Plus aren't in yet."],
   ["isInfluencer", "Influencer / video partner", "The influencer role in game, and listed among the store's influencers. Applies at their next login."],
   ["isJunior", "Junior account", "Plays as a junior: voice and room chat are off. Applies at their next login."],
+  ["makerPenEverywhere", "Maker Pen everywhere", "The Maker Pen in every room, theirs or not (saving still needs the room's creator or a co-owner). Applies when they next enter a room."],
 ];
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
@@ -1416,6 +1422,92 @@ const uploadBoardMedia = (body, type) =>
   fetch("api/board/media", { method: "POST", credentials: "same-origin", headers: { "content-type": type, "x-blueprint-panel": "1" }, body })
     .then(async (r) => { const data = await r.json().catch(() => null); if (!r.ok) throw new Error(data?.error || "The upload failed."); return data.name; });
 
+// ---- stress test ----
+
+const STRESS_DONE = ["done", "stopped", "failed"];
+let stressTimer = null;
+// While a run is going and the Stress page is open, its numbers are fetched once a second.
+function watchStress() {
+  clearTimeout(stressTimer);
+  const run = ui.stress?.run;
+  if (!run || STRESS_DONE.includes(run.phase)) return;
+  stressTimer = setTimeout(async () => {
+    if (currentPage() !== "stress") return;
+    try { ui.stress = await call("GET", "/stress"); } catch { return; }
+    if (currentPage() === "stress" && !document.activeElement?.closest?.("[data-form=stress]")) render();
+    watchStress();
+  }, 1000);
+}
+
+// A small line chart of one number over the run.
+function sparkline(points, key, label, unit) {
+  if (!points.length) return "";
+  const values = points.map((p) => p[key]);
+  const max = Math.max(1, ...values), w = 260, h = 48;
+  const path = values.map((v, i) => `${i ? "L" : "M"}${(i / Math.max(1, values.length - 1) * w).toFixed(1)},${(h - (v / max) * (h - 4) - 2).toFixed(1)}`).join(" ");
+  return `<figure class="spark"><figcaption>${label}: <strong>${values.at(-1)}${unit}</strong> <span class="hint">peak ${max}${unit}</span></figcaption>
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" aria-hidden="true"><path d="${path}" fill="none" stroke="currentColor" stroke-width="2"/></svg></figure>`;
+}
+
+function stressPage() {
+  const info = ui.stress;
+  if (!info) return `<header class="band">${markPattern}${bandArt}<h1>Stress test</h1></header>`;
+  const run = info.run, running = run && !STRESS_DONE.includes(run.phase);
+  const s = run?.settings;
+  const results = run ? `
+    <section class="section">
+      <div class="section-head"><div><h2>${running ? "Running" : run.phase === "done" ? "Last run" : run.phase === "stopped" ? "Last run (stopped early)" : "Last run failed"}</h2>
+        <p>${s.players} players for ${s.seconds}s, started by ${esc(run.by || "?")} ${ago(t(run.startedAt))}. ${run.phase === "setting up" ? "Making the players..." : run.phase === "cleaning up" ? "Cleaning up..." : ""}${run.error ? " Error: " + esc(run.error) : ""}</p></div>
+        ${running ? '<button class="btn btn-danger" type="button" data-action="stress-stop">Stop</button>' : ""}</div>
+      <dl class="facts stat-facts">
+        <div><dt>Time</dt><dd>${run.elapsedSeconds}s</dd></div>
+        <div><dt>Requests</dt><dd>${run.total.count.toLocaleString()}</dd></div>
+        <div><dt>Per second</dt><dd>${run.total.perSecond}</dd></div>
+        <div><dt>Server errors</dt><dd class="${run.total.errors ? "bad" : ""}">${run.total.errors}</dd></div>
+        <div><dt>Refused (4xx)</dt><dd>${run.total.refused}</dd></div>
+        <div><dt>Hub sockets</dt><dd>${run.hub.connected}/${run.hub.sockets}</dd></div>
+        <div><dt>Hub frames</dt><dd>${run.hub.frames.toLocaleString()}</dd></div>
+        ${run.eventLoopDelay ? `<div><dt>Event loop delay</dt><dd>${run.eventLoopDelay.p99Ms}ms p99</dd></div>` : ""}
+      </dl>
+      <div class="spark-row">
+        ${sparkline(run.timeline, "requests", "Requests/s", "")}
+        ${sparkline(run.timeline, "rssMB", "Memory", " MB")}
+        ${sparkline(run.timeline, "lagMs", "Event loop delay", " ms")}
+      </div>
+      ${run.cleanup ? `<p class="hint">${run.cleanup.kept ? `Kept the ${run.cleanup.players} stress players and what they made.` : `Cleaned up: ${run.cleanup.players} players, ${run.cleanup.rooms} rooms, ${run.cleanup.rows} rows, ${run.cleanup.files} files.${run.cleanup.problems?.length ? " Problems: " + esc(run.cleanup.problems.join("; ")) : ""}`}</p>` : ""}
+      <div class="panel"><table class="table">
+        <thead><tr><th>Action</th><th>Done</th><th>Per s</th><th>Refused</th><th>Errors</th><th>p50</th><th>p95</th><th>p99</th><th>Slowest</th></tr></thead>
+        <tbody>${run.actions.map((a) => `
+          <tr class="${a.errors ? "is-paused" : ""}">
+            <td><strong>${esc(a.name)}</strong><span class="secondary">${esc(info.areas.find((x) => x.key === a.area)?.label ?? a.area)}${a.errors && a.lastError ? " · " + esc(a.lastError) : ""}</span></td>
+            <td data-label="Done">${a.count}</td><td data-label="Per s">${a.perSecond}</td><td data-label="Refused">${a.refused}</td>
+            <td data-label="Errors">${a.errors}</td><td data-label="p50">${a.p50}ms</td><td data-label="p95">${a.p95}ms</td><td data-label="p99">${a.p99}ms</td><td data-label="Slowest">${a.max}ms</td>
+          </tr>`).join("") || '<tr><td colspan="9"><span class="secondary">Nothing yet.</span></td></tr>'}</tbody>
+      </table></div>
+    </section>` : "";
+  return `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Stress test</h1>
+      <p class="lede">A swarm of made-up players plays against the server through the same calls the game makes, all at once, as fast as it answers. You see how many calls each part handles, how slow it gets, and whether anything breaks. Everything the swarm makes is removed afterwards.</p>
+    </header>
+    <form class="section" data-form="stress" novalidate>
+      <div class="section-head"><div><h2>New run</h2><p>Real players keep playing during a run, but the server will be slower for them. Up to ${info.limits.players} players and ${info.limits.seconds} seconds.</p></div></div>
+      <div class="panel edit">
+        <div class="pair">
+          <div class="field"><label for="st-players">Players</label><input class="input" id="st-players" name="players" type="number" min="1" max="${info.limits.players}" value="${s?.players ?? 25}"></div>
+          <div class="field"><label for="st-seconds">Seconds</label><input class="input" id="st-seconds" name="seconds" type="number" min="5" max="${info.limits.seconds}" value="${s?.seconds ?? 30}"></div>
+        </div>
+        <div class="field"><label>What to test</label>
+          <span class="check-grid">${info.areas.map((a) => `<label class="check" title="${esc(a.actions.join(", "))}"><input type="checkbox" name="area" value="${a.key}" ${!s || s.areas.includes(a.key) ? "checked" : ""}> ${esc(a.label)}</label>`).join("")}</span></div>
+        <label class="check"><input type="checkbox" name="keep"> Keep the stress players and everything they made (to look at afterwards)</label>
+        <button class="btn btn-primary" type="submit" ${running ? "disabled" : ""}>Start the stress test</button>
+      </div>
+    </form>
+    ${results}`;
+}
+
 // The board form's typed-in values, kept in ui.board so an upload or a removal doesn't lose them.
 function readBoardForm(form) {
   if (!form || !ui.board) return;
@@ -1600,6 +1692,17 @@ document.addEventListener("submit", (event) => {
     if (!form.ip.value.trim()) return toast("Type an IP address first.");
     return reloadPlayerAfter(call("POST", "/ipbans", { ip: form.ip.value.trim(), reason: form.reason.value.trim() }), "Address banned");
   }
+  if (kind === "stress") {
+    const areas = [...form.querySelectorAll("[name=area]:checked")].map((c) => c.value);
+    if (!areas.length) return toast("Pick at least one thing to test.");
+    const players = Number(form.players.value), seconds = Number(form.seconds.value);
+    if (!confirm(`Start a stress test: ${players} players for ${seconds} seconds? The server will be slower while it runs.`)) return;
+    ui.busy = true;
+    return call("POST", "/stress", { players, seconds, areas, keep: form.keep.checked })
+      .then(async () => { ui.stress = await call("GET", "/stress"); render(); watchStress(); toast("Stress test started"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
   if (kind === "player-ban") {
     const id = form.dataset.id;
     if (!form.length.value.trim()) return toast("Type how long the ban lasts, like 30m, 2h, 7d, or permanent.");
@@ -1742,6 +1845,9 @@ document.addEventListener("click", (event) => {
       .then(async () => { ui.room = null; await loadRoute(); render(); toast(action === "room-restore" ? "That save is live now. It loads next time the room opens." : "Cleared. The room loads empty next time it opens."); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
+  }
+  if (action === "stress-stop") {
+    return call("DELETE", "/stress").then(() => toast("Stopping; it cleans up first")).catch((err) => toast(err.message));
   }
   if (action === "player-unban") return reloadPlayerAfter(call("DELETE", "/players/" + id + "/ban"), "Unbanned");
   if (action === "player-reset-password") {

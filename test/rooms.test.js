@@ -176,3 +176,14 @@ test("Coach's dorm is its own room, never the template every dorm is copied from
 	assert.ok(dorm.roomId >= 1000, 'a dorm of its own, not room 1')
 	assert.equal((await coach('GET', '/svc/rooms/rooms/1')).Name, 'DormRoom')
 })
+
+test('the Maker Pen in rooms that are not yours is a panel switch, not part of being a Developer', async () => {
+	const panel = await panelOwner()
+	await owner.call('POST', '/svc/match/goto/room/RecCenter') // owner is account 2: a Developer
+	const pen = async () => (await (await owner.call('GET', '/svc/rooms/photon_access_token')).json()).Permissions.find((r) => r.Permission === 'CAN_USE_MAKER_PEN' && r.Role === 0)?.Value
+	assert.equal(await pen(), 'False')
+	assert.equal((await panel('PATCH', `/players/${owner.id}`, { makerPenEverywhere: true })).status, 200)
+	assert.equal(await pen(), 'True')
+	await panel('PATCH', `/players/${owner.id}`, { makerPenEverywhere: false })
+	assert.equal(await pen(), 'False')
+})

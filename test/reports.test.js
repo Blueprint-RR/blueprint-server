@@ -160,6 +160,12 @@ test('the panel sets Plus, influencer, junior and a subscriber count, resets pas
 	assert.match(password, /^bp-\w{4}-\w{4}-\w{4}$/)
 	const byPassword = (pw) => fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'password', account_id: String(d.id), password: pw, ver: '20230616' })).then((r) => r.json())
 	assert.ok((await byPassword(password)).access_token)
+	// by username too, in any case, with or without the @
+	const byName = (name, pw) => fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'password', username: name, password: pw, ver: '20230616' })).then((r) => r.json())
+	const username = (await panel('GET', `/players/${d.id}`)).body.username
+	assert.ok((await byName(username.toUpperCase(), password)).access_token)
+	assert.ok((await byName('@' + username, password)).access_token)
+	assert.match((await byName(username, 'wrong')).error_description, /don't match/)
 	assert.ok(!(await byPassword('first password 1')).access_token)
 
 	// logins are recorded by address; banning it keeps everyone on it out

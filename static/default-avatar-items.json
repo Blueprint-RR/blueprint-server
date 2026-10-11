@@ -1905,14 +1905,6 @@
 	},
 	{
 		"AvatarItemType": 0,
-		"AvatarItemDesc": "d0a9262f-5504-46a7-bb10-7507503db58e,941c046e-4e95-49f8-a7d7-19071fcc3c94,0440f08f-ef1d-49d8-942b-523056e8bb45,703ff56b-560d-4ff4-8c63-d195e879a328",
-		"PlatformMask": -1,
-		"FriendlyName": "Alpaca Shirt",
-		"Tooltip": "",
-		"Rarity": -1
-	},
-	{
-		"AvatarItemType": 0,
 		"AvatarItemDesc": "d0a9262f-5504-46a7-bb10-7507503db58e,95e4cc30-cb68-473d-a395-feadf5b51512,0440f08f-ef1d-49d8-942b-523056e8bb45,0c496f32-0011-4c4d-9778-59446f70c032",
 		"PlatformMask": -1,
 		"FriendlyName": "Rec Room T-Shirt (Crew Neck, Orange)",

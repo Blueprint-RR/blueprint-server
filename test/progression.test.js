@@ -32,7 +32,9 @@ test('a game reward pays XP once an hour per activity, levels up and leaves a le
 
 test('the pinned cheer badge sticks and cheers count on the cheered profile', async () => {
 	const pin = (p, category) => p.call('POST', '/svc/api/api/PlayerCheer/v1/SetSelectedCheer', form({ CheerCategory: category }), FORM)
-	assert.equal((await (await pin(a, 7)).json()).Success, false)
+	assert.equal((await (await pin(a, 'banana')).json()).Success, false)
+	await pin(a, 50) // a badge past the five cheers, such as the developer's Rec Room logo
+	assert.equal((await get(a, `/svc/api/api/playerReputation/v1/${a.id}`)).SelectedCheer, 50)
 	await pin(a, 30)
 	assert.equal((await get(b, `/svc/api/api/playerReputation/v2/bulk?id=${a.id}`))[0].SelectedCheer, 30)
 	await pin(a, 'Creative') // by name works too

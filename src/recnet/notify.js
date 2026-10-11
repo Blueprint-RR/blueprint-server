@@ -13,6 +13,7 @@ import { Router } from 'express'
 import { WebSocketServer } from 'ws'
 import { accountIdFromRequest } from '../jwt.js'
 import { say } from '../log.js'
+import { stressAccounts } from '../stressids.js'
 
 export const notify = Router()
 
@@ -163,7 +164,7 @@ export function attachHub(server) {
 			ws.on('message', (data) => onMessage(entry, data))
 			ws.on('close', () => sockets.delete(entry))
 			ws.on('error', () => sockets.delete(entry))
-			say('hub', 'account ' + accountId + ' connected')
+			if (!stressAccounts.has(accountId)) say('hub', 'account ' + accountId + ' connected')
 		})
 	})
 }

@@ -6,7 +6,7 @@
 //   - a subroom's saved scene loads from CurrentSave.DataBlob, so that key is always present
 //   - a room save answers { success, error: null, value: { room, subRoomDataSave } }
 import { Router } from 'express'
-import { getAccount } from '../accounts.js'
+import { accountData, getAccount } from '../accounts.js'
 import { GAME_ROLES } from '../jwt.js'
 import { presenceOf } from '../presence.js'
 import { allInstances } from '../presence.js'
@@ -18,6 +18,7 @@ import {
 	visitedRooms, banFromRoom, isBannedFromRoom, moveSubRoom, roleIn, roomBanHistory, roomBans, setSubRoomPermissions, subRoomPermissions, unbanFromRoom,
 } from '../rooms.js'
 import { sendToDorm } from './match.js'
+import { censorSlurs } from '../slurs.js'
 import { field, idList, requireAccount } from './common.js'
 import { notifyPlayers } from './notify.js'
 import { sendMessage } from './social.js'
@@ -296,7 +297,7 @@ function creatorEdit(path, read) {
 		result(res, { Success: true })
 	})
 }
-creatorEdit('description', (req) => ({ Description: field(req, 'description') }))
+creatorEdit('description', (req) => ({ Description: censorSlurs(field(req, 'description')) }))
 creatorEdit('name', (req, room, res) => {
 	const name = field(req, 'name').trim()
 	if (!name) return void result(res, { Success: false, ErrorId: 'Rooms.InvalidName', Error: 'You must enter a name for your room!' })
@@ -605,7 +606,8 @@ rooms.get('/photon_access_token', requireAccount, (req, res) => {
 	const room = instance?.roomId ? getRoomById(instance.roomId) : null
 	const role = roleIn(room, req.accountId)
 	const overrides = typeof instance?.subRoomId === 'number' ? subRoomPermissions(instance.subRoomId) : []
-	const makerPenEverywhere = (GAME_ROLES[getAccount(req.accountId)?.role] ?? []).includes('developer')
+	// the Maker Pen in every room is a per-player panel switch, not something a role brings
+	const makerPenEverywhere = accountData(getAccount(req.accountId) ?? {}).makerPenEverywhere === true
 	res.json({ Permissions: permissionTable(role, overrides, { makerPenEverywhere }), PhotonAccessToken: '', RoomInstanceId: instance?.roomInstanceId ?? null })
 })
 

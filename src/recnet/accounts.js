@@ -8,6 +8,7 @@ import { staticJson } from '../config.js'
 import { db } from '../db.js'
 import { field, idList, requireAccount } from './common.js'
 import { broadcast, notifyPlayer } from './notify.js'
+import { censorSlurs, hasSlur } from '../slurs.js'
 
 export const accounts = Router()
 
@@ -69,6 +70,7 @@ accounts.get('/accountprivacysettings/:id', (req, res) =>
 accounts.put('/account/me/displayname', requireAccount, (req, res) => {
 	const displayName = field(req, 'displayName').trim().slice(0, 50)
 	if (!displayName) return res.status(400).end()
+	if (hasSlur(displayName)) return res.json({ success: false, error: "That name isn't allowed." })
 	updateAccount(req.accountId, { displayName })
 	res.json({ success: true })
 })
@@ -77,6 +79,7 @@ accounts.put('/account/me/username', requireAccount, (req, res) => {
 	const username = field(req, 'username').trim()
 	const fail = (error) => res.json({ success: false, error, value: null })
 	if (!/^[A-Za-z0-9._-]{3,25}$/.test(username)) return fail('Usernames are 3 to 25 letters, numbers, dots, dashes or underscores.')
+	if (hasSlur(username)) return fail("That username isn't allowed.")
 	const taken = db.prepare('SELECT id FROM accounts WHERE username = ?').get(username)
 	if (taken && taken.id !== req.accountId) return fail('That username is taken.')
 	const account = updateAccount(req.accountId, { username })
@@ -84,7 +87,7 @@ accounts.put('/account/me/username', requireAccount, (req, res) => {
 })
 
 accounts.put('/account/me/bio', requireAccount, (req, res) => {
-	updateAccount(req.accountId, { bio: field(req, 'bio').slice(0, 1000) })
+	updateAccount(req.accountId, { bio: censorSlurs(field(req, 'bio').slice(0, 1000)) })
 	res.json({ success: true })
 })
 

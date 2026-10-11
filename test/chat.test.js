@@ -110,3 +110,21 @@ test('a party chat is made for the caller and found again', async () => {
 	assert.deepEqual(found.PlayerIds, [c.id])
 	assert.equal((await (await c.call('GET', '/svc/chat/settings/partyinvite')).json()).InviteLinkLifetimeInMinutes, 60)
 })
+
+test('chat keeps swearing and any Unicode, and masks slurs, here and in the game\'s filter', async () => {
+	const said = async (text) => {
+		const r = await (await a.call('POST', '/svc/chat/thread', body({ ids: b.id, messageContents: envelope(text) }), FORM)).json()
+		return JSON.parse(r.chatThread.latestMessage.contents).Data
+	}
+	assert.equal(await said('what the fuck lol ʕ•ᴥ•ʔ 🔥'), 'what the fuck lol ʕ•ᴥ•ʔ 🔥')
+	assert.equal(await said('shut up n1gg@'), 'shut up *****')
+	const sanitize = async (Value, extra = {}) => (await a.call('POST', '/svc/api/api/sanitize/v1', { Value, ...extra })).json()
+	assert.equal(await sanitize('damn this ┻━┻'), 'damn this ┻━┻')
+	assert.equal(await sanitize('you f a g', { ReplacementChar: '#' }), 'you # # #')
+	const pure = async (Value) => (await (await a.call('POST', '/svc/api/api/sanitize/v1/isPure', { Value })).json()).IsPure
+	assert.equal(await pure('shit happens'), true)
+	assert.equal(await pure('R E T A R D'), false)
+	// names with a slur are refused
+	const named = await (await a.call('PUT', '/svc/accounts/account/me/displayname', body({ displayName: 'n i g g a' }), FORM)).json()
+	assert.equal(named.success, false)
+})

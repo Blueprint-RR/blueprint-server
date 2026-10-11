@@ -9,6 +9,7 @@ import { db, now } from '../db.js'
 import { field, requireAccount } from './common.js'
 import { notifyPlayer } from './notify.js'
 import { hasBlocked } from './social.js'
+import { censorSlurs } from '../slurs.js'
 
 export const chat = Router()
 
@@ -75,8 +76,21 @@ const addMember = (threadId, playerId) => db.prepare('INSERT OR IGNORE INTO chat
 const messagesOf = (threadId, limit) =>
 	db.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?').all(threadId, limit).map(toMessage)
 
+/** A message's text with slurs masked (the client's {Type, Version, Data} envelope, or bare text). */
+function filtered(contents) {
+	try {
+		const envelope = JSON.parse(contents)
+		if (envelope && typeof envelope === 'object' && typeof envelope.Data === 'string') {
+			const clean = censorSlurs(envelope.Data)
+			return clean === envelope.Data ? contents : JSON.stringify({ ...envelope, Data: clean })
+		}
+	} catch { /* not JSON: bare text */ }
+	return typeof contents === 'string' ? censorSlurs(contents) : contents
+}
+
 /** Stores a message, makes it the thread's latest, and pushes it to every member. */
 function post(threadId, senderId, contents) {
+	if (senderId > 0) contents = filtered(contents)
 	const id = Number(db.prepare('INSERT INTO chat_messages (thread_id, sender_id, sent_at, contents) VALUES (?, ?, ?, ?)')
 		.run(threadId, senderId, now(), contents).lastInsertRowid)
 	db.prepare('UPDATE chat_threads SET latest_message_id = ? WHERE id = ?').run(id, threadId)
