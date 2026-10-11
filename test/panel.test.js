@@ -106,3 +106,30 @@ test('owners: several, all equal; only an owner changes who logs in as Coach', a
 	assert.equal((await panel('DELETE', '/logins/fedora')).status, 200)
 	assert.equal((await panel('PATCH', '/logins/owner', { role: 'Admin' })).status, 403) // the last owner
 })
+
+test('a co-owner does everything an owner does except make or touch owners', async () => {
+	const co = (await panel('POST', '/logins', { username: 'fedora2', role: 'CoOwner' })).body
+	let cookie = null
+	const asCo = async (method, path, body) => {
+		const res = await fetch(GAME.replace('https:', 'http:') + '/admin/api' + path, {
+			method, headers: { 'content-type': 'application/json', 'x-blueprint-panel': '1', ...(cookie ? { cookie } : {}) },
+			body: body === undefined ? undefined : JSON.stringify(body),
+		})
+		const set = res.headers.get('set-cookie')
+		if (set) cookie = set.split(';')[0]
+		return { status: res.status, body: await res.json().catch(() => null) }
+	}
+	const signedIn = await asCo('POST', '/session', { username: 'fedora2', password: co.password })
+	assert.equal(signedIn.body.me.role, 'CoOwner')
+	assert.ok(signedIn.body.me.can.includes('settings') && signedIn.body.me.can.includes('logins'))
+	// Coach's Steam links, settings, logins: yes
+	assert.equal((await asCo('POST', '/players/1/steam', { steam: '76561199824427545' })).status, 200)
+	assert.equal((await asCo('POST', '/logins', { username: 'mod1', role: 'Moderator' })).status, 200)
+	assert.equal((await asCo('POST', '/logins', { username: 'co2', role: 'CoOwner' })).status, 200)
+	// owners: no
+	assert.equal((await asCo('POST', '/logins', { username: 'boss2', role: 'Owner' })).status, 403)
+	assert.equal((await asCo('PATCH', '/logins/mod1', { role: 'Owner' })).status, 403)
+	assert.equal((await asCo('PATCH', '/logins/owner', { role: 'Admin' })).status, 403)
+	assert.equal((await asCo('DELETE', '/logins/owner')).status, 403)
+	assert.equal((await asCo('POST', '/logins/owner/reset')).status, 403)
+})

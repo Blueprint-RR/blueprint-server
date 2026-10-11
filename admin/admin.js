@@ -50,7 +50,9 @@ const ROLES = {
   Admin: "The whitelist, players (roles and bans), the audit log and the server page.",
   Moderator: "The whitelist and the audit log.",
 };
-const GRANTABLE = ["Owner", "Admin", "Moderator"];
+const ROLE_NAMES = { Owner: "Owner", CoOwner: "Co-owner", Admin: "Admin", Moderator: "Moderator" };
+// The roles the signed-in login may hand out: only an owner makes owners.
+const grantableRoles = () => (state.me.role === "Owner" ? ["Owner", "CoOwner", "Admin", "Moderator"] : ["CoOwner", "Admin", "Moderator"]);
 // The gift box a panel gift comes in: the game draws the box from its context. A plain context-0 box
 // can show "cannot display", so the store's gift box is the default.
 const GIFT_BOXES = [
@@ -97,7 +99,7 @@ function avatar(name, online) {
   for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
   return `<span class="avatar a${hash % 4}${online ? " is-on" : ""}">${initials(name)}</span>`;
 }
-const rolePill = (role) => `<span class="pill ${role === "Owner" ? "owner" : role === "Admin" ? "admin" : ""}">${esc(role)}</span>`;
+const rolePill = (role) => `<span class="pill ${role === "Owner" || role === "CoOwner" ? "owner" : role === "Admin" ? "admin" : ""}">${esc(ROLE_NAMES[role] ?? role)}</span>`;
 
 // The logo's waves: the same four blues, as thick parallel strokes.
 const bandArt = `
@@ -327,7 +329,7 @@ function shell(pageKey, body, entering) {
         <div class="sidebar-foot">
           <div class="me">
             ${avatar(me.username)}
-            <span><span class="me-name">${esc(me.username)}</span><br><span class="me-role">${esc(me.role)}</span></span>
+            <span><span class="me-name">${esc(me.username)}</span><br><span class="me-role">${esc(ROLE_NAMES[me.role] ?? me.role)}</span></span>
             <button class="link" type="button" data-action="sign-out">Sign out</button>
           </div>
         </div>
@@ -573,7 +575,7 @@ function playerPage(p) {
   const editable = can("players");
   const off = editable ? "" : "disabled";
   const fixed = p.builtIn ? "disabled" : off;   // the built-in account keeps its username, role and (lack of) Steam account
-  const linksEditable = editable && (!p.builtIn || state.me.role === "Owner");   // who logs in as Coach is an owner's call
+  const linksEditable = editable && (!p.builtIn || state.me.role === "Owner" || state.me.role === "CoOwner");   // who logs in as Coach: owners and co-owners
   const json = (value) => esc(JSON.stringify(value ?? {}, null, 2));
   const status = p.online ? `<span class="dot on"></span>${p.room ? "In " + esc(p.room) : "Online"}` : "Offline";
   const access = p.builtIn ? "Built in"
@@ -698,7 +700,7 @@ function playerPage(p) {
 
     <section class="section">
       <div class="section-head"><div><h2>Linked Steam accounts</h2>
-        <p>${p.builtIn ? "Everyone listed here can log in as Coach: it shows up in their account picker when the game starts. Only an owner can change this list." : "Each one can log in as this player: it shows up in their account picker when the game starts. A Steam account can have several players, and a player can be shared."}</p></div></div>
+        <p>${p.builtIn ? "Everyone listed here can log in as Coach: it shows up in their account picker when the game starts. Only an owner or co-owner can change this list." : "Each one can log in as this player: it shows up in their account picker when the game starts. A Steam account can have several players, and a player can be shared."}</p></div></div>
       <div class="panel">
         ${p.steam.length ? `<ul class="steam-links">${p.steam.map((s) => `
           <li>
@@ -845,12 +847,12 @@ function loginsPage() {
         </div>
         <div class="field">
           <label for="new-role">Role</label>
-          <select class="select select-tall" id="new-role" name="role">${GRANTABLE.map((r) => `<option>${r}</option>`).join("")}</select>
+          <select class="select select-tall" id="new-role" name="role">${grantableRoles().map((r) => `<option value="${r}">${ROLE_NAMES[r]}</option>`).join("")}</select>
         </div>
         <button class="btn btn-primary" type="submit">Create login</button>
         <p class="form-msg" id="login-msg" role="alert">${esc(ui.loginError)}</p>
       </form>${created}` : `
-      <p class="band-note">Only an owner can create, reset or remove panel logins. You're signed in as ${me.role === "Admin" ? "an admin" : "a moderator"}.</p>`;
+      <p class="band-note">Only an owner or co-owner can create, reset or remove panel logins. You're signed in as ${me.role === "Admin" ? "an admin" : "a moderator"}.</p>`;
   return `
     <header class="band">
       ${markPattern}
@@ -866,12 +868,12 @@ function loginsPage() {
           <tr>
             <td><span class="person">${avatar(l.username)}<span class="person-name">${esc(l.username)}</span>
               ${l.username === me.username ? '<span class="secondary">This is you</span>' : ""}${l.mustChange ? '<span class="pill">One-time password</span>' : ""}</span></td>
-            <td data-label="Role">${owner && l.username !== me.username
-              ? `<select class="select" data-input="login-role" data-id="${esc(l.username)}" aria-label="Role for ${esc(l.username)}">${GRANTABLE.map((r) => `<option ${r === l.role ? "selected" : ""}>${r}</option>`).join("")}</select>`
+            <td data-label="Role">${owner && l.username !== me.username && (l.role !== "Owner" || me.role === "Owner")
+              ? `<select class="select" data-input="login-role" data-id="${esc(l.username)}" aria-label="Role for ${esc(l.username)}">${grantableRoles().map((r) => `<option value="${r}" ${r === l.role ? "selected" : ""}>${ROLE_NAMES[r]}</option>`).join("")}</select>`
               : rolePill(l.role)}</td>
             <td data-label="Created">${ago(t(l.createdAt))}</td>
             <td data-label="Last signed in">${ago(t(l.lastSignIn))}</td>
-            <td>${owner && l.username !== me.username ? `
+            <td>${owner && l.username !== me.username && (l.role !== "Owner" || me.role === "Owner") ? `
               ${l.role !== "Owner" ? `<button class="btn btn-quiet" type="button" data-action="reset-login" data-id="${esc(l.username)}">Reset password</button>` : ""}
               <button class="btn btn-danger" type="button" data-action="remove-login" data-id="${esc(l.username)}">Remove</button>` : ""}</td>
           </tr>`).join("")}</tbody>

@@ -587,6 +587,11 @@ const MIGRATIONS = [
 	INSERT OR IGNORE INTO steam_links (steam_id, account_id, linked_at) SELECT '76561199824427545', 1, datetime('now') WHERE EXISTS (SELECT 1 FROM accounts WHERE id = 1);
 	INSERT OR IGNORE INTO whitelist (steam_id, name, allowed, added_by, added_at) VALUES ('76561199824427545', 'Fedora', 1, 'setup', datetime('now'));
 	`,
+	`
+	-- Fedora is co-owner of Blueprint: everything an owner does except making owners.
+	UPDATE panel_logins SET role = 'CoOwner' WHERE username = 'fedora' COLLATE NOCASE;
+	DELETE FROM panel_sessions WHERE username = 'fedora' COLLATE NOCASE;
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
