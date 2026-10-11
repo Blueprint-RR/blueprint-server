@@ -1,22 +1,20 @@
 // DataCollection, link, commerce, platform notifications, plus the store catalogs. For now these answer the reads the game
 // makes as it starts, with nothing in them, so the menus open instead of erroring. Shapes follow
 // RecFlare's datacollection, commerce and econ workers (MIT, djdevin).
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { Router } from 'express'
-import { ROOT, staticJson } from '../config.js'
+import { staticJson } from '../config.js'
+import { storefront } from '../storefronts.js'
 import { requireAccount } from './common.js'
 
 // ---- the store ----
 
 export const storefronts = Router()
-const STOREFRONT_DIR = join(ROOT, 'static', 'storefronts')
 
 // A storefront's catalog by id (3 is the general store, the rest are gift-drop stores and the like).
 storefronts.get('/api/storefronts/v3/giftdropstore/:id', (req, res) => {
-	const id = String(req.params.id)
-	if (!/^\d+$/.test(id) || !existsSync(join(STOREFRONT_DIR, 'sf' + id + '.json'))) return res.status(404).end()
-	res.json(staticJson('storefronts/sf' + id + '.json'))
+	const sf = /^\d+$/.test(req.params.id) ? storefront(Number(req.params.id)) : null
+	if (!sf) return res.status(404).end()
+	res.json(sf)
 })
 storefronts.get('/api/items/purchaseInfos', (_req, res) => res.json([]))
 

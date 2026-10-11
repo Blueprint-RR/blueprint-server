@@ -12,7 +12,7 @@ import { presenceOf } from '../presence.js'
 import { allInstances } from '../presence.js'
 import {
 	ACCESSIBILITY, MAX_ROOMS_PER_ACCOUNT, ROLE, answerRoomRoleInvite, baseRooms, canManageRoom, cloneRoom, cloneSubRoom, countRoomsByCreator, createSubRoom,
-	deleteRoom, deleteSubRoom, editRoom, editRoomTags, favoritedRooms, findRoom, getInteraction, getOrCreateDorm, getPlayerData, getRoomById,
+	cheeredRooms, deleteRoom, deleteSubRoom, editRoom, editRoomTags, favoritedRooms, findRoom, getInteraction, getOrCreateDorm, getPlayerData, getRoomById,
 	getRoomByName, getRoomsByIds, inviteRoomRole, listableRooms, modifySubRoom, publishSave, removeRoomRole, roomNameRejection, roomRoles,
 	roomsCreatedBy, saveSubRoom, searchRooms, setInteraction, setPlayerData, setRoomRole, subRoomSave, subRoomSaves, transferRoomOwnership,
 	visitedRooms, banFromRoom, isBannedFromRoom, moveSubRoom, roleIn, roomBanHistory, roomBans, setSubRoomPermissions, subRoomPermissions, unbanFromRoom,
@@ -94,6 +94,7 @@ rooms.get('/rooms/ownedby/:accountId', (req, res) =>
 	res.json(roomsCreatedBy(Number(req.params.accountId)).filter((r) => !r.IsDorm && r.Accessibility === ACCESSIBILITY.Public))
 )
 rooms.get('/showcase/:playerId', (_req, res) => res.json([]))
+rooms.get('/rooms/cheeredby/me', requireAccount, (req, res) => res.json(cheeredRooms(req.accountId, Number(req.query.skip) || 0, Number(req.query.take) || 100)))
 rooms.get('/rooms/favoritedby/me', requireAccount, (req, res) => res.json(favoritedRooms(req.accountId, Number(req.query.skip) || 0, Number(req.query.take) || 100)))
 rooms.get('/rooms/visitedby/me', requireAccount, (req, res) => res.json(visitedRooms(req.accountId, Number(req.query.skip) || 0, Number(req.query.take) || 100)))
 rooms.get('/rooms/visitedby/:playerId', requireAccount, (req, res) =>
@@ -133,7 +134,7 @@ rooms.get('/rooms/:roomId/experience', (req, res) => {
 	res.json({ Enabled: room.progressionEnabled === true, DailyLimit: Number(room.progressionDailyLimit) || 0 })
 })
 rooms.get('/rooms/:roomId/experience/player', (_req, res) => res.json([]))
-rooms.get('/rooms/:roomId/similar', (_req, res) => res.json([]))
+rooms.get('/rooms/:roomId/similar', (_req, res) => res.json({ Results: [], TotalResults: 0 })) // a page, not a bare list
 // ---- room bans ----
 // Ported from RecFlare's rooms worker (MIT, djdevin). The room's managers (or staff) ban and unban; a
 // banned player in the room is sent home at once, and matchmaking refuses them until the ban ends.

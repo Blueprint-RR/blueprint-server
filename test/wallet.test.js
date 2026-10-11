@@ -112,6 +112,8 @@ test('the panel sends gift boxes and switches devlocker on and off', async () =>
 	assert.ok((await panel('PATCH', `/players/${a.id}`, { devLocker: true })).body.changed.includes('devlocker on'))
 	assert.equal((await panel('GET', `/players/${a.id}`)).body.devLocker, true)
 	assert.ok(await count() > normal + 1000)
+	// items no store sold, from the game's wardrobe, are there too (the Bishop shirt)
+	assert.ok((await get(a, '/svc/econ/api/avatar/v4/items')).some((i) => (i.avatarItemDesc ?? i.AvatarItemDesc).startsWith('6930ce13-4be4-4ab9-9817-667bd261ffc3')))
 	assert.ok((await get(a, '/svc/econ/api/equipment/v2/getUnlocked')).length > 200)
 	// every consumable, 999 of each; using one doesn't run the stack down
 	const stacks = await get(a, '/svc/econ/api/consumables/v2/getUnlocked')

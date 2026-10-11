@@ -104,7 +104,7 @@ test('maintenance warns, signs players out, refuses logins and ends', async () =
 	const now = (await panel('POST', '/maintenance', { in: '', message: 'quick fix' })).body
 	assert.ok(now.at && Date.parse(now.at) - Date.now() <= 15_000)
 	await wait()
-	assert.equal(listener.notes.find((n) => n.Id === '25')?.Msg.StartsInMinutes, 0)
+	assert.equal(listener.notes.find((n) => n.Id === '25')?.Msg.StartsInMinutes, 1) // the game shows nothing for 0
 	assert.ok(listener.notes.some((n) => n.Id === '2' && /maintenance now\. quick fix/.test(n.Msg.Data)))
 	assert.equal((await panel('DELETE', '/maintenance')).body.at, null)
 })
@@ -201,6 +201,11 @@ test('the panel posts photos to a player\'s photo wall and sets their picture, o
 	const shown = theirView.find((ph) => ph.SavedImageId === posted.body.id)
 	assert.equal(shown.Description, 'from the panel')
 	assert.ok(!theirView.some((ph) => ph.SavedImageId === hidden.body.id), 'a private photo shows only to them')
+	// the panel can flip a photo public or private
+	assert.equal((await panel('PATCH', `/players/${me.id}/photos/${hidden.body.id}`, { private: false })).status, 200)
+	assert.ok((await (await other.call('GET', `/svc/api/api/images/v4/player/${me.id}`)).json()).some((ph) => ph.SavedImageId === hidden.body.id))
+	assert.equal((await panel('PATCH', `/players/${me.id}/photos/${hidden.body.id}`, { private: true })).status, 200)
+	assert.equal((await panel('PATCH', `/players/${me.id}/photos/${hidden.body.id}`, {})).status, 400)
 	assert.equal((await fetch(GAME + '/svc/img/' + posted.body.name)).headers.get('content-type'), 'image/jpeg')
 
 	assert.equal((await panel('DELETE', `/players/${me.id}/photos/${posted.body.id}`)).status, 200)

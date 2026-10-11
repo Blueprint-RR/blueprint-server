@@ -40,10 +40,14 @@ function toEvent(r) {
 	}
 }
 
-/** What most reads serve: no State, ImageName never null, and the broadcast instance (none). */
+// Which room instance a multi-instance event is broadcasting from, by event id. Instances only live
+// in memory, so this does too: after a restart nobody is broadcasting.
+const broadcasting = new Map()
+
+/** What most reads serve: no State, ImageName never null, and the instance broadcasting it (if any). */
 function base(event) {
 	const { State: _state, ...rest } = event
-	return { ...rest, ImageName: event.ImageName ?? '', BroadcastingRoomInstanceId: null }
+	return { ...rest, ImageName: event.ImageName ?? '', BroadcastingRoomInstanceId: broadcasting.get(event.PlayerEventId) ?? null }
 }
 
 /** The hub's (camelCase) form, with times to the client's tick precision. */
@@ -57,7 +61,7 @@ function notification(event, tags = []) {
 		clubId: event.ClubId, name: event.Name, description: event.Description, imageName: event.ImageName ?? '', startTime: ticks(event.StartTime),
 		endTime: ticks(event.EndTime), attendeeCount: event.AttendeeCount, accessibility: event.Accessibility, isMultiInstance: event.IsMultiInstance,
 		supportMultiInstanceRoomChat: event.SupportMultiInstanceRoomChat, defaultBroadcastPermissions: event.DefaultBroadcastPermissions,
-		canRequestBroadcastPermissions: event.CanRequestBroadcastPermissions, broadcastingRoomInstanceId: null,
+		canRequestBroadcastPermissions: event.CanRequestBroadcastPermissions, broadcastingRoomInstanceId: broadcasting.get(event.PlayerEventId) ?? null,
 	}
 }
 
@@ -85,10 +89,14 @@ function setTags(id, tags) {
 	for (const { tag, type } of tags) insert.run(id, tag, type)
 }
 
-/** The answer to a create/update/respond: the event wrapped with its tags (names, for this build). */
+/**
+ * The answer to a create/update/respond: the event wrapped with its tags. Builds after 20230414 read
+ * PlayerEvent.Tags as {Tag, Type} pairs; plain names fail the whole answer ("An error occurred").
+ * TagModifyResult.Tags stays a list of names.
+ */
 function result(event) {
-	const names = tagsOf(event.PlayerEventId).map((t) => t.tag)
-	return { PlayerEvent: { Tags: names, ...base(event) }, Result: 0, TagModifyResult: { Result: 0, Tags: names } }
+	const tags = tagsOf(event.PlayerEventId)
+	return { PlayerEvent: { Tags: tags.map((t) => ({ Tag: t.tag, Type: t.type })), ...base(event) }, Result: 0, TagModifyResult: { Result: 0, Tags: tags.map((t) => t.tag) } }
 }
 
 // ---- reading what the client sends ----
@@ -358,6 +366,23 @@ events.post('/api/playerevents/v2/:eventId(\\d+)', requireAccount, (req, res) =>
 	const updated = updateEvent(existing.PlayerEventId, input)
 	pushUpdated(updated)
 	res.json(result(updated))
+})
+
+// Start or stop broadcasting an event from a room instance (the stage in a multi-instance event). JSON
+// body BroadcastRoomInstanceRequest: the event's id and the instance, or null to stop. Everyone
+// following the event is told, so their instances pick up the broadcast.
+events.all('/api/playerevents/v1/broadcast', requireAccount, (req, res) => {
+	const b = req.body && typeof req.body === 'object' ? req.body : {}
+	const pick = (...names) => { for (const n of names) if (b[n] !== undefined) return b[n]; return undefined }
+	const eventId = Number(pick('PlayerEventId', 'EventId', 'playerEventId', 'eventId'))
+	const instance = pick('BroadcastingRoomInstanceId', 'BroadcastRoomInstanceId', 'RoomInstanceId', 'broadcastingRoomInstanceId', 'roomInstanceId')
+	const event = Number.isSafeInteger(eventId) ? getEvent(eventId) : null
+	if (!event) return res.status(404).end()
+	if (instance === null || instance === undefined) broadcasting.delete(eventId)
+	else if (Number.isSafeInteger(Number(instance))) broadcasting.set(eventId, Number(instance))
+	else return res.status(400).end()
+	pushUpdated(event)
+	res.json(result(event))
 })
 
 /** The single-field edits: each reads its own field and returns the input, or null if it won't do. */

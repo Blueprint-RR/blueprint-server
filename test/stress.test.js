@@ -41,3 +41,15 @@ test('a short stress test runs every area without a server error, then cleans up
 	const photos = (await panel('GET', '/bluenet?all=1&limit=200')).body.photos
 	assert.ok(photos.every((p) => p.player.username && !p.player.username.startsWith('Stress_')), 'no stress photos left')
 })
+
+test('a run is rated: clean and fast is good, errors and slow answers pull it down', async () => {
+	// loaded here, so it gets a throwaway data folder rather than the real one
+	process.env.BLUEPRINT_DATA = (await import('node:fs')).mkdtempSync((await import('node:path')).join((await import('node:os')).tmpdir(), 'blueprint-rate-'))
+	const { rateRun } = await import('../src/stress.js')
+	const fast = rateRun({ total: { count: 1000, errors: 0 }, actions: [{ p95: 20, count: 1000 }], eventLoopDelay: { p99Ms: 10 }, hub: { sockets: 10, connected: 10 } })
+	assert.deepEqual([fast.score, fast.stars, fast.word], [100, 5, 'good'])
+	const awful = rateRun({ total: { count: 1000, errors: 200 }, actions: [{ p95: 3000, count: 1000 }], eventLoopDelay: { p99Ms: 2000 }, hub: { sockets: 10, connected: 2 } })
+	assert.equal(awful.word, 'shitty')
+	assert.equal(awful.stars, 1)
+	assert.equal(rateRun({ total: { count: 0, errors: 0 }, actions: [] }), null)
+})

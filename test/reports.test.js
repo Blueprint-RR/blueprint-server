@@ -178,3 +178,14 @@ test('the panel sets Plus, influencer, junior and a subscriber count, resets pas
 	assert.equal((await panel('DELETE', '/ipbans/203.0.113.7')).status, 200)
 	assert.deepEqual((await panel('GET', '/ipbans')).body, [])
 })
+
+test('the panel can file a test case, by username or id, with Coach reporting by default', async () => {
+	const made = await panel('POST', '/cases', { player: c.id, category: 104, details: 'test' })
+	assert.equal(made.status, 200)
+	assert.equal(made.body.reported.id, c.id)
+	assert.equal(made.body.reporter.id, 1)
+	assert.equal(made.body.categoryName, 'Cheating')
+	assert.equal((await panel('POST', '/cases', { player: 'nobody-by-this-name', category: 0 })).status, 404)
+	assert.equal((await panel('POST', '/cases', { player: c.id, category: 55 })).status, 400)
+	assert.equal((await panel('POST', '/cases', { player: c.id, reporter: c.id, category: 0 })).status, 400)
+})

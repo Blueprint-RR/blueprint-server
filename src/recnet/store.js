@@ -5,12 +5,10 @@
 // What a store item gives is its GiftDrop: an avatar item, an equipment skin, a consumable, or a
 // "query" drop that rolls a random item of a rarity the player doesn't own yet from the main store.
 // Everything bought arrives as a gift box in the receiver's inbox.
-import { join } from 'node:path'
-import { existsSync } from 'node:fs'
 import { Router } from 'express'
 import { getAccount } from '../accounts.js'
-import { ROOT, staticJson } from '../config.js'
 import { db } from '../db.js'
+import { storefront, storefrontTypes, storefrontVersion } from '../storefronts.js'
 import { requireAccount } from './common.js'
 import { hasDevLocker } from './catalog.js'
 import { accountIdFromRequest } from '../jwt.js'
@@ -36,22 +34,17 @@ const RESULT = { OK: 0, NotEnoughCredit: 2, AlreadyOwned: 3, NoItemAvailable: 4,
 
 // ---- the catalogs ----
 
-const storefronts = new Map()
-/** A storefront's catalog by type (static/storefronts/sf<type>.json), or null. */
-export function storefront(type) {
-	if (!Number.isInteger(type)) return null
-	if (!storefronts.has(type)) {
-		storefronts.set(type, existsSync(join(ROOT, 'static', 'storefronts', `sf${type}.json`)) ? staticJson(`storefronts/sf${type}.json`) : null)
-	}
-	return storefronts.get(type)
-}
+/** A storefront's catalog by type, as edited in the panel (src/storefronts.js), or null. */
+export { storefront }
 
 /** Every avatar item any storefront sells, once each: what "locked items" answers from. */
 let avatarCatalog = null
+let avatarCatalogVersion = -1
 function catalogAvatarItems() {
-	if (avatarCatalog) return avatarCatalog
+	if (avatarCatalog && avatarCatalogVersion === storefrontVersion()) return avatarCatalog
+	avatarCatalogVersion = storefrontVersion()
 	const byDesc = new Map()
-	for (const type of [1, 2, 3, 100, 101, 102, 103, 300, 400, 401, 402, 403, 404, 405, 406, 500, 600]) {
+	for (const type of storefrontTypes()) {
 		for (const item of storefront(type)?.StoreItems ?? []) {
 			const d = item.GiftDrop
 			if (!d.AvatarItemDesc || byDesc.has(d.AvatarItemDesc)) continue

@@ -113,6 +113,15 @@ export function visitedRooms(accountId, skip = 0, take = 100) {
 		.filter((r) => r && !r.IsDorm)
 }
 
+/** The rooms a player has cheered. */
+export function cheeredRooms(accountId, skip = 0, take = 100) {
+	return db
+		.prepare('SELECT room_id FROM room_interactions WHERE account_id = ? AND cheered = 1 ORDER BY room_id LIMIT ? OFFSET ?')
+		.all(accountId, take, skip)
+		.map((r) => getRoomById(r.room_id))
+		.filter(Boolean)
+}
+
 export function favoritedRooms(accountId, skip = 0, take = 100) {
 	return db
 		.prepare('SELECT room_id FROM room_interactions WHERE account_id = ? AND favorited = 1 ORDER BY room_id LIMIT ? OFFSET ?')

@@ -242,6 +242,26 @@ function record(stat, ms, status, error) {
 const percentile = (sorted, p) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))] : 0)
 const round = (n) => Math.round(n * 10) / 10
 
+/**
+ * How well the server held up, once a run has numbers: a score out of 100, stars out of 5 and a word.
+ * It loses points for server errors (up to 40), slow answers (p95 across every call, up to 30), a
+ * blocked event loop (its p99, up to 20) and hub sockets that didn't stay connected (up to 10).
+ */
+export function rateRun({ total, actions, eventLoopDelay, hub }) {
+	if (!total.count) return null
+	const scale = (value, good, bad, points) => Math.min(points, Math.max(0, ((value - good) / (bad - good)) * points))
+	const p95 = actions.reduce((sum, a) => sum + a.p95 * a.count, 0) / total.count
+	const lost = {
+		errors: Math.min(40, (total.errors / total.count) * 400),
+		speed: scale(p95, 100, 2000, 30),
+		eventLoop: eventLoopDelay ? scale(eventLoopDelay.p99Ms, 50, 1000, 20) : 0,
+		hub: hub?.sockets ? (1 - hub.connected / hub.sockets) * 10 : 0,
+	}
+	const score = Math.round(Math.max(0, 100 - Object.values(lost).reduce((a, b) => a + b, 0)))
+	const word = score >= 85 ? 'good' : score >= 60 ? 'okay' : score >= 35 ? 'bad' : 'shitty'
+	return { score, stars: Math.max(1, Math.round(score / 20)), word, p95Ms: round(p95), lost: Object.fromEntries(Object.entries(lost).map(([k, v]) => [k, round(v)])) }
+}
+
 function report(run) {
 	const now = run.endedAt ?? Date.now()
 	const elapsed = Math.max(0.001, ((run.runEndedAt ?? now) - (run.runStartedAt ?? now)) / 1000)
@@ -254,11 +274,13 @@ function report(run) {
 		}
 	}).sort((a, b) => b.p95 - a.p95)
 	const total = actions.reduce((t, a) => ({ count: t.count + a.count, ok: t.ok + a.ok, refused: t.refused + a.refused, errors: t.errors + a.errors }), { count: 0, ok: 0, refused: 0, errors: 0 })
+	const totals = { ...total, perSecond: round(total.count / elapsed) }
 	return {
+		rating: run.phase === 'done' || run.phase === 'stopped' ? rateRun({ total: totals, actions, eventLoopDelay: run.lag, hub: run.hub }) : null,
 		id: run.id, by: run.by, phase: run.phase, error: run.error ?? null,
 		settings: run.settings, startedAt: new Date(run.startedAt).toISOString(), endedAt: run.endedAt ? new Date(run.endedAt).toISOString() : null,
 		elapsedSeconds: round(run.runStartedAt ? (Math.min(now, run.runEndedAt ?? now) - run.runStartedAt) / 1000 : 0),
-		total: { ...total, perSecond: round(total.count / elapsed) },
+		total: totals,
 		actions, timeline: run.timeline,
 		hub: run.hub, eventLoopDelay: run.lag, cleanup: run.cleanup ?? null,
 	}

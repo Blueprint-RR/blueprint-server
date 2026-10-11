@@ -21,7 +21,7 @@
   --danger: #ff5c7a;
   --warn: #ffc24d;
 
-  --display: "Unbounded", "Figtree", system-ui, sans-serif;
+  --display: "Plus Jakarta Sans", "Figtree", system-ui, sans-serif;
   --body: "Figtree", system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --r-panel: 18px;
@@ -493,7 +493,6 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 @keyframes marker-in { from { transform: scaleY(0); } }
 @keyframes card-in { from { opacity: 0; transform: translateY(14px) scale(.98); } }
 @keyframes wave-sway { from { transform: translate(0, 0); } to { transform: translate(-22px, 12px); } }
-@keyframes mark-float { from { transform: translateY(-3px); } to { transform: translateY(4px); } }
 @keyframes breathe-in { from { opacity: .3; transform: scale(1); } to { opacity: .6; transform: scale(1.1); } }
 @keyframes breathe-out { from { opacity: .26; transform: scale(1.1); } to { opacity: .06; transform: scale(1); } }
 @keyframes live { from { box-shadow: 0 0 0 0 rgba(0, 229, 255, .6); } to { box-shadow: 0 0 0 7px rgba(0, 229, 255, 0); } }
@@ -511,7 +510,6 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 /* one breath is about five seconds in and five out; the two layers trade places */
 .wave-in { animation: breathe-in 5.2s ease-in-out infinite alternate; animation-delay: var(--phase, 0s); }
 .wave-out { animation: breathe-out 5.2s ease-in-out infinite alternate; animation-delay: var(--phase, 0s); }
-.signin-mark svg { animation: mark-float 5s ease-in-out infinite alternate; animation-delay: var(--phase, 0s); }
 
 .table tr.is-new td { animation: row-new 1.4s ease-out; }
 .avatar.is-on::after, .dot.on { animation: live 2.2s ease-out infinite; animation-delay: var(--phase, 0s); }
@@ -707,6 +705,8 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 .photo-tile { position: relative; margin: 0; flex: none; }
 .photo-del { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border: 0; border-radius: 50%; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 16px; line-height: 24px; cursor: pointer; padding: 0; }
 .photo-del:hover, .photo-del:focus-visible { background: var(--danger, #c0392b); }
+.photo-privacy { position: absolute; left: 4px; bottom: 4px; border: 0; border-radius: 999px; padding: 2px 8px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; cursor: pointer; }
+.photo-privacy:hover, .photo-privacy:focus-visible { background: rgb(0 0 0 / 0.85); }
 .photo-wall { margin-top: 16px; }
 .photo-post { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .photo-post .input { flex: 1 1 220px; }
@@ -810,3 +810,14 @@ dd.bad { color: #ff6b6b; }
 .bn-who .secondary.inline, .bn-who .secondary { margin-left: 0; }
 .bn-title { display: inline-flex; align-items: center; gap: 14px; }
 .bn-title svg { width: 1.2em; height: .82em; }
+
+.stress-rating { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 12px 16px; margin-bottom: 12px; }
+.stress-rating .stars { font-size: 22px; letter-spacing: 2px; color: #f5b301; }
+.stress-rating strong { font-size: 20px; }
+.stress-rating .rating-word { font-weight: 700; text-transform: uppercase; }
+.rating-good .rating-word { color: #2e9d57; }
+.rating-okay .rating-word { color: #c58a00; }
+.rating-bad .rating-word, .rating-shitty .rating-word { color: var(--danger, #c0392b); }
+
+.store-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.store-row .input-short { width: 7rem; }

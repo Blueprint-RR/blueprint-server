@@ -82,7 +82,7 @@ function playerPayload(playerId, presence, callerVersion, viewerId = playerId) {
 
 /** What the client is told about an instance. The Photon room id only goes to the player joining it. */
 /** A private instance, or one of a room set to Private (a dorm made private): not shown to anyone else. */
-const hiddenInstance = (instance) => instance.roomInstanceType === INSTANCE_TYPE.Private || getRoomById(instance.roomId)?.Accessibility === ACCESSIBILITY.Private
+const hiddenInstance = (instance) => (instance.isPrivate && instance.roomInstanceType !== INSTANCE_TYPE.Dormroom) || getRoomById(instance.roomId)?.Accessibility === ACCESSIBILITY.Private
 
 function publicInstance(instance, withPhotonRoom = true) {
 	return {
@@ -141,7 +141,7 @@ function resolveInstance(room, accountId, { isPrivate = false, subRoomId, gate =
 	if (!instance) {
 		instance = createInstance({
 			ownerAccountId: accountId, roomId: f.roomId, subRoomId: f.subRoomId, location: f.location, dataBlob: f.dataBlob,
-			name: f.name, maxCapacity: f.maxCapacity, isPrivate, roomInstanceType: isPrivate ? INSTANCE_TYPE.Private : f.roomInstanceType,
+			name: f.name, maxCapacity: f.maxCapacity, isPrivate, roomInstanceType: f.roomInstanceType, // privacy is isPrivate; type 1 reads as an invalid instance
 		})
 	}
 	return { instance, errorCode: ERROR.Success }

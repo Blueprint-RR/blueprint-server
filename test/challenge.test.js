@@ -121,6 +121,6 @@ test('daily objectives keep each player\'s progress and answer in the client\'s 
 	const after = await (await fresh.call('GET', '/svc/econ/api/objectives/v1/myprogress')).json()
 	assert.deepEqual(after.Objectives, [{ Index: 1, Group: 2, Progress: 3, VisualProgress: 3, IsCompleted: false, HasClaimedReward: false }])
 	assert.equal(after.ObjectiveGroups[0].Group, 2)
-	assert.deepEqual(await (await fresh.call('POST', '/svc/econ/api/objectives/v1/cleargroup', { group: 2 })).json(), [])
+	assert.equal((await (await fresh.call('POST', '/svc/econ/api/objectives/v1/cleargroup', { group: 2 })).json()).group, 2)
 	assert.deepEqual((await (await fresh.call('GET', '/svc/econ/api/objectives/v1/myprogress')).json()).Objectives, first.Objectives)
 })

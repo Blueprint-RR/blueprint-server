@@ -281,6 +281,22 @@ clubs.post('/subscription/:accountId(\\d+)', requireAccount, (req, res) => {
 	res.json({ value: membershipId, success: true, errorId: null, error: null })
 })
 
+// Unsubscribing: DELETE subscription/{creator}, or subscription/v1/cancel naming the creator.
+function unsubscribe(req, res, creatorId) {
+	const club = Number.isSafeInteger(creatorId) ? subscriptionClubOf(creatorId) : null
+	if (club) {
+		db.prepare('DELETE FROM club_members WHERE club_id = ? AND account_id = ? AND membership_type <> ?').run(club.ClubId, req.accountId, MEMBERSHIP.Banned)
+		recount(club.ClubId)
+	}
+	res.json({ value: null, success: true, errorId: null, error: null })
+}
+clubs.delete('/subscription/:accountId(\\d+)', requireAccount, (req, res) => unsubscribe(req, res, Number(req.params.accountId)))
+clubs.all('/subscription/v1/cancel', requireAccount, (req, res) =>
+	unsubscribe(req, res, int(formField(req, 'accountId') || formField(req, 'AccountId') || formField(req, 'creatorAccountId') || String(req.query.accountId ?? ''))))
+
+// The creators gaining the most subscribers today. Nothing tracks that per day here.
+clubs.get('/subscription/top/creators/today', (_req, res) => res.json([]))
+
 clubs.get('/subscription/subscriberCount/:accountId(\\d+)', (req, res) => {
 	res.json(subscriberCounts(Number(req.params.accountId)).shown)
 })

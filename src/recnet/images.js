@@ -152,6 +152,11 @@ export function deleteImage(image) {
 
 export const imageById = (id) => byId(id)
 
+/** Makes a photo public (1) or private (0). */
+export function setImageAccessibility(image, accessibility) {
+	db.prepare('UPDATE images SET accessibility = ? WHERE id = ?').run(accessibility, image.Id)
+}
+
 /** '.png' or '.jpg' for the bytes of a PNG or JPEG, else null. The game (Unity) can show only those two. */
 export function gameImageExtension(bytes) {
 	if (!Buffer.isBuffer(bytes) || bytes.length < 4) return null

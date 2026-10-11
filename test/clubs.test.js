@@ -130,6 +130,13 @@ test('subscribing to a creator counts them a subscriber, once; you can\'t subscr
 	await send(member, 'POST', `/subscription/${owner.id}`)
 	assert.equal(await get(null, `/svc/clubs/subscription/subscriberCount/${owner.id}`), 1)
 	assert.deepEqual(await get(member, '/svc/clubs/subscription/mine/member'), [{ AccountId: owner.id, ClubId: details.clubId, SubscriberCount: 1 }])
+	// unsubscribing, either way the game asks
+	assert.equal((await send(member, 'DELETE', `/subscription/${owner.id}`)).status, 200)
+	assert.equal(await get(null, `/svc/clubs/subscription/subscriberCount/${owner.id}`), 0)
+	await send(member, 'POST', `/subscription/${owner.id}`)
+	await member.call('POST', '/svc/clubs/subscription/v1/cancel', `accountId=${owner.id}`, 'application/x-www-form-urlencoded')
+	assert.deepEqual(await get(member, '/svc/clubs/subscription/mine/member'), [])
+	await send(member, 'POST', `/subscription/${owner.id}`)
 	// a subscription club is not a "club" anywhere else
 	assert.deepEqual(await get(owner, '/svc/clubs/club/mine/created'), [])
 	assert.deepEqual((await get(null, '/svc/clubs/club/search')).Clubs, [])

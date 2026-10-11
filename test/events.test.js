@@ -25,7 +25,12 @@ test('making an event: the creator is going and gets told; bad times and long na
 	const made = await (await make({ PlayerEvent: { Name: 'Paintball night', Description: 'bring friends', RoomId: roomId, StartTime: iso(start), EndTime: iso(start + 2 * hour), Accessibility: 0, Tags: ['#Game', 'meetup'] } })).json()
 	assert.equal(made.Result, 0)
 	eventId = made.PlayerEvent.PlayerEventId
-	assert.deepEqual(made.PlayerEvent.Tags, ['game', 'meetup'])
+	// Broadcasting from an instance shows on the event; null stops it.
+	const cast = await (await host.call('POST', '/svc/api/api/playerevents/v1/broadcast', { PlayerEventId: eventId, BroadcastingRoomInstanceId: 77 })).json()
+	assert.equal(cast.PlayerEvent.BroadcastingRoomInstanceId, 77)
+	assert.equal((await (await host.call('POST', '/svc/api/api/playerevents/v1/broadcast', { PlayerEventId: eventId, BroadcastingRoomInstanceId: null })).json()).PlayerEvent.BroadcastingRoomInstanceId, null)
+	assert.deepEqual(made.PlayerEvent.Tags.map((t) => t.Tag), ['game', 'meetup'])
+	assert.deepEqual(made.TagModifyResult.Tags, ['game', 'meetup'])
 	assert.equal(made.PlayerEvent.AttendeeCount, 1)
 	assert.equal(made.PlayerEvent.ImageName, '')
 	assert.ok(!('State' in made.PlayerEvent))
@@ -92,7 +97,7 @@ test('only the host edits the event, everyone going hears about it, and cancelli
 
 	assert.equal((await (await host.call('PUT', `/svc/api/api/playerevents/v2/${eventId}/accessibility`, 'accessibility=Public', FORM)).json()).PlayerEvent.Accessibility, 1)
 	assert.equal((await host.call('PUT', `/svc/api/api/playerevents/v2/${eventId}/accessibility`, 'accessibility=7', FORM)).status, 400)
-	assert.deepEqual((await (await host.call('PUT', `/svc/api/api/playerevents/v2/${eventId}/tags`, ['coop'])).json()).PlayerEvent.Tags, ['coop'])
+	assert.deepEqual((await (await host.call('PUT', `/svc/api/api/playerevents/v2/${eventId}/tags`, ['coop'])).json()).PlayerEvent.Tags.map((t) => t.Tag), ['coop'])
 	assert.equal((await (await host.call('PUT', `/svc/api/api/playerevents/v2/${eventId}/description`, 'description=new plan', FORM)).json()).PlayerEvent.Description, 'new plan')
 
 	// now public, so their public events list shows it

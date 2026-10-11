@@ -179,3 +179,31 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
   links Fedora's Steam account (76561199824427545) to Coach and whitelists it. Panel gifts: item search is a dropdown,
   and the gift box type (gift context) is chosen; default 500 (store gift box), since context 0 can show
   "cannot display". Private rooms from the watch work.
+
+## lunar's bug list (2026-10-11)
+1. Events: creating says "An Error Occurred" but the event still appears. Joining is untested.
+2. Broadcasting / broadcast volume: assume broken, check it.
+3. "Photos in this room" (new and most cheered) is empty for photos taken in the room.
+4. Room cheer/favorite: verify it works.
+5. Going to a private RecCenter from inside RecCenter sends you to the dorm, with no error.
+6. Weekly challenges: completing individual challenges must work.
+7. Clothing: every item must be in the catalog and searchable with the dev locker (the Bishop set is missing).
+8. Community board videos: does the patch need to handle them?
+9. Panel: switch a photo between private and public (from the photos list and the player profile).
+10. Panel: create test cases (they can't be made in game).
+11. Scheduled maintenance sometimes sends only a coach message instead of running the maintenance event.
+12. Stress test: show a rating (stars, percent, good/bad/shitty).
+Future (modding stage): launcher (VR/screen), redo the skin, dev cheats in the watch, custom watch themes and a fully customizable watch, the Minecraft stuff, custom item skins, custom consumables, clothing recolors, maybe Rec Room Studio.
+Done 2026-10-11 (bug list):
+- 1 events: PlayerEvent.Tags as {Tag,Type} (build > 20230414). Also similar rooms answers a page, referral progress is an object, objectives cleargroup is an object.
+- 2 broadcasting: POST playerevents/v1/broadcast added; the body field names are guessed, untested in game.
+- 3 room photos: the feed was fine, the photos were private.
+- 4 room cheers: rooms/cheeredby/me added, with tests.
+- 5 private instance: send the room's own instance type plus isPrivate (type 1 = invalid -> dorm).
+- 6 challenges: the server path is tested. In game, untested until a challenge is completed.
+- 7 clothing: static/wardrobe.json from the game's AvatarItemWardrobeRuntimeConfig (tools/build-wardrobe.py) merged into the catalog. Bishop is in. ~1880 unnamed wardrobe ids (materials?) are skipped.
+- 8 board videos: patch-side, still open (the VideoPlayer hook never installs).
+- 9 panel photo public/private (BlueNet + profile). 10 panel test cases (Cases page).
+- 11 maintenance: the game only shows its notice at 1-60 min. "Now" sent 0, which showed nothing. Now clamped, plus a 60-min reminder.
+- 12 stress rating (score %, stars, good/okay/bad/shitty).
+- subscriptions: unsubscribe (DELETE subscription/{id}, subscription/v1/cancel) and top/creators/today.

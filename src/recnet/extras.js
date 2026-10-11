@@ -179,7 +179,8 @@ const BALANCE_ADD = { 100: 25, 101: 100 }
 econExtras.get('/api/storefronts/v1/balanceAddType/:currencyType/:addType', (req, res) =>
 	res.json(Number(req.params.currencyType) === 2 ? BALANCE_ADD[Number(req.params.addType)] ?? 0 : 0))
 econExtras.get('/api/subscriptionseasons/v1/seasons/current', (_req, res) => res.json([]))
-econExtras.get(['/api/makerai/checkfreetrialeligibility', '/api/incentivizedreferrals/progress'], (_req, res) => res.json(false))
+econExtras.get('/api/makerai/checkfreetrialeligibility', (_req, res) => res.json(false))
+econExtras.get('/api/incentivizedreferrals/progress', (_req, res) => res.json({ success: true, value: { ReferralsVerifiedCount: 0, PlayerReferralRewards: [] } }))
 econExtras.get(['/econ/roomInventory/room/:roomId', '/econ/roomInventory/room/:roomId/player',
 	'/econ/roomInventoryItemTags/room/:roomId', '/econ/roomGiftDropShops/room/:roomId',
 	'/api/roomconsumables/v1/roomConsumable/room/:roomId/me', '/api/ugcPurchasables/v1/items/room/:roomId'], (_req, res) => res.json([]))
@@ -202,7 +203,8 @@ econExtras.post('/api/objectives/v1/updateobjective', requireAccount, (req, res)
 econExtras.all('/api/objectives/v1/cleargroup', requireAccount, (req, res) => {
 	const group = Number.parseInt(field(req, 'group') || field(req, 'Group') || String(req.query.group ?? ''), 10)
 	if (Number.isInteger(group)) db.prepare('DELETE FROM objective_progress WHERE account_id = ? AND grp = ?').run(req.accountId, group)
-	res.json([])
+	// The group's state, like updateobjective answers. A bare [] fails to parse ("Local objective state will not be reflected").
+	res.json({ group: Number.isInteger(group) ? group : 0, isCompleted: false, clearedAt: new Date().toISOString() })
 })
 econExtras.post(['/api/checklist/v1/complete', '/api/checklist/v2/complete'], requireAccount, (_req, res) =>
 	res.json({ BalanceUpdates: [{ UpdateResponse: 303, Data: [] }], Balance: 0, CurrencyType: 2, BalanceType: -2 })

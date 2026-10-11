@@ -101,6 +101,22 @@ test('official rooms resolve by name and two players going to one share the inst
 	const again = (await (await a.call('POST', '/svc/match/matchmake/room/' + rec.RoomId)).json()).roomInstance
 	assert.notEqual(again.roomInstanceId, first.roomInstanceId)
 	assert.equal((await (await a.call('POST', '/svc/match/matchmake/room/999999')).json()).errorCode, 20)
+	// A private instance of a public room: a fresh one, marked private, but still the room's own type (1 hangs the game).
+	const alone = (await (await a.call('POST', '/svc/match/matchmake/room/' + rec.RoomId, 'JoinMode=2', 'application/x-www-form-urlencoded')).json()).roomInstance
+	assert.notEqual(alone.roomInstanceId, again.roomInstanceId)
+	assert.equal(alone.isPrivate, true)
+	assert.equal(alone.roomInstanceType, 0)
+	// Cheering and favoriting a room toggle, and the "by me" lists follow.
+	const cheer = (method) => a.call(method, `/svc/rooms/rooms/${rec.RoomId}/interactionby/me/cheer`)
+	const fav = (method) => a.call(method, `/svc/rooms/rooms/${rec.RoomId}/interactionby/me/favorite`)
+	const ids = async (path) => (await (await a.call('GET', path)).json()).map((r) => r.RoomId)
+	assert.equal((await (await cheer('PUT')).json()).Cheered, true)
+	assert.deepEqual(await ids('/svc/rooms/rooms/cheeredby/me'), [rec.RoomId])
+	assert.equal((await (await cheer('PUT')).json()).Cheered, false)
+	assert.deepEqual(await ids('/svc/rooms/rooms/cheeredby/me'), [])
+	assert.equal((await (await fav('PUT')).json()).Favorited, true)
+	assert.deepEqual(await ids('/svc/rooms/rooms/favoritedby/me'), [rec.RoomId])
+	assert.equal((await (await fav('DELETE')).json()).Favorited, false)
 	const hot = await (await fetch(GAME + '/svc/rooms/rooms/hot?tag=rro')).json()
 	assert.ok(hot.Results.length > 5 && typeof hot.TotalResults === 'number')
 	const visited = await (await a.call('GET', '/svc/rooms/rooms/visitedby/me')).json()

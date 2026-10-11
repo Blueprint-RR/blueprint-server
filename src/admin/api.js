@@ -23,13 +23,14 @@ import { allRoomSummaries, answerRoomRoleInvite, clearSubRoomSave, getRoomById, 
 import { broadcast, connectedAccountIds } from '../recnet/notify.js'
 import { acceptFriendRequest, relationshipsOf, removeFriend, sendFriendRequest, sendMessage, sendPlayerMessage, setRelationshipFlag } from '../recnet/social.js'
 import { IMAGE_DIR } from '../recnet/img.js'
-import { IMAGE_TYPE, deleteImage, gameImageExtension, imageById, saveImage } from '../recnet/images.js'
+import { IMAGE_TYPE, deleteImage, gameImageExtension, imageById, saveImage, setImageAccessibility } from '../recnet/images.js'
 import { censorSlurs } from '../slurs.js'
 import { sendDirectChat } from '../recnet/chat.js'
 import { acceptLatestInvite, joinPlayerInstance } from '../recnet/match.js'
 import { balanceOf, credit, pushGift, setBalance } from '../recnet/wallet.js'
 import { grantGiftDrop } from '../recnet/store.js'
 import { catalog, searchCatalog } from '../recnet/catalog.js'
+import { STOREFRONT_NAMES, isEdited, resetStorefront, saveStorefront, storefront, storefrontTypes } from '../storefronts.js'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
@@ -44,7 +45,7 @@ import { banLength, parseDuration } from '../duration.js'
 import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
 import { subscriberCounts } from '../recnet/clubs.js'
 import { signOutNow } from '../cases.js'
-import { actOnCase, banPlayer, caseCounts, fileReport, getCase, listCases, openCaseCount } from '../cases.js'
+import { CATEGORY_NAMES, actOnCase, banPlayer, caseCounts, fileReport, getCase, listCases, openCaseCount } from '../cases.js'
 import { cancelMaintenance, coachAnnounce, endMaintenance, maintenanceActive, maintenanceState, scheduleMaintenance, start, startMaintenanceNow } from '../maintenance.js'
 
 export const adminApi = Router()
@@ -613,6 +614,16 @@ adminApi.post('/players/:id/photos', need('players'), (req, res) => {
 	res.json({ id: image.Id, name: image.ImageName })
 })
 
+// Make one of a player's photos public or private: { private: true|false }.
+adminApi.patch('/players/:id/photos/:photoId', need('players'), (req, res) => {
+	const image = imageById(Number(req.params.photoId))
+	if (!image || image.PlayerId !== Number(req.params.id)) return fail(res, 404, 'No such photo.')
+	if (typeof req.body?.private !== 'boolean') return fail(res, 400, 'Say whether the photo is private.')
+	setImageAccessibility(image, req.body.private ? 0 : 1)
+	audit('admin', `made a photo of account ${image.PlayerId} ${req.body.private ? 'private' : 'public'}`, { actor: req.login.username, accountId: image.PlayerId })
+	res.json({ id: image.Id, private: req.body.private })
+})
+
 adminApi.delete('/players/:id/photos/:photoId', need('players'), (req, res) => {
 	const image = imageById(Number(req.params.photoId))
 	if (!image || image.PlayerId !== Number(req.params.id)) return fail(res, 404, 'No such photo.')
@@ -875,6 +886,106 @@ adminApi.delete('/unanswered', need('server'), (req, res) => {
 	res.json({ ok: true })
 })
 
+// ---- the store: what each storefront sells, and for how much ----
+
+const STORE_CURRENCIES = { 2: 'Tokens', 0: 'Tickets', 3: 'Gold', 4: 'Silver' }
+const itemKind = (d) => (d.IsQuery ? 'random' : d.AvatarItemDesc ? 'avatar' : d.EquipmentModificationGuid ? 'equipment' : d.ConsumableItemDesc ? 'consumable' : 'other')
+const toStoreRow = (item) => ({
+	id: item.PurchasableItemId, name: item.GiftDrop.FriendlyName || '(unnamed)', kind: itemKind(item.GiftDrop), rarity: item.GiftDrop.Rarity ?? 0,
+	key: item.GiftDrop.AvatarItemDesc || item.GiftDrop.EquipmentModificationGuid || item.GiftDrop.ConsumableItemDesc || '',
+	prices: item.Prices.map((p) => ({ currencyType: p.CurrencyType, price: p.Price })), featured: !!item.IsFeatured,
+})
+const storeType = (req, res) => {
+	const type = Number(req.params.type)
+	const sf = Number.isSafeInteger(type) ? storefront(type) : null
+	if (!sf) { fail(res, 404, 'No such storefront.'); return null }
+	return { type, sf: structuredClone(sf) }
+}
+const validPrice = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 10_000_000
+
+adminApi.get('/store', need('server'), (_req, res) => res.json({
+	currencies: STORE_CURRENCIES,
+	storefronts: storefrontTypes().map((type) => ({ type, name: STOREFRONT_NAMES[type] ?? `Storefront ${type}`, items: storefront(type)?.StoreItems.length ?? 0, edited: isEdited(type) })),
+}))
+
+adminApi.get('/store/:type', need('server'), (req, res) => {
+	const found = storeType(req, res)
+	if (!found) return
+	res.json({ type: found.type, name: STOREFRONT_NAMES[found.type] ?? `Storefront ${found.type}`, edited: isEdited(found.type), items: found.sf.StoreItems.map(toStoreRow) })
+})
+
+// An item's price (in one currency; sets the subscriber price too) and whether it's featured.
+adminApi.patch('/store/:type/items/:id', need('server'), (req, res) => {
+	const found = storeType(req, res)
+	if (!found) return
+	const item = found.sf.StoreItems.find((i) => i.PurchasableItemId === Number(req.params.id))
+	if (!item) return fail(res, 404, 'That storefront has no such item.')
+	const body = req.body ?? {}
+	if (body.price !== undefined) {
+		if (!validPrice(body.price)) return fail(res, 400, 'A price is a whole number from 0 up.')
+		const currencyType = Number(body.currencyType ?? item.Prices[0]?.CurrencyType ?? 2)
+		if (!(currencyType in STORE_CURRENCIES)) return fail(res, 400, 'No such currency.')
+		const price = { CurrencyType: currencyType, Price: body.price, StorefrontSaleData: null, Type: 0 }
+		item.Prices = [price]
+		item.SubscriberPrices = [{ ...price }]
+	}
+	if (body.featured !== undefined) item.IsFeatured = body.featured === true
+	saveStorefront(found.type, found.sf)
+	audit('admin', `changed ${item.GiftDrop.FriendlyName || 'an item'} in storefront ${found.type}`, { actor: req.login.username })
+	res.json(toStoreRow(item))
+})
+
+adminApi.delete('/store/:type/items/:id', need('server'), (req, res) => {
+	const found = storeType(req, res)
+	if (!found) return
+	const at = found.sf.StoreItems.findIndex((i) => i.PurchasableItemId === Number(req.params.id))
+	if (at < 0) return fail(res, 404, 'That storefront has no such item.')
+	const [gone] = found.sf.StoreItems.splice(at, 1)
+	saveStorefront(found.type, found.sf)
+	audit('admin', `took ${gone.GiftDrop.FriendlyName || 'an item'} out of storefront ${found.type}`, { actor: req.login.username })
+	res.json({ ok: true })
+})
+
+// Puts a catalog item up for sale: { kind: avatar|equipment|consumable, key, price, currencyType, featured }.
+adminApi.post('/store/:type/items', need('server'), (req, res) => {
+	const found = storeType(req, res)
+	if (!found) return
+	const body = req.body ?? {}
+	const list = body.kind === 'equipment' ? catalog.equipment : body.kind === 'consumable' ? catalog.consumables : body.kind === 'avatar' ? catalog.avatarItems : null
+	if (!list) return fail(res, 400, 'Pick what kind of item it is.')
+	const entry = list.find((i) => (i.AvatarItemDesc ?? i.ModificationGuid ?? i.ConsumableItemDesc) === body.key)
+	if (!entry) return fail(res, 404, 'No such item in the catalog.')
+	if (!validPrice(body.price)) return fail(res, 400, 'A price is a whole number from 0 up.')
+	const currencyType = Number(body.currencyType ?? 2)
+	if (!(currencyType in STORE_CURRENCIES)) return fail(res, 400, 'No such currency.')
+	const already = found.sf.StoreItems.find((i) => [i.GiftDrop.AvatarItemDesc, i.GiftDrop.EquipmentModificationGuid, i.GiftDrop.ConsumableItemDesc].includes(body.key))
+	if (already) return fail(res, 409, 'That storefront already sells it.')
+	// ids above everything any storefront uses, so a purchase finds this item and nothing else
+	const id = Math.max(900000, ...storefrontTypes().flatMap((t) => storefront(t)?.StoreItems ?? []).map((i) => i.PurchasableItemId)) + 1
+	const price = { CurrencyType: currencyType, Price: body.price, StorefrontSaleData: null, Type: 0 }
+	const item = {
+		GiftDrop: {
+			AvatarItemDesc: entry.AvatarItemDesc ?? '', AvatarItemType: entry.AvatarItemType ?? 0, ConsumableItemDesc: entry.ConsumableItemDesc ?? '', Context: 0,
+			Currency: 0, CurrencyType: 0, EquipmentModificationGuid: entry.ModificationGuid ?? '', EquipmentPrefabName: entry.PrefabName ?? '',
+			FriendlyName: entry.FriendlyName ?? '', GiftDropId: id, IsQuery: false, ItemSetFriendlyName: '', ItemSetId: 0, Rarity: entry.Rarity ?? 0,
+			SubscribersOnly: false, Tooltip: entry.Tooltip ?? '', Unique: false,
+		},
+		IsFeatured: body.featured === true, Prices: [price], PurchasableItemId: id, SubscriberPrices: [{ ...price }], Type: 0,
+	}
+	found.sf.StoreItems.unshift(item)
+	saveStorefront(found.type, found.sf)
+	audit('admin', `put ${item.GiftDrop.FriendlyName || 'an item'} up for sale in storefront ${found.type}`, { actor: req.login.username })
+	res.json(toStoreRow(item))
+})
+
+adminApi.post('/store/:type/reset', need('server'), (req, res) => {
+	const type = Number(req.params.type)
+	if (!storefrontTypes().includes(type)) return fail(res, 404, 'No such storefront.')
+	resetStorefront(type)
+	audit('admin', `reset storefront ${type} to the original`, { actor: req.login.username })
+	res.json({ ok: true, edited: isEdited(type) })
+})
+
 // ---- gifts: an item (or tokens) in a gift box, opened in game like any other ----
 
 adminApi.get('/catalog', need('players'), (req, res) => {
@@ -1115,6 +1226,26 @@ adminApi.put('/challenge', need('server'), (req, res) => {
 adminApi.get('/cases', need('cases'), (req, res) => {
 	const playerId = req.query.player ? Number(req.query.player) : null
 	res.json({ cases: listCases({ status: req.query.status === 'closed' ? 'closed' : 'open', playerId: Number.isSafeInteger(playerId) ? playerId : null }), open: openCaseCount(), counts: caseCounts() })
+})
+
+// A test case, filed from the panel: { player (username or id), category, details, reporter (optional,
+// Coach by default) }. It is an ordinary report, so it can be closed with any outcome to try it out.
+adminApi.post('/cases', need('cases'), (req, res) => {
+	const find = (v) => {
+		const s = String(v ?? '').trim().replace(/^@/, '')
+		return /^\d+$/.test(s) ? getAccount(Number(s)) : s ? getAccountByUsername(s) : null
+	}
+	const reported = find(req.body?.player)
+	if (!reported) return fail(res, 404, 'No player by that name or id.')
+	const reporter = req.body?.reporter ? find(req.body.reporter) : getAccount(COACH_ID)
+	if (!reporter) return fail(res, 404, 'No reporting player by that name or id.')
+	if (reporter.id === reported.id) return fail(res, 400, 'A player cannot report themselves.')
+	const category = Number(req.body?.category ?? 0)
+	if (!(String(category) in CATEGORY_NAMES)) return fail(res, 400, 'Pick a report category.')
+	const id = fileReport(reporter.id, { reportedId: reported.id, category, details: String(req.body?.details ?? '').trim() || 'Test case from the panel' })
+	if (id === null) return fail(res, 400, 'That report could not be filed.')
+	audit('admin', `filed test case ${id} against ${reported.username}`, { actor: req.login.username, accountId: reported.id })
+	res.json(getCase(id))
 })
 
 adminApi.get('/cases/:id', need('cases'), (req, res) => {

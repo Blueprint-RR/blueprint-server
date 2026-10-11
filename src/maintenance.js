@@ -17,7 +17,10 @@ const LOGOUT_FORCED = 3
 const COACH_MESSAGE = 100
 // "Now" still gives the game a moment to play its maintenance warning before everyone is signed out.
 const NOW_GRACE_MS = 15_000
-const REMINDERS_MIN = [30, 15, 5, 1]
+// The game counts down by itself from the minutes it is sent, and only shows its maintenance notice
+// with 1 to 60 minutes left: 0 ends the countdown with nothing on screen, and over 60 waits silently.
+const REMINDERS_MIN = [60, 30, 15, 5, 1]
+const gameMinutes = (minutes) => Math.min(60, Math.max(1, minutes))
 let timers = []
 
 export const isStaffRole = (role) => (GAME_ROLES[role] ?? []).some((r) => r === 'developer' || r === 'moderator')
@@ -47,7 +50,7 @@ export function coachAnnounce(text, { keep = false } = {}) {
 /** The game's own maintenance warning (ServerMaintenance), and the same in words from Coach. */
 function warn(minutes) {
 	const message = getSetting('maintenanceMessage')
-	broadcast(NOTIFY.ServerMaintenance, { StartsInMinutes: minutes })
+	if (minutes <= 60) broadcast(NOTIFY.ServerMaintenance, { StartsInMinutes: gameMinutes(minutes) })
 	const when = minutes <= 0 ? 'now' : `in ${minutes} minute${minutes === 1 ? '' : 's'}`
 	coachAnnounce(`Blueprint is going down for maintenance ${when}.${message ? ' ' + message : ''}`)
 }

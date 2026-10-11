@@ -6,6 +6,18 @@ import { staticJson } from '../config.js'
 
 export const catalog = staticJson('catalog.json')
 
+// Plus every item the game's own wardrobe has that no store ever sold (the Bishop set and the like), from
+// static/wardrobe.json (tools/build-wardrobe.py). They have no store names, so they go by their prefab's.
+{
+	const base = (desc) => desc.split(',')[0]
+	const known = new Set(catalog.avatarItems.map((i) => base(i.AvatarItemDesc)))
+	for (const [desc, name] of Object.entries(staticJson('wardrobe.json'))) {
+		if (known.has(base(desc))) continue
+		known.add(base(desc))
+		catalog.avatarItems.push({ AvatarItemDesc: desc, AvatarItemType: 0, FriendlyName: name, Tooltip: '', Rarity: 0 })
+	}
+}
+
 export const hasDevLocker = (accountId) => {
 	const account = accountId === null || accountId === undefined ? null : getAccount(accountId)
 	return !!account && accountData(account).devLocker === true

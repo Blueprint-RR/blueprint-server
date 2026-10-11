@@ -269,6 +269,7 @@ const pages = {
   audit: { title: "Audit log", render: auditPage, needs: "audit" },
   cases: { title: "Cases", render: casesPage, needs: "cases", count: () => state.openCases || null },
   board: { title: "Board", render: boardPage, needs: "server" },
+  store: { title: "Store", render: storePage, needs: "server" },
   challenge: { title: "Weekly challenge", render: challengePage, needs: "server" },
   tips: { title: "Loading screen", render: tipsPage, needs: "server" },
   server: { title: "Server", render: serverPage, needs: "server", count: () => state.server.unanswered.length || null },
@@ -311,6 +312,13 @@ async function loadRoute() {
   if (key === "stress" && can("server")) {
     try { ui.stress = await call("GET", "/stress"); } catch (err) { toast(err.message); }
     watchStress();
+  }
+  if (key === "store" && can("server")) {
+    try {
+      ui.store = await call("GET", "/store");
+      const type = /^\d+$/.test(sub ?? "") ? Number(sub) : 3;
+      ui.storefront = await call("GET", "/store/" + type);
+    } catch (err) { toast(err.message); }
   }
   if (key === "board" && can("server")) {
     try { ui.board = await call("GET", "/board"); } catch (err) { toast(err.message); }
@@ -924,6 +932,7 @@ function statsSection(st, p) {
         ${st.made.photos.length ? `<div class="photo-strip">${st.made.photos.map((ph) => `<figure class="photo-tile">
           <img src="../svc/img/${encodeURIComponent(ph.name)}" alt="" loading="lazy" title="${esc(when(ph.createdAt))}${ph.accessibility === 0 ? " · private" : ""}">
           ${can("players") ? `<button class="photo-del" type="button" data-action="player-photo-delete" data-id="${p.account}" data-photo="${ph.id}" aria-label="Delete this photo" title="Delete">×</button>` : ""}
+          ${can("players") ? `<button class="photo-privacy" type="button" data-action="player-photo-privacy" data-id="${p.account}" data-photo="${ph.id}" data-private="${ph.accessibility === 0}" title="${ph.accessibility === 0 ? "Private: click to make public" : "Public: click to make private"}">${ph.accessibility === 0 ? "Private" : "Public"}</button>` : ""}
         </figure>`).join("")}</div>` : '<p class="hint">No photos yet.</p>'}
       </div>
       <div class="panel edit stat-lines">
@@ -939,6 +948,9 @@ function statsSection(st, p) {
 }
 
 const CASE_ACTIONS = [["warn", "Warn"], ["kick", "Kick from room"], ["ban", "Ban"], ["dismiss", "Dismiss"]];
+
+// The game's report categories (the server's CATEGORY_NAMES), for a test case.
+const CASE_CATEGORIES = [[0, "Unspecified"], [6, "Game conduct"], [100, "Underage"], [101, "Sexual content"], [102, "Hate or harassment"], [103, "Griefing"], [104, "Cheating"], [105, "Impersonation"], [106, "Spam"], [-1, "Moderator"]];
 
 function casesPage() {
   const cases = ui.cases ?? [];
@@ -982,6 +994,20 @@ function casesPage() {
         <div><dt>All time</dt><dd>${ui.caseCounts.total.toLocaleString()}</dd></div>
       </dl>` : ""}
     </header>
+    ${can("cases") ? `<form class="section" data-form="case-new" novalidate>
+      <div class="section-head"><div><h2>File a test case</h2><p>A report like one from the game, to try closing it. Coach is the reporter unless you name someone.</p></div></div>
+      <div class="panel edit">
+        <div class="pair">
+          <div class="field"><label for="cn-player">Reported player</label><input class="input" id="cn-player" name="player" autocomplete="off" spellcheck="false" placeholder="username or account id"></div>
+          <div class="field"><label for="cn-reporter">Reported by (optional)</label><input class="input" id="cn-reporter" name="reporter" autocomplete="off" spellcheck="false" placeholder="Coach"></div>
+        </div>
+        <div class="pair">
+          <div class="field"><label for="cn-category">Category</label><select class="select" id="cn-category" name="category">${CASE_CATEGORIES.map(([v, l]) => `<option value="${v}"${v === 103 ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+          <div class="field"><label for="cn-details">Details</label><input class="input" id="cn-details" name="details" maxlength="2000" placeholder="Test case from the panel"></div>
+        </div>
+        <button class="btn btn-primary" type="submit">File it</button>
+      </div>
+    </form>` : ""}
     <section class="section">
       <div class="chips" role="group" aria-label="Show">
         <a class="chip" href="#/cases" aria-pressed="${open}">Open</a>
@@ -989,6 +1015,83 @@ function casesPage() {
       </div>
       ${rows || `<div class="panel"><div class="empty"><strong>${open ? "No open cases" : "No closed cases yet"}</strong>${open ? "Reports from the game show up here." : ""}</div></div>`}
     </section>`;
+}
+
+// ---- the store: each storefront's items, prices and what's featured ----
+
+const STORE_KINDS = { avatar: "Clothing", equipment: "Equipment skin", consumable: "Consumable", random: "Random box", other: "Other" };
+const STORE_SHOWN = 150;
+function storePage() {
+  const st = ui.store, sf = ui.storefront;
+  const head = `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Store</h1>
+      <p class="lede">What each storefront sells and for how much. Changes are saved on the server straight away, kept through restarts, and players see them the next time they open that store.</p>
+    </header>`;
+  if (!st || !sf) return head + '<section class="section"><p class="hint">Loading...</p></section>';
+  const currencies = Object.entries(st.currencies);
+  const currencySelect = (name, value) => `<select class="select input-short" name="${name}">${currencies.map(([v, l]) => `<option value="${v}"${Number(v) === value ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  const q = (ui.storeSearch ?? "").trim().toLowerCase();
+  const matches = sf.items.filter((i) => !q || i.name.toLowerCase().includes(q) || i.key.toLowerCase() === q || String(i.id) === q);
+  const rows = matches.slice(0, STORE_SHOWN).map((i) => `
+    <tr>
+      <td><strong>${esc(i.name)}</strong><span class="secondary">${STORE_KINDS[i.kind] ?? i.kind} · rarity ${i.rarity} · #${i.id}</span></td>
+      <td><form class="store-row" data-form="store-item" data-id="${i.id}" novalidate>
+        <input class="input input-short" name="price" type="number" min="0" step="1" value="${i.prices[0]?.price ?? 0}" aria-label="Price">
+        ${currencySelect("currencyType", i.prices[0]?.currencyType ?? 2)}
+        <label class="check"><input type="checkbox" name="featured"${i.featured ? " checked" : ""}> Featured</label>
+        <button class="btn" type="submit">Save</button>
+        <button class="btn btn-quiet" type="button" data-action="store-remove" data-id="${i.id}">Remove</button>
+      </form></td>
+    </tr>`).join("");
+  return head + `
+    <section class="section">
+      <div class="chips" role="group" aria-label="Storefront">
+        ${st.storefronts.map((f) => `<a class="chip" href="#/store/${f.type}" aria-pressed="${f.type === sf.type}">${esc(f.name)} <span class="secondary inline">${f.items}${f.edited ? " · edited" : ""}</span></a>`).join("")}
+      </div>
+    </section>
+    <form class="section" data-form="store-add" novalidate>
+      <div class="section-head"><div><h2>Sell something in ${esc(sf.name)}</h2><p>Any item in the game. New ones go to the top of the store.</p></div></div>
+      <fieldset class="panel edit">
+        <legend>New item</legend>
+        <div class="pair">
+          <div class="field"><label for="sa-kind">What</label>
+            <select class="select" id="sa-kind" data-gift="kind" name="kind">
+              <option value="avatar">Clothing and accessories</option>
+              <option value="equipment">Equipment skins</option>
+              <option value="consumable">Consumables</option>
+            </select></div>
+          <div class="field combo" data-gift="pick-field"><label for="sa-search">Item</label>
+            <input class="input" id="sa-search" data-gift="search" placeholder="Start typing a name" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="sa-list">
+            <input type="hidden" data-gift="item" name="key">
+            <ul class="combo-list" id="sa-list" data-gift="list" role="listbox" hidden></ul></div>
+        </div>
+        <div class="pair">
+          <div class="field"><label for="sa-price">Price</label><input class="input input-short" id="sa-price" name="price" type="number" min="0" step="1" value="500"></div>
+          <div class="field"><label>Currency</label>${currencySelect("currencyType", 2)}</div>
+        </div>
+        <label class="check"><input type="checkbox" name="featured"> Featured</label>
+        <div class="edit-actions"><button class="btn btn-primary" type="submit">Put it up for sale</button></div>
+      </fieldset>
+    </form>
+    <section class="section">
+      <div class="section-head"><div><h2>${esc(sf.name)}: ${sf.items.length.toLocaleString()} items</h2>
+        <p>${sf.edited ? "Edited in the panel." : "The original, untouched."}${matches.length > STORE_SHOWN ? ` Showing the first ${STORE_SHOWN} of ${matches.length.toLocaleString()}; search to find the rest.` : ""}</p></div>
+        ${sf.edited ? `<button class="btn btn-danger" type="button" data-action="store-reset" data-id="${sf.type}">Reset to the original</button>` : ""}</div>
+      <input class="input" type="search" data-input="store-search" placeholder="Search by name or item id" value="${esc(ui.storeSearch ?? "")}">
+      <div class="panel"><table class="table">
+        <thead><tr><th>Item</th><th>Price</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="2"><span class="secondary">Nothing matches.</span></td></tr>'}</tbody>
+      </table></div>
+    </section>`;
+}
+
+async function reloadStore() {
+  ui.store = await call("GET", "/store");
+  ui.storefront = await call("GET", "/store/" + ui.storefront.type);
+  render();
 }
 
 // The weekly challenge: this week's five (picked by the server each week), and the reward for finishing them.
@@ -1128,12 +1231,22 @@ function openPhoto(index) {
       ${tagged.length ? `<p class="hint">With ${tagged.map((t) => `<a class="person-link" href="#/players/${t.id}" data-close>${esc(t.displayName)}</a>`).join(", ")}</p>` : ""}
       <div class="dialog-actions">
         <a class="btn btn-quiet" href="../svc/img/${encodeURI(ph.name)}" target="_blank" rel="noopener">Open full size</a>
+        ${can("players") && ph.player.username ? `<button class="btn" type="button" data-privacy>${ph.private ? "Make public" : "Make private"}</button>` : ""}
         ${can("players") ? `<button class="btn btn-danger" type="button" data-delete>Delete</button>` : ""}
         <button class="btn btn-quiet" type="button" data-close>Close</button>
       </div>
     </div>`;
   for (const el of dialog.querySelectorAll("[data-close]")) el.addEventListener("click", () => dialog.close());
   for (const el of dialog.querySelectorAll("[data-step]")) el.addEventListener("click", () => openPhoto(index + Number(el.dataset.step)));
+  dialog.querySelector("[data-privacy]")?.addEventListener("click", async () => {
+    try {
+      await call("PATCH", `/players/${ph.player.id}/photos/${ph.id}`, { private: !ph.private });
+      ph.private = !ph.private;
+      render();
+      toast(ph.private ? "Photo is private: only they can see it" : "Photo is public");
+      openPhoto(index);
+    } catch (err) { toast(err.message); }
+  });
   dialog.querySelector("[data-delete]")?.addEventListener("click", async () => {
     if (!confirm("Delete this photo? It's gone from their profile for good.")) return;
     try {
@@ -1814,6 +1927,11 @@ function stressPage() {
       <div class="section-head"><div><h2>${running ? "Running" : run.phase === "done" ? "Last run" : run.phase === "stopped" ? "Last run (stopped early)" : "Last run failed"}</h2>
         <p>${s.players} players for ${s.seconds}s, started by ${esc(run.by || "?")} ${ago(t(run.startedAt))}. ${run.phase === "setting up" ? "Making the players..." : run.phase === "cleaning up" ? "Cleaning up..." : ""}${run.error ? " Error: " + esc(run.error) : ""}</p></div>
         ${running ? '<button class="btn btn-danger" type="button" data-action="stress-stop">Stop</button>' : ""}</div>
+      ${run.rating ? `<div class="panel stress-rating rating-${run.rating.word}">
+        <span class="stars" aria-label="${run.rating.stars} out of 5 stars">${"★".repeat(run.rating.stars)}${"☆".repeat(5 - run.rating.stars)}</span>
+        <strong>${run.rating.score}%</strong> <span class="rating-word">${run.rating.word}</span>
+        <span class="secondary">p95 ${run.rating.p95Ms}ms · lost ${run.rating.lost.errors} for errors, ${run.rating.lost.speed} for speed, ${run.rating.lost.eventLoop} for event loop, ${run.rating.lost.hub} for hub</span>
+      </div>` : ""}
       <dl class="facts stat-facts">
         <div><dt>Time</dt><dd>${run.elapsedSeconds}s</dd></div>
         <div><dt>Requests</dt><dd>${run.total.count.toLocaleString()}</dd></div>
@@ -2054,6 +2172,37 @@ document.addEventListener("submit", (event) => {
     ui.busy = true;
     return call("POST", "/stress", { players, seconds, areas })
       .then(async () => { ui.stress = await call("GET", "/stress"); render(); watchStress(); toast("Stress test started"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "store-item") {
+    const price = Number(form.price.value);
+    if (!Number.isInteger(price) || price < 0) return toast("A price is a whole number from 0 up.");
+    ui.busy = true;
+    return call("PATCH", `/store/${ui.storefront.type}/items/${form.dataset.id}`, { price, currencyType: Number(form.currencyType.value), featured: form.featured.checked })
+      .then(async (row) => { await reloadStore(); toast(`Saved ${row.name}`); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "store-add") {
+    const price = Number(form.price.value);
+    if (!form.key.value) return toast("Pick an item from the list first.");
+    if (!Number.isInteger(price) || price < 0) return toast("A price is a whole number from 0 up.");
+    ui.busy = true;
+    return call("POST", `/store/${ui.storefront.type}/items`, { kind: form.kind.value, key: form.key.value, price, currencyType: Number(form.currencyType.value), featured: form.featured.checked })
+      .then(async (row) => { await reloadStore(); toast(`${row.name} is for sale`); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "case-new") {
+    if (!form.player.value.trim()) return toast("Type who is being reported.");
+    ui.busy = true;
+    return call("POST", "/cases", { player: form.player.value, reporter: form.reporter.value.trim() || undefined, category: Number(form.category.value), details: form.details.value })
+      .then(async (made) => {
+        const got = await call("GET", "/cases?status=" + ui.caseStatus);
+        ui.cases = got.cases; ui.caseCounts = got.counts; render();
+        toast(`Filed case ${made.id}`);
+      })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
@@ -2324,6 +2473,14 @@ document.addEventListener("click", (event) => {
     return act(async () => { ui.challenge = await call("PUT", "/challenge", body); },
       { done: () => action === "challenge-random" ? "The reward is a random skin each week again" : "Saved. The reward is " + (ui.challenge.reward?.name ?? "set") });
   }
+  if (action === "store-remove") {
+    if (!confirm("Take this item out of the store? Anyone who bought it keeps it.")) return;
+    return call("DELETE", `/store/${ui.storefront.type}/items/${id}`).then(async () => { await reloadStore(); toast("Removed"); }).catch((err) => toast(err.message));
+  }
+  if (action === "store-reset") {
+    if (!confirm("Put this storefront back the way it was? Every change made to it in the panel is undone.")) return;
+    return call("POST", `/store/${id}/reset`).then(async () => { await reloadStore(); toast("Back to the original"); }).catch((err) => toast(err.message));
+  }
   if (action === "gift-pick") {
     const box = el.closest("fieldset");
     box.querySelector('[data-gift="item"]').value = el.dataset.key;
@@ -2358,6 +2515,13 @@ document.addEventListener("click", (event) => {
   }
   if (action === "player-ban-toggle") {   // part of the form: saved with everything else
     return el.setAttribute("aria-checked", String(el.getAttribute("aria-checked") !== "true"));
+  }
+  if (action === "player-photo-privacy") {
+    const nowPrivate = el.dataset.private !== "true";
+    return act(async () => {
+      await call("PATCH", "/players/" + id + "/photos/" + el.dataset.photo, { private: nowPrivate });
+      ui.stats = await call("GET", "/players/" + id + "/stats").catch(() => ui.stats);
+    }, { done: nowPrivate ? "Photo is private" : "Photo is public" });
   }
   if (action === "player-photo-delete") {
     if (!confirm("Delete this photo? It's gone from their photo wall for good.")) return;
@@ -2455,6 +2619,7 @@ document.addEventListener("input", (event) => {
   if (el.dataset.input === "search") { ui.search = el.value; render('[data-input="search"]'); }
   if (el.dataset.input === "player-search") { ui.playerSearch = el.value; render('[data-input="player-search"]'); }
   if (el.dataset.input === "room-search") { ui.roomSearch = el.value; render('[data-input="room-search"]'); }
+  if (el.dataset.input === "store-search") { ui.storeSearch = el.value; render('[data-input="store-search"]'); }
   if (el.id === "steam") ui.draftId = el.value;
   if (el.id === "nick") ui.draftName = el.value;
 });
