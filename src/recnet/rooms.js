@@ -6,6 +6,7 @@
 //   - a subroom's saved scene loads from CurrentSave.DataBlob, so that key is always present
 //   - a room save answers { success, error: null, value: { room, subRoomDataSave } }
 import { Router } from 'express'
+import { say } from '../log.js'
 import { accountData, getAccount } from '../accounts.js'
 import { GAME_ROLES } from '../jwt.js'
 import { presenceOf } from '../presence.js'
@@ -590,6 +591,9 @@ export function permissionTable(role, overrides, { makerPenEverywhere = false } 
 			const own = out.find((p) => p.Permission === 'CAN_USE_MAKER_PEN' && p.Role === role)
 			if (own) own.Value = 'True'
 		}
+		// the caller's own row is marked set: a default (Override false) row may read to the game as "not set",
+		// and its own default for inventions is off, which greyed out Make Invention even for the creator
+		for (const p of out) if (p.Role === role) p.Override = true
 		// the caller's own row is marked set: a default (Override false) row reads to the game as "not set",
 		// and its own default for inventions is off, which greyed out Make Invention even for the creator
 		for (const p of out) if (p.Role === role) p.Override = true
@@ -612,7 +616,10 @@ rooms.get('/photon_access_token', requireAccount, (req, res) => {
 	const overrides = typeof instance?.subRoomId === 'number' ? subRoomPermissions(instance.subRoomId) : []
 	// the Maker Pen in every room is a per-player panel switch, not something a role brings
 	const makerPenEverywhere = accountData(getAccount(req.accountId) ?? {}).makerPenEverywhere === true
-	res.json({ Permissions: permissionTable(role, overrides, { makerPenEverywhere }), PhotonAccessToken: '', RoomInstanceId: instance?.roomInstanceId ?? null })
+	const permissions = permissionTable(role, overrides, { makerPenEverywhere })
+	const mine = (name) => permissions.find((p) => p.Permission === name && p.Role === role)?.Value ?? '-'
+	say('perms', `account ${req.accountId} in room ${instance?.roomId ?? 'none'} (instance ${instance?.roomInstanceId ?? 'none'}): role ${role}, pen ${mine('CAN_USE_MAKER_PEN')}, save inventions ${mine('CAN_SAVE_INVENTIONS')}, spawn inventions ${mine('CAN_SPAWN_INVENTIONS')}`)
+	res.json({ Permissions: permissions, PhotonAccessToken: '', RoomInstanceId: instance?.roomInstanceId ?? null })
 })
 
 const toText = (v) => (typeof v === 'string' ? v : typeof v === 'boolean' ? (v ? 'True' : 'False') : typeof v === 'number' ? String(v) : '')
