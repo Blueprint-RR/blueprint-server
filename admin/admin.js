@@ -714,6 +714,7 @@ function playerPage(p) {
                 <option value="equipment">Equipment skins</option>
                 <option value="consumable">Consumables</option>
                 <option value="tokens">Tokens</option>
+                <option value="xp">XP</option>
               </select></div>
             <div class="field combo" data-gift="pick-field"><label for="g-search">Item</label>
               <input class="input" id="g-search" data-gift="search" placeholder="Start typing a name" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="g-list">
@@ -723,7 +724,7 @@ function playerPage(p) {
           <div class="pair">
             <div class="field"><label for="g-box">Gift box</label>
               <select class="select" id="g-box" data-gift="box">${GIFT_BOXES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></div>
-            <div class="field"><label for="g-amount">How many (tokens or consumables)</label>
+            <div class="field"><label for="g-amount">How many (tokens, XP or consumables)</label>
               <input class="input" id="g-amount" data-gift="amount" type="number" min="1" step="1" value="1"></div>
           </div>
           <div class="field"><label for="g-message">Message on the box</label>
@@ -1814,14 +1815,14 @@ document.addEventListener("click", (event) => {
     const get = (name) => box.querySelector(`[data-gift="${name}"]`);
     const kind = get("kind").value;
     const body = { kind, message: get("message").value, count: Number(get("amount").value) || 1, giftContext: Number(get("box").value) };
-    if (kind === "tokens") body.amount = Number(get("amount").value);
+    if (kind === "tokens" || kind === "xp") body.amount = Number(get("amount").value);
     else {
       body.key = get("item").value;
       if (!body.key) return toast("Type a name, then pick the item from the list");
     }
     ui.busy = true;
     return call("POST", "/players/" + id + "/gift", body)
-      .then(() => toast("Gift box sent"))
+      .then((r) => toast(r.levelsReached?.length ? `Gift box sent: they're level ${r.level} now` : "Gift box sent"))
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
@@ -1883,10 +1884,10 @@ let giftSearchTimer = null;
 function giftSearch(box) {
   const get = (name) => box.querySelector(`[data-gift="${name}"]`);
   const kind = get("kind").value;
-  get("pick-field").hidden = kind === "tokens";
+  get("pick-field").hidden = kind === "tokens" || kind === "xp";
   get("item").value = "";
   const list = get("list");
-  if (kind === "tokens") { list.hidden = true; return; }
+  if (kind === "tokens" || kind === "xp") { list.hidden = true; return; }
   clearTimeout(giftSearchTimer);
   giftSearchTimer = setTimeout(async () => {
     try {

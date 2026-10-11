@@ -33,7 +33,7 @@ import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
 import { boardSettings, dropBoardMedia, importYouTube, saveBoard, storeBoardMedia } from '../board.js'
 import { playerStats } from './stats.js'
-import { cheerCategoryOf, cheerCounts, giveCheer, setCheerCounts } from '../recnet/progression.js'
+import { addXp, cheerCategoryOf, cheerCounts, giveCheer, setCheerCounts } from '../recnet/progression.js'
 import { banLength, parseDuration } from '../duration.js'
 import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
 import { subscriberCounts } from '../recnet/clubs.js'
@@ -869,6 +869,12 @@ adminApi.post('/players/:id/gift', need('players'), (req, res) => {
 		if (!Number.isInteger(amount) || amount <= 0 || amount > 1_000_000_000) return fail(res, 400, 'Tokens have to be a whole number above 0.')
 		drop = { Currency: amount, CurrencyType: 2, Rarity: 0, Context: 0 }
 		what = amount + ' tokens'
+	} else if (body.kind === 'xp') {
+		// XP in a gift box: added at once (levelling up as far as it reaches), and the box shows how much
+		const amount = Number(body.amount)
+		if (!Number.isInteger(amount) || amount <= 0 || amount > 10_000_000) return fail(res, 400, 'XP has to be a whole number above 0.')
+		drop = { Xp: amount, Rarity: 0, Context: 0 }
+		what = amount + ' XP'
 	} else {
 		const list = body.kind === 'equipment' ? catalog.equipment : body.kind === 'consumable' ? catalog.consumables : catalog.avatarItems
 		const item = list.find((i) => (i.AvatarItemDesc ?? i.ModificationGuid ?? i.ConsumableItemDesc) === body.key)
@@ -886,8 +892,10 @@ adminApi.post('/players/:id/gift', need('players'), (req, res) => {
 	const granted = grantGiftDrop(account.id, drop, message, { copies: count, giftContext })
 	if (body.kind === 'tokens') credit(account.id, drop.Currency)
 	pushGift(account.id, granted.id, granted.content)
+	let levels = []
+	if (body.kind === 'xp') levels = addXp(account.id, drop.Xp).levelsReached
 	audit('admin', `gifted ${account.username} ${what}${count > 1 && body.kind === 'consumable' ? ' x' + count : ''}`, { actor: req.login.username, accountId: account.id })
-	res.json({ ok: true, giftId: granted.id })
+	res.json({ ok: true, giftId: granted.id, ...(body.kind === 'xp' ? { level: getAccount(account.id).level, levelsReached: levels } : {}) })
 })
 
 // ---- testing: made-up players the panel acts for, to try friends, blocking and the like from a real game ----

@@ -96,6 +96,15 @@ test('the panel sends gift boxes and switches devlocker on and off', async () =>
 	assert.ok(gifts.some((g) => g.Message === 'from the panel' && g.AvatarItemDesc === items[0].key && g.GiftContext === 1300))
 	assert.ok(gifts.some((g) => g.Currency === 250 && g.GiftContext === 500)) // the store gift box by default
 	assert.equal((await get(a, '/svc/econ/api/storefronts/v4/balance/2'))[0].Balance, before[0].Balance + 250)
+
+	// XP in a gift box: added at once, levelling up, and the box says how much
+	const progression = async () => (await get(a, `/svc/api/api/players/v2/progression/bulk?id=${a.id}`))[0]
+	const start = await progression()
+	assert.equal((await panel('POST', `/players/${a.id}/gift`, { kind: 'xp', amount: 0 })).status, 400)
+	const xp = (await panel('POST', `/players/${a.id}/gift`, { kind: 'xp', amount: 5000 })).body
+	assert.ok(xp.level > start.Level, 'levelled up')
+	assert.ok((await progression()).Level > start.Level)
+	assert.ok((await get(a, '/svc/econ/api/avatar/v2/gifts')).some((g) => g.Xp === 5000))
 	assert.ok((await get(a, '/svc/econ/api/avatar/v4/items')).some((i) => i.avatarItemDesc === items[0].key))
 
 	const count = async () => (await get(a, '/svc/econ/api/avatar/v4/items')).length
