@@ -602,7 +602,7 @@ function giftFields(x) {
             <div class="field"><label for="${x}-box">Gift box</label>
               <select class="select" id="${x}-box" data-gift="box">${GIFT_BOXES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></div>
             <div class="field"><label for="${x}-amount">How many (tokens, XP or consumables)</label>
-              <input class="input" id="${x}-amount" data-gift="amount" type="number" min="1" step="1" value="1"></div>
+              <input class="input" id="${x}-amount" data-gift="amount" type="text" inputmode="numeric" data-number min="1" step="1" value="1"></div>
           </div>
           <div class="pair">
             <div class="field"><label for="${x}-from">From</label>
@@ -770,12 +770,12 @@ function playerPage(p) {
             <span class="hint">Developer unlocks the dev-only settings in game. It applies at their next login.</span></div>
           <div class="pair">
             <div class="field"><label for="p-level">Level</label>
-              <input class="input" id="p-level" name="level" type="number" min="0" max="9999" step="1" value="${p.level}" ${off}></div>
+              <input class="input" id="p-level" name="level" type="text" inputmode="numeric" data-number min="0" max="9999" step="1" value="${p.level}" ${off}></div>
             <div class="field"><label for="p-xp">XP</label>
-              <input class="input" id="p-xp" name="xp" type="number" min="0" step="1" value="${p.xp}" ${off}></div>
+              <input class="input" id="p-xp" name="xp" type="text" inputmode="numeric" data-number min="0" step="1" value="${p.xp}" ${off}></div>
           </div>
           <div class="field"><label for="p-tokens">Tokens</label>
-            <input class="input" id="p-tokens" name="tokens" type="number" min="0" step="1" value="${p.tokens}" ${off}>
+            <input class="input" id="p-tokens" name="tokens" type="text" inputmode="numeric" data-number min="0" step="1" value="${p.tokens}" ${off}>
             <span class="hint">What they have to spend in the store. A change shows in their game straight away.</span></div>
           ${p.builtIn ? "" : `
           <div class="field"><label for="p-password">Game password: ${p.hasPassword ? "one is set" : "none set"}</label>
@@ -798,14 +798,14 @@ function playerPage(p) {
             <span class="hint">${hint}</span>
           </div>`).join("")}
           <div class="field"><label>Cheers received</label>
-            <span class="cheer-grid">${CHEER_KINDS.map(([key, label]) => `<label class="cheer-cell"><span class="hint">${label}</span><input class="input" type="number" min="0" step="1" data-cheer="${key}" value="${p.cheers[key]}" ${off}></label>`).join("")}</span>
+            <span class="cheer-grid">${CHEER_KINDS.map(([key, label]) => `<label class="cheer-cell"><span class="hint">${label}</span><input class="input" type="text" inputmode="numeric" data-number min="0" step="1" data-cheer="${key}" value="${p.cheers[key]}" ${off}></label>`).join("")}</span>
             <span class="hint">Pinned on their profile: ${esc(p.cheers.selected === 9000 ? "Developer" : CHEER_KINDS.find(([, , n]) => n === p.cheers.selected)?.[1] ?? "none")}. The game shows a pinned cheer with how many of it they've had.</span></div>
           <div class="field"><label>Cheer badges they can pin</label>
             <span class="ban-chips">${CHEER_KINDS.map(([key, label]) => `<button class="chip badge-chip ${p.cheers[key] > 0 ? "is-on" : ""}" type="button" data-action="badge-toggle" data-cheer-key="${key}" aria-pressed="${p.cheers[key] > 0}" ${off}>${label}</button>`).join("")}
               <span class="chip badge-chip ${p.role === "Developer" ? "is-on" : ""}" title="Every Developer has it; it can't be granted">Developer${p.role === "Developer" ? "" : " (Developers only)"}</span></span>
             <span class="hint">A badge is theirs once someone cheers them that way. Click one to grant it (or take it away), then save. The Developer badge comes with the Developer role.</span></div>
           <div class="field"><label for="p-subs">Subscriber count shown</label>
-            <input class="input" id="p-subs" name="fakeSubscribers" type="number" min="0" step="1" value="${p.subscribers.fake ?? ""}" placeholder="Real count: ${p.subscribers.real}" ${off}>
+            <input class="input" id="p-subs" name="fakeSubscribers" type="text" inputmode="numeric" data-number min="0" step="1" value="${p.subscribers.fake ?? ""}" placeholder="Real count: ${p.subscribers.real}" ${off}>
             <span class="hint">What players see on their profile. Leave it empty for the real count (${p.subscribers.real}).</span></div>
         </fieldset>
 
@@ -1121,7 +1121,7 @@ function storePage() {
     <tr>
       <td><strong>${esc(i.name)}</strong><span class="secondary">${STORE_KINDS[i.kind] ?? i.kind} · rarity ${i.rarity} · #${i.id}${i.set ? " · set: " + esc(i.set) : ""}</span></td>
       <td><form class="store-row" data-form="store-item" data-id="${i.id}" novalidate>
-        <input class="input input-short" name="price" type="number" min="0" step="1" value="${i.prices[0]?.price ?? 0}" aria-label="Price">
+        <input class="input input-short" name="price" type="text" inputmode="numeric" data-number min="0" step="1" value="${i.prices[0]?.price ?? 0}" aria-label="Price">
         ${currencySelect("currencyType", i.prices[0]?.currencyType ?? 2)}
         <label class="check"><input type="checkbox" name="featured"${i.featured ? " checked" : ""}> Featured</label>
         <input class="input input-short" name="set" value="${esc(i.set)}" placeholder="Set" aria-label="Item set" list="store-sets">
@@ -1152,7 +1152,7 @@ function storePage() {
             <ul class="combo-list" id="sa-list" data-gift="list" role="listbox" hidden></ul></div>
         </div>
         <div class="pair">
-          <div class="field"><label for="sa-price">Price</label><input class="input input-short" id="sa-price" name="price" type="number" min="0" step="1" value="500"></div>
+          <div class="field"><label for="sa-price">Price</label><input class="input input-short" id="sa-price" name="price" type="text" inputmode="numeric" data-number min="0" step="1" value="500"></div>
           <div class="field"><label>Currency</label>${currencySelect("currencyType", 2)}</div>
         </div>
         <div class="field"><label for="sa-set">Item set (optional)</label><input class="input" id="sa-set" name="set" list="store-sets" placeholder="Items with the same set name are grouped"></div>
@@ -1211,7 +1211,7 @@ function challengePage() {
               <option value="">Nothing</option>
               ${kinds.map(([k, label]) => `<optgroup label="${label}">${c.options.filter((o) => o.kind === k).map((o) => `<option value="${o.id}" data-kind="${o.kind}" data-default="${o.defaultCount}" ${cur?.id === o.id ? "selected" : ""}>${esc(o.room)}</option>`).join("")}</optgroup>`).join("")}
             </select>
-            <input class="input input-short" type="number" min="1" max="100" step="1" data-challenge-count="${i}" aria-label="How many for challenge ${i + 1}" value="${cur && cur.id && c.options.find((o) => o.id === cur.id)?.kind !== "win" ? cur.count : ""}" ${!cur || c.options.find((o) => o.id === cur.id)?.kind === "win" ? "disabled" : ""} placeholder="How many">
+            <input class="input input-short" type="text" inputmode="numeric" data-number min="1" max="100" step="1" data-challenge-count="${i}" aria-label="How many for challenge ${i + 1}" value="${cur && cur.id && c.options.find((o) => o.id === cur.id)?.kind !== "win" ? cur.count : ""}" ${!cur || c.options.find((o) => o.id === cur.id)?.kind === "win" ? "disabled" : ""} placeholder="How many">
           </div>`;
         }).join("")}
         <div class="edit-actions">
@@ -1237,7 +1237,7 @@ function challengePage() {
             <ul class="combo-list" id="c-list" data-gift="list" role="listbox" hidden></ul></div>
         </div>
         <div class="field"><label for="c-required">Challenges to finish for it (of 5)</label>
-          <input class="input input-short" id="c-required" data-challenge="required" type="number" min="1" max="5" step="1" value="${c.required}"></div>
+          <input class="input input-short" id="c-required" data-challenge="required" type="text" inputmode="numeric" data-number min="1" max="5" step="1" value="${c.required}"></div>
         <div class="edit-actions">
           <button class="btn btn-primary" type="button" data-action="challenge-save">Save</button>
           ${r && !r.random ? '<button class="btn btn-quiet" type="button" data-action="challenge-random">Go back to a random skin each week</button>' : ""}
@@ -2054,8 +2054,8 @@ function stressPage() {
       <div class="section-head"><div><h2>New run</h2><p>Real players keep playing during a run, but the server will be slower for them. Up to ${info.limits.players} players and ${info.limits.seconds} seconds.</p></div></div>
       <div class="panel edit">
         <div class="pair">
-          <div class="field"><label for="st-players">Players</label><input class="input" id="st-players" name="players" type="number" min="1" max="${info.limits.players}" value="${s?.players ?? 25}"></div>
-          <div class="field"><label for="st-seconds">Seconds</label><input class="input" id="st-seconds" name="seconds" type="number" min="5" max="${info.limits.seconds}" value="${s?.seconds ?? 30}"></div>
+          <div class="field"><label for="st-players">Players</label><input class="input" id="st-players" name="players" type="text" inputmode="numeric" data-number min="1" max="${info.limits.players}" value="${s?.players ?? 25}"></div>
+          <div class="field"><label for="st-seconds">Seconds</label><input class="input" id="st-seconds" name="seconds" type="text" inputmode="numeric" data-number min="5" max="${info.limits.seconds}" value="${s?.seconds ?? 30}"></div>
         </div>
         <div class="field"><label>What to test</label>
           <span class="check-grid">${info.areas.map((a) => `<label class="check" title="${esc(a.actions.join(", "))}"><input type="checkbox" name="area" value="${a.key}" ${!s || s.areas.includes(a.key) ? "checked" : ""}> ${esc(a.label)}</label>`).join("")}</span></div>
@@ -2819,12 +2819,33 @@ window.addEventListener("hashchange", async () => {
   render(ui.renaming ? ".rename .input" : undefined);
 });
 
+/** Whether any field on the page differs from how the page drew it (something typed but not sent yet). */
+function pageHasEdits() {
+  for (const el of $app.querySelectorAll("input, textarea, select")) {
+    if (el.type === "search" || el.type === "hidden" || el.dataset.input) continue; // filters, not edits
+    if (el.type === "checkbox" || el.type === "radio") { if (el.checked !== el.defaultChecked) return true; continue; }
+    if (el.tagName === "SELECT") { if ([...el.options].some((o) => o.selected !== o.defaultSelected)) return true; continue; }
+    if (el.value !== el.defaultValue) return true;
+  }
+  return false;
+}
+
+// Number fields take thousands commas (2,147,483,647). They are text fields, so the commas are dropped
+// just before anything reads them: on submit, and on any button press in the form.
+function stripCommas(event) {
+  const scope = $app;
+  for (const el of scope.querySelectorAll("input[data-number]")) el.value = el.value.replace(/[,\s_]/g, "");
+}
+window.addEventListener("submit", stripCommas, true);
+window.addEventListener("click", (event) => { if (event.target.closest?.("button")) stripCommas(event); }, true);
+
 // Keep the page current (who's online, new logins, what the game asked for) without getting in the
 // way: never redraw while someone is typing, choosing or holding a one-time password on screen.
 setInterval(async () => {
   if (screen !== "app" || ui.busy || document.hidden || ui.renaming || ui.newLogin || ui.player || ui.room) return;
   const active = document.activeElement;
   if (active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) return;
+  if (pageHasEdits()) return; // typed into a form and clicked away: a redraw would wipe it
   try { await refresh(); if (route()[0] === "rooms") await loadRoute(); render(); } catch { /* the next tick will try again */ }
 }, 10000);
 
