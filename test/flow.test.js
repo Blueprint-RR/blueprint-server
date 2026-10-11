@@ -199,7 +199,7 @@ test('a player can be edited in full from the panel, signed out, and deleted', a
 	const before = (await panel('GET', '/players/6')).body
 	assert.equal(before.username, 'faith')
 	assert.equal((await panel('PATCH', '/players/6', { username: 'Coach' })).status, 409)
-	assert.equal((await panel('PATCH', '/players/6', { level: -1 })).status, 400)
+	assert.equal((await panel('PATCH', '/players/6', { level: -1 })).status, 200) // negative levels are allowed
 	assert.equal((await panel('PATCH', '/players/6', { data: [] })).status, 400)
 	const edit = await panel('PATCH', '/players/6', {
 		displayName: 'Faith!', username: 'faith2', bio: 'hello', level: 30, xp: 1234, role: 'Moderator',

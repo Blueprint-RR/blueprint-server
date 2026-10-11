@@ -177,6 +177,26 @@ function enter(req, accountId, instance) {
  * Moves an online player into their own dorm, as a kick does: their game follows the presence change.
  * Offline players are left alone. Returns the dorm instance, or null.
  */
+/**
+ * A brand-new player starts in Orientation, where the game's new-player flow (choosing a username and a
+ * password) runs. The game loads it itself, without matchmaking, as instance -2; the presence has to say
+ * that same instance or the next heartbeat reads it as out of sync and sends them to their dorm.
+ * Ported from RecFlare's placeNewPlayerInOrientation.
+ */
+export function placeInOrientation(accountId) {
+	const room = getRoomById(ORIENTATION_ROOM_ID)
+	if (!room) return
+	const f = instanceFields(room)
+	touchPresence(accountId, {
+		roomInstance: {
+			roomInstanceId: -2, roomId: ORIENTATION_ROOM_ID, subRoomId: f.subRoomId, roomInstanceType: INSTANCE_TYPE.Public,
+			location: f.location, dataBlob: f.dataBlob, photonRoomId: `rec.${ORIENTATION_ROOM_ID}`, name: f.name,
+			maxCapacity: f.maxCapacity, isFull: false, isPrivate: false, isInProgress: false, EncryptVoiceChat: false,
+		},
+	})
+}
+const ORIENTATION_ROOM_ID = 13
+
 export function sendToDorm(accountId) {
 	if (!presenceOf(accountId)) return null
 	const instance = dormInstance(playerDorm(accountId), accountId)
@@ -278,7 +298,8 @@ match.get('/tachyon', (req, res) => res.json(presenceOf(Number(req.query.id))?.r
 // Stay where you are, or go home.
 match.post(['/matchmake/none', '/goto/none'], requireAccount, (req, res) => {
 	const current = presenceOf(req.accountId)?.roomInstance
-	const instance = current ?? dormInstance(playerDorm(req.accountId), req.accountId)
+	// Orientation (-2) is loaded by the game itself; a matchmake from there goes home, not back into it
+	const instance = current && current.roomInstanceId !== -2 ? current : dormInstance(playerDorm(req.accountId), req.accountId)
 	enter(req, req.accountId, instance)
 	matchmakeResult(req, res, 0, instance)
 })

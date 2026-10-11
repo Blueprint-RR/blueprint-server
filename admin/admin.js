@@ -2846,8 +2846,15 @@ setInterval(async () => {
   const active = document.activeElement;
   if (active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) return;
   if (pageHasEdits()) return; // typed into a form and clicked away: a redraw would wipe it
-  try { await refresh(); if (route()[0] === "rooms") await loadRoute(); render(); } catch { /* the next tick will try again */ }
-}, 10000);
+  const known = new Set((state.players ?? []).map((pl) => pl.account));
+  try {
+    await refresh();
+    if (route()[0] === "rooms") await loadRoute();
+    render();
+    // a new account (someone just made one in the game): say so
+    for (const pl of state.players ?? []) if (known.size && !known.has(pl.account)) toast(`New account: ${pl.name} (@${pl.username})`);
+  } catch { /* the next tick will try again */ }
+}, 4000);
 
 (async function start() {
   try {

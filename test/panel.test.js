@@ -18,7 +18,10 @@ test('a test player friends, blocks and mutes a real player, and is never in its
 	assert.ok(t.realPlayers.some((p) => p.account === me.id))
 	// someone who made an account but isn't in the game can't be picked or acted on
 	const away = await fetch(GAME + '/svc/auth/connect/token', form({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000992' }))
-	const awayId = Number(JSON.parse(Buffer.from((await away.json()).access_token.split('.')[1], 'base64url')).sub)
+	const awayToken = (await away.json()).access_token
+	const awayId = Number(JSON.parse(Buffer.from(awayToken.split('.')[1], 'base64url')).sub)
+	// a new account starts in Orientation, so it is online until it leaves the game
+	await fetch(GAME + '/svc/match/player/logout', { method: 'POST', headers: { authorization: 'Bearer ' + awayToken } })
 	assert.ok(!(await panel('GET', '/testing')).body.realPlayers.some((p) => p.account === awayId))
 	const refused = await panel('POST', `/testing/players/${tester.account}/act`, { action: 'friend-request', target: awayId })
 	assert.equal(refused.status, 400)

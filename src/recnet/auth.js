@@ -24,6 +24,7 @@ const STEAM_ID = /^7656119\d{10}$/
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
 import { isStaffRole, maintenanceActive } from '../maintenance.js'
+import { placeInOrientation } from './match.js'
 
 const NOT_ALLOWED = {
 	'not on the whitelist': "This Steam account isn't on the Blueprint whitelist. Ask lunar to add you.",
@@ -203,6 +204,7 @@ auth.post('/connect/token', (req, res) => {
 		}
 		account = newAccountForSteam(steamId)
 		isNew = true
+		placeInOrientation(account.id) // where the game's new-player flow (username, password) runs
 		// The password typed on the game's create-account screen, for the account just made.
 		if (password !== '') setPassword(account.id, password)
 	} else {
