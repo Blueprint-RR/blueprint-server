@@ -570,7 +570,7 @@ function playersPage() {
         <tbody>${shownPlayers().map((p) => `
           <tr class="${p.banned ? "is-paused" : ""}">
             <td><span class="person">${avatar(p.name, p.online)}
-              <span>${editable ? `<a class="person-name person-link" href="#/players/${p.account}">${esc(p.name)}</a>` : `<span class="person-name">${esc(p.name)}</span>`}${p.banned ? ' <span class="pill">Banned</span>' : ""}<span class="secondary">@${esc(p.username)}, account ${p.account}</span></span></span></td>
+              <span>${editable ? `<a class="person-name person-link" href="#/players/${p.account}">${esc(p.name)}</a>` : `<span class="person-name">${esc(p.name)}</span>`}${p.banned ? ' <span class="pill">Banned</span>' : ""}${p.influencer ? ' <span class="pill ok">Influencer</span>' : ""}<span class="secondary">@${esc(p.username)}, account ${p.account}</span></span></span></td>
             <td data-label="Steam ID">${p.steamIds.length ? `<span class="steamid">${p.steamIds[0]}</span>${p.steamIds.length > 1 ? `<span class="secondary">and ${p.steamIds.length - 1} more</span>` : ""}` : `<span class="secondary">None</span>`}</td>
             <td data-label="Level">${p.level}</td>
             <td data-label="Last seen">${p.online ? `<span class="dot on"></span>${p.room ? "In " + esc(p.room) : "Online"}` : ago(t(p.lastSeen))}</td>
@@ -863,6 +863,7 @@ function statsSection(st) {
       ${st.made.photos.length ? `<div class="photo-strip">${st.made.photos.map((ph) => `<img src="../svc/img/${encodeURIComponent(ph.name)}" alt="" loading="lazy" title="${esc(when(ph.createdAt))}">`).join("")}</div>` : ""}
       <div class="panel edit stat-lines">
         <p><strong>Social:</strong> ${n(st.social.friends)} friends, ${n(st.social.pendingRequests)} requests waiting, blocked ${n(st.social.blocked)}, blocked by ${n(st.social.blockedBy)}, ${n(st.social.chatMessagesSent)} chat messages sent.</p>
+        <p><strong>Influencer program:</strong> ${st.social.supports ? `supports <a class="person-link" href="#/players/${st.social.supports.id}">${esc(st.social.supports.displayName)}</a>` : "supports nobody"}${st.social.supporters.length ? `; ${st.social.supporters.length} ${st.social.supporters.length === 1 ? "supporter" : "supporters"}: ${st.social.supporters.slice(0, 20).map((s) => `<a class="person-link" href="#/players/${s.id}">${esc(s.displayName)}</a>`).join(", ")}${st.social.supporters.length > 20 ? " and more" : ""}` : ""}.</p>
         <p><strong>Cheers received:</strong> ${n(c.general)} general, ${n(c.helpful)} helpful, ${n(c.creative)} creative, ${n(c.greatHost)} great host, ${n(c.sportsman)} good sport.</p>
         <p><strong>Played:</strong> ${n(st.played.roomsVisited)} rooms visited, ${n(st.played.roomsCheered)} cheered, ${n(st.played.roomsFavorited)} favorited, ${n(st.played.eventsJoined)} events joined.</p>
         <p><strong>Owns:</strong> ${n(st.owns.avatarItems)} clothing items, ${n(st.owns.equipment)} equipment skins, ${n(st.owns.consumables)} consumables, ${n(st.owns.inventions)} inventions, ${n(st.owns.unopenedGifts)} unopened gifts.</p>

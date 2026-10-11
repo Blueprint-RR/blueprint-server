@@ -71,12 +71,16 @@ test('gifts, consumables and equipment answer even when there are none, and nobo
 test('a player can support an influencer the panel has marked as one', async () => {
 	const support = (p, id) => p.call('POST', '/svc/econ/api/influencerpartnerprogram/support', body({ influencerAccountId: id }), FORM)
 	assert.equal((await support(a, b.id)).status, 400) // b isn't an influencer yet
-	await panel('PATCH', `/players/${b.id}`, { data: { isInfluencer: true } })
+	await panel('PATCH', `/players/${b.id}`, { isInfluencer: true }) // the panel's influencer / video partner switch
 	assert.deepEqual((await get(a, '/svc/econ/api/influencerpartnerprogram/influencers')).InfluencerIds, [b.id])
 	assert.equal((await support(a, a.id)).status, 400) // not yourself
 	assert.equal((await support(a, b.id)).status, 200)
 	assert.equal(await get(a, '/svc/econ/api/influencerpartnerprogram/myinfluencer'), b.id)
 	assert.equal(await get(b, `/svc/econ/api/influencerpartnerprogram/influencer?accountId=${a.id}`), b.id)
+	// the panel shows it from both sides
+	assert.deepEqual((await panel('GET', `/players/${b.id}/stats`)).body.social.supporters.map((x) => x.id), [a.id])
+	assert.equal((await panel('GET', `/players/${a.id}/stats`)).body.social.supports.id, b.id)
+	assert.equal((await panel('GET', '/state')).body.players.find((x) => x.account === b.id).influencer, true)
 	await a.call('POST', '/svc/econ/api/influencerpartnerprogram/remove', body({ influencerAccountId: b.id }), FORM)
 	assert.equal(await get(a, '/svc/econ/api/influencerpartnerprogram/myinfluencer'), 0)
 })

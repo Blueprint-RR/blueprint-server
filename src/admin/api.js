@@ -237,6 +237,7 @@ function playerRows() {
 			role: account.id === COACH_ID ? 'Built in' : account.role,
 			level: account.level,
 			banned: !!account.banned,
+			influencer: accountData(account).isInfluencer === true,
 			banReason: account.ban_reason ?? '',
 			bannedUntil: account.banned_until ?? null,
 			lastSeen: account.last_login_at,

@@ -10,6 +10,11 @@ const json = (text) => {
 	}
 }
 const count = (sql, ...args) => db.prepare(sql).get(...args)?.n ?? 0
+function supportedInfluencer(accountId) {
+	const id = json(db.prepare('SELECT data FROM accounts WHERE id = ?').get(accountId)?.data ?? '{}').supportedInfluencerId
+	const r = Number.isInteger(id) ? db.prepare('SELECT id, username, display_name FROM accounts WHERE id = ?').get(id) : null
+	return r ? { id: r.id, username: r.username, displayName: r.display_name } : null
+}
 
 export function playerStats(accountId) {
 	const rooms = db.prepare('SELECT id, name, is_dorm, visits, data, created_at FROM rooms WHERE creator_id = ? ORDER BY is_dorm DESC, id').all(accountId).map((r) => {
@@ -47,6 +52,10 @@ export function playerStats(accountId) {
 			blockedBy: count('SELECT COUNT(*) AS n FROM relationships WHERE other_id = ? AND ignored = 1', accountId),
 			messagesSent: count('SELECT COUNT(*) AS n FROM messages WHERE from_player_id = ?', accountId),
 			chatMessagesSent: count('SELECT COUNT(*) AS n FROM chat_messages WHERE sender_id = ?', accountId),
+			// the influencer partner program: who they support, and (for an influencer) who supports them
+			supports: supportedInfluencer(accountId),
+			supporters: db.prepare("SELECT id, username, display_name FROM accounts WHERE json_extract(data, '$.supportedInfluencerId') = ? ORDER BY id").all(accountId)
+				.map((r) => ({ id: r.id, username: r.username, displayName: r.display_name })),
 			cheers: rep
 				? { general: rep.cheer_general, helpful: rep.cheer_helpful, creative: rep.cheer_creative, greatHost: rep.cheer_great_host, sportsman: rep.cheer_sportsman }
 				: { general: 0, helpful: 0, creative: 0, greatHost: 0, sportsman: 0 },
