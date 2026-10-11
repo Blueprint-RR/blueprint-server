@@ -49,9 +49,9 @@ Client side is a BepInEx 6 IL2CPP patch in a separate folder (not in this repo).
    - curated/algorithmic lists
    - room delete and `rooms/:id/experience/player`
    - room comments
-   - room bans: not stored yet; also check them in `/matchmake/invite`
 4. Client-side, not this repo:
-   - Skin plugin: the orange RETRY button only turns blue on hover. Force every UIGradient to redraw once at startup.
+   - Board videos sit on "downloading" forever (deferred by the user). The patch's VideoPlayer hook never installs:
+     `UnityEngine.Video.VideoPlayer` isn't loaded when the plugin starts. Hook it lazily (retry on scene load) or reference UnityEngine.VideoModule.
    - Error `code: name` on the first connect: the nameserver lookup fell back to g2xz.
 
 ## Gotchas
