@@ -6,6 +6,7 @@
 // The helpers here (credit, spend, grantItem, createGift...) are what the store and rewards build on.
 import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
+import { say } from '../log.js'
 import { accountData, getAccount, mergeAccountData } from '../accounts.js'
 import { staticJson } from '../config.js'
 import { db, getSetting, now } from '../db.js'
@@ -380,16 +381,21 @@ wallet.get('/api/influencerpartnerprogram/influencer', requireAccount, (req, res
 })
 wallet.get('/api/influencerpartnerprogram/myinfluencer', requireAccount, (req, res) => res.json(supportedBy(req.accountId)))
 
+// The influencer's id, under whichever name the client sends it.
+const influencerOf = (req) => Number.parseInt(['influencerAccountId', 'InfluencerAccountId', 'influencerId', 'InfluencerId', 'accountId', 'AccountId', 'id']
+	.map((n) => field(req, n)).find((v) => /^\d+$/.test(v.trim())) ?? '', 10)
+
 wallet.post('/api/influencerpartnerprogram/support', requireAccount, (req, res) => {
-	const influencerId = Number.parseInt(field(req, 'influencerAccountId'), 10)
-	if (!Number.isInteger(influencerId) || influencerId === req.accountId) return res.status(400).end()
-	if (accountData(getAccount(influencerId) ?? {}).isInfluencer !== true) return res.status(400).end()
+	const influencerId = influencerOf(req)
+	const refuse = (why) => { say('influencer', `account ${req.accountId} can't support: ${why} (${JSON.stringify(req.body)} ${req.originalUrl})`); res.status(400).end() }
+	if (!Number.isInteger(influencerId) || influencerId === req.accountId) return refuse('no influencer id')
+	if (accountData(getAccount(influencerId) ?? {}).isInfluencer !== true) return refuse(`account ${influencerId} isn't an influencer`)
 	mergeAccountData(req.accountId, { supportedInfluencerId: influencerId })
 	res.json({ Success: true, Error: null, error_id: null })
 })
 
 wallet.post('/api/influencerpartnerprogram/remove', requireAccount, (req, res) => {
-	const influencerId = Number.parseInt(field(req, 'influencerAccountId'), 10)
+	const influencerId = influencerOf(req)
 	if (!Number.isInteger(influencerId)) return res.status(400).end()
 	if (supportedBy(req.accountId) === influencerId) mergeAccountData(req.accountId, { supportedInfluencerId: null })
 	res.json({ Success: true, Error: null, error_id: null })

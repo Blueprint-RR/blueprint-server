@@ -884,7 +884,7 @@ adminApi.get('/catalog', need('players'), (req, res) => {
 	})))
 })
 
-adminApi.post('/players/:id/gift', need('players'), (req, res) => {
+function giftHandler(req, res) {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	const body = req.body ?? {}
@@ -932,6 +932,24 @@ adminApi.post('/players/:id/gift', need('players'), (req, res) => {
 	if (body.kind === 'xp') levels = addXp(account.id, drop.Xp).levelsReached
 	audit('admin', `gifted ${account.username} ${what}${count > 1 && body.kind === 'consumable' ? ' x' + count : ''}${from !== COACH_ID ? ' from ' + getAccount(from).username : ''}`, { actor: req.login.username, accountId: account.id })
 	res.json({ ok: true, giftId: granted.id, ...(body.kind === 'xp' ? { level: getAccount(account.id).level, levelsReached: levels } : {}) })
+}
+adminApi.post('/players/:id/gift', need('players'), giftHandler)
+
+// The same gift to many: everyone, or everyone in the game now.
+adminApi.post('/gift/mass', need('players'), (req, res) => {
+	const online = new Set(connectedAccountIds())
+	const ids = listAccounts().filter((a) => a.id !== COACH_ID && !stressAccounts.has(a.id) && (req.body?.to !== 'online' || online.has(a.id))).map((a) => a.id)
+	let sent = 0
+	let error = null
+	for (const id of ids) {
+		let code = 200
+		let out = null
+		giftHandler({ params: { id }, body: req.body, login: req.login }, { status(c) { code = c; return this }, json(v) { out = v } })
+		if (code === 200) sent++
+		else { error = out?.error; break }
+	}
+	if (error) return fail(res, 400, error)
+	res.json({ sent })
 })
 
 // ---- testing: made-up players the panel acts for, to try friends, blocking and the like from a real game ----

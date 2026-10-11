@@ -551,6 +551,40 @@ function whitelistPage() {
     </section>` : ""}`;
 }
 
+// The gift form's fields, shared by a player's page and the Players page's gift to everyone.
+function giftFields(x) {
+  return `
+          <div class="pair">
+            <div class="field"><label for="${x}-kind">What</label>
+              <select class="select" id="${x}-kind" data-gift="kind">
+                <option value="avatar">Clothing and accessories</option>
+                <option value="equipment">Equipment skins</option>
+                <option value="consumable">Consumables</option>
+                <option value="tokens">Tokens</option>
+                <option value="xp">XP</option>
+              </select></div>
+            <div class="field combo" data-gift="pick-field"><label for="${x}-search">Item</label>
+              <input class="input" id="${x}-search" data-gift="search" placeholder="Start typing a name" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="${x}-list">
+              <input type="hidden" data-gift="item">
+              <ul class="combo-list" id="${x}-list" data-gift="list" role="listbox" hidden></ul></div>
+          </div>
+          <div class="pair">
+            <div class="field"><label for="${x}-box">Gift box</label>
+              <select class="select" id="${x}-box" data-gift="box">${GIFT_BOXES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></div>
+            <div class="field"><label for="${x}-amount">How many (tokens, XP or consumables)</label>
+              <input class="input" id="${x}-amount" data-gift="amount" type="number" min="1" step="1" value="1"></div>
+          </div>
+          <div class="pair">
+            <div class="field"><label for="${x}-from">From</label>
+              <input class="input" id="${x}-from" data-gift="from" list="${x}-from-list" autocomplete="off" spellcheck="false" placeholder="Coach">
+              <datalist id="${x}-from-list">${(state.players ?? []).map((pl) => `<option value="${esc(pl.name)} (@${esc(pl.username)}) #${pl.account}"></option>`).join("")}</datalist>
+              <span class="hint">Who the box says it's from. Type a username or account id, or start typing a name and pick them. Empty is Coach.</span></div>
+            <div class="field"><label for="${x}-message">Message on the box</label>
+              <input class="input" id="${x}-message" data-gift="message" maxlength="150" placeholder="A gift for you <3"></div>
+          </div>
+`;
+}
+
 function playersPage() {
   const editable = can("players");
   return `
@@ -614,6 +648,13 @@ function ipBansSection() {
   const bans = state.ipBans ?? [];
   return `
     <section class="section">
+      ${editable ? `<div class="section-head"><div><h2>Gift everyone</h2><p>One gift box to every player, or to everyone in the game now.</p></div></div>
+      <fieldset class="panel edit">
+        <legend>Mass gift</legend>
+        ${giftFields("m")}
+        <div class="field"><label for="m-to">To</label><select class="select" id="m-to" data-gift="to"><option value="all">Every player</option><option value="online">Everyone online now</option></select></div>
+        <button class="btn" type="button" data-action="mass-gift">Send to everyone</button>
+      </fieldset>` : ""}
       <div class="section-head"><div><h2>IP bans</h2><p>Nobody can log in to any account from a banned address. Banning one signs out everyone who has played from it. Players' addresses are on their pages.</p></div></div>
       <div class="panel">${bans.length ? `<ul class="steam-links">${bans.map((b) => `
         <li><span><span class="steamid">${esc(b.ip)}</span>${b.reason ? ` <span class="secondary inline">${esc(b.reason)}</span>` : ""}
@@ -728,34 +769,7 @@ function playerPage(p) {
 
         ${editable ? `<fieldset class="panel edit edit-wide">
           <legend>Send a gift</legend>
-          <div class="pair">
-            <div class="field"><label for="g-kind">What</label>
-              <select class="select" id="g-kind" data-gift="kind">
-                <option value="avatar">Clothing and accessories</option>
-                <option value="equipment">Equipment skins</option>
-                <option value="consumable">Consumables</option>
-                <option value="tokens">Tokens</option>
-                <option value="xp">XP</option>
-              </select></div>
-            <div class="field combo" data-gift="pick-field"><label for="g-search">Item</label>
-              <input class="input" id="g-search" data-gift="search" placeholder="Start typing a name" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="g-list">
-              <input type="hidden" data-gift="item">
-              <ul class="combo-list" id="g-list" data-gift="list" role="listbox" hidden></ul></div>
-          </div>
-          <div class="pair">
-            <div class="field"><label for="g-box">Gift box</label>
-              <select class="select" id="g-box" data-gift="box">${GIFT_BOXES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></div>
-            <div class="field"><label for="g-amount">How many (tokens, XP or consumables)</label>
-              <input class="input" id="g-amount" data-gift="amount" type="number" min="1" step="1" value="1"></div>
-          </div>
-          <div class="pair">
-            <div class="field"><label for="g-from">From</label>
-              <input class="input" id="g-from" data-gift="from" list="g-from-list" autocomplete="off" spellcheck="false" placeholder="Coach">
-              <datalist id="g-from-list">${(state.players ?? []).map((pl) => `<option value="${esc(pl.name)} (@${esc(pl.username)}) #${pl.account}"></option>`).join("")}</datalist>
-              <span class="hint">Who the box says it's from. Type a username or account id, or start typing a name and pick them. Empty is Coach.</span></div>
-            <div class="field"><label for="g-message">Message on the box</label>
-              <input class="input" id="g-message" data-gift="message" maxlength="150" placeholder="A gift for you <3"></div>
-          </div>
+          ${giftFields("g")}
           <button class="btn" type="button" data-action="player-gift" data-id="${p.account}">Send the gift box</button>
           <span class="hint">It arrives as a gift box in their game straight away, or waits for them if they're offline.</span>
         </fieldset>` : ""}
@@ -2232,7 +2246,7 @@ document.addEventListener("click", (event) => {
   if (action === "badge-toggle") {   // part of the form: the count is what makes the badge theirs
     const input = el.closest("form").querySelector(`[data-cheer="${el.dataset.cheerKey}"]`);
     const has = Number(input.value) > 0;
-    input.value = has ? 0 : 1;
+    input.value = has ? 0 : 100;   // the game may want more than one to unlock it
     el.classList.toggle("is-on", !has);
     el.setAttribute("aria-pressed", String(!has));
     return;
@@ -2303,6 +2317,14 @@ document.addEventListener("click", (event) => {
     box.querySelector('[data-gift="list"]').hidden = true;
     box.querySelector('[data-gift="search"]').setAttribute("aria-expanded", "false");
     return;
+  }
+  if (action === "mass-gift") {
+    const box = el.closest("fieldset"), get = (n) => box.querySelector(`[data-gift="${n}"]`), kind = get("kind").value;
+    const body = { kind, to: get("to").value, message: get("message").value, count: Number(get("amount").value) || 1, giftContext: Number(get("box").value), from: get("from").value.trim(), amount: Number(get("amount").value), key: get("item").value };
+    if (!["tokens", "xp"].includes(kind) && !body.key) return toast("Pick the item from the list");
+    if (!confirm(body.to === "online" ? "Send this to everyone online?" : "Send this to every player?")) return;
+    ui.busy = true;
+    return call("POST", "/gift/mass", body).then((r) => toast(`Sent to ${r.sent}`)).catch((err) => toast(err.message)).finally(() => { ui.busy = false; });
   }
   if (action === "player-gift") {
     const box = el.closest("fieldset");

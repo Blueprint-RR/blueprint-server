@@ -272,5 +272,12 @@ test('Coach comes with the Maker Pen everywhere, the devlocker, Rec Room Plus an
 	const coach = (await panel('GET', '/players/1')).body
 	assert.equal(coach.devLocker, true)
 	assert.deepEqual([coach.data.makerPenEverywhere, coach.data.hasPlus, coach.data.isInfluencer ?? false], [true, true, false])
-	for (const key of ['general', 'helpful', 'sportsman', 'greatHost', 'creative']) assert.ok(coach.cheers[key] >= 1, key)
+	for (const key of ['general', 'helpful', 'sportsman', 'greatHost', 'creative']) assert.ok(coach.cheers[key] >= 100, key)
+})
+
+test('mass gift reaches every player', async () => {
+	const r = await panel('POST', '/gift/mass', { kind: 'tokens', amount: 5, to: 'all' })
+	assert.equal(r.status, 200)
+	assert.ok(r.body.sent >= 2)
+	assert.equal((await panel('POST', '/gift/mass', { kind: 'avatar', key: 'nope' })).status, 400)
 })
