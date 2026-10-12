@@ -278,6 +278,7 @@ const pages = {
   cases: { title: "Cases", render: casesPage, needs: "cases", count: () => state.openCases || null },
   board: { title: "Board", render: boardPage, needs: "content" },
   store: { title: "Store", render: storePage, needs: "store" },
+  launcher: { title: "Launcher", render: launcherPage, needs: "launcher" },
   testcases: { title: "Test cases", render: testCasesPage, needs: "testcases" },
   challenge: { title: "Weekly challenge", render: challengePage, needs: "content" },
   tips: { title: "Loading screen", render: tipsPage, needs: "content" },
@@ -339,6 +340,9 @@ async function loadRoute() {
   }
   if (key === "testcases" && can("testcases")) {
     try { ui.testcases = await call("GET", "/testcases"); } catch (err) { toast(err.message); }
+  }
+  if (key === "launcher" && can("launcher")) {
+    try { ui.launcher = await call("GET", "/launcher"); } catch (err) { toast(err.message); }
   }
   if (key === "store" && can("store")) {
     try {
@@ -1114,6 +1118,67 @@ async function tcCall(method, path, body, done) {
 
 const STORE_KINDS = { avatar: "Clothing", equipment: "Equipment skin", consumable: "Consumable", random: "Random box", other: "Other" };
 const STORE_SHOWN = 150;
+// ---- Launcher: what every player's launcher installs (GET /launcher) ----
+const LAUNCHER_PLACES = [
+  ["BepInEx/plugins/BlueprintPatch.dll", "The Blueprint patch (BlueprintPatch.dll)"],
+  ["@launcher", "The launcher itself (BlueprintLauncher.exe)"],
+  ["", "Somewhere else in the game folder..."],
+];
+const bytesText = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " bytes");
+function launcherPage() {
+  const l = ui.launcher;
+  const head = `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Launcher</h1>
+      <p class="lede">What the Blueprint launcher installs on every player's PC. Publish a file here and each launcher downloads it the next time it starts. Rec Room itself isn't sent from here: the launcher gets the build from Steam with the player's own account.</p>
+    </header>`;
+  if (!l) return head + '<section class="section"><p class="hint">Loading...</p></section>';
+  const link = location.origin + "/launcher/download";
+  const hasLauncher = l.files.some((f) => f.path === "@launcher");
+  const waiting = l.local.filter((f) => f.found && !f.same);
+  const rows = l.files.map((f) => `
+    <tr>
+      <td><strong>${esc(f.path === "@launcher" ? "The launcher (BlueprintLauncher.exe)" : f.path)}</strong><span class="secondary">${bytesText(f.size)} · published ${when(f.at)} · ${esc(f.sha256.slice(0, 12))}</span></td>
+      <td><button class="btn btn-quiet" type="button" data-action="launcher-remove" data-path="${esc(f.path)}">Remove</button></td>
+    </tr>`).join("");
+  return head + `
+    <form class="section" data-form="launcher-info" novalidate>
+      <div class="section-head"><div><h2>This update</h2><p>The version and notes players see in the launcher. Last changed ${l.updatedAt ? when(l.updatedAt) : "never"}.</p></div></div>
+      <div class="field"><label for="l-version">Version</label><input class="input input-short" id="l-version" name="version" value="${esc(l.version)}" placeholder="1.0.0" autocomplete="off"></div>
+      <div class="field"><label for="l-notes">Patch notes</label><textarea class="input" id="l-notes" name="notes" rows="5" placeholder="What's new in this update">${esc(l.notes)}</textarea></div>
+      <button class="btn btn-primary" type="submit">Save</button>
+    </form>
+    <section class="section">
+      <div class="section-head"><div><h2>Files</h2><p>${l.files.length ? "Each launcher keeps these the same as here." : "Nothing published yet."}</p></div>
+        <button class="btn btn-primary" type="button" data-action="launcher-local" ${waiting.length ? "" : "disabled"} title="The patch and the launcher as they were last built on the server's PC">${waiting.length ? "Publish this PC's build (" + waiting.length + " changed)" : "This PC's build is published"}</button></div>
+      ${l.files.length ? `<table class="table"><tbody>${rows}</tbody></table>` : ""}
+      <p class="hint">${l.local.map((f) => esc(f.path === "@launcher" ? "launcher" : f.path.split("/").pop()) + ": " + (!f.found ? "not built on this PC" : f.same ? "published" : "built, not published yet")).join(" · ")}</p>
+    </section>
+    <form class="section" data-form="launcher-upload" novalidate>
+      <div class="section-head"><div><h2>Publish a file</h2><p>From your own PC. It replaces what's there under the same place.</p></div></div>
+      <div class="field"><label for="l-file">File</label><input class="input" id="l-file" name="file" type="file"></div>
+      <div class="field"><label for="l-place">Installs to</label>
+        <select class="select" id="l-place" name="place">${LAUNCHER_PLACES.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></div>
+      <div class="field"><label for="l-path">Place in the game folder</label><input class="input" id="l-path" name="path" placeholder="BepInEx/plugins/Something.dll" autocomplete="off">
+        <span class="hint">Only used for "somewhere else". A path inside the game folder, like BepInEx/config/blueprint.patch.cfg.</span></div>
+      <button class="btn btn-primary" type="submit">Publish</button>
+    </form>
+    <section class="section">
+      <div class="section-head"><div><h2>The link for new players</h2><p>${hasLauncher ? "Send this. It downloads the launcher, which installs everything else." : "Publish the launcher first, then this link downloads it."}</p></div></div>
+      <div class="field"><input class="input" readonly value="${esc(link)}" onclick="this.select()"></div>
+    </section>
+    <form class="section" data-form="launcher-build" novalidate>
+      <div class="section-head"><div><h2>The build and the tools</h2><p>Where the launcher gets Rec Room and the mod loader. Leave these alone unless a link stops working.</p></div></div>
+      <div class="field"><label for="l-manifest">Steam manifest of the build</label><input class="input" id="l-manifest" name="steamManifest" value="${esc(l.steam.manifest)}" autocomplete="off">
+        <span class="hint">Rec Room is app ${l.steam.app}, depot ${l.steam.depot}. This number picks the June 2023 build.</span></div>
+      <div class="field"><label for="l-bepinex">BepInEx (.zip)</label><input class="input" id="l-bepinex" name="bepinexUrl" value="${esc(l.tools.bepinex)}" autocomplete="off"></div>
+      <div class="field"><label for="l-depot">DepotDownloader (.zip)</label><input class="input" id="l-depot" name="depotDownloaderUrl" value="${esc(l.tools.depotDownloader)}" autocomplete="off"></div>
+      <button class="btn" type="submit">Save</button>
+    </form>`;
+}
+
 function storePage() {
   const st = ui.store, sf = ui.storefront;
   const head = `
@@ -2315,6 +2380,23 @@ document.addEventListener("submit", async (event) => {
   if (!kind) return;
   event.preventDefault();
 
+  if (kind === "launcher-info") {
+    return call("PATCH", "/launcher", { version: form.version.value, notes: form.notes.value })
+      .then((l) => { ui.launcher = l; render(); toast("Saved: launchers show version " + l.version); }).catch((err) => toast(err.message));
+  }
+  if (kind === "launcher-build") {
+    return call("PATCH", "/launcher", { steamManifest: form.steamManifest.value, bepinexUrl: form.bepinexUrl.value, depotDownloaderUrl: form.depotDownloaderUrl.value })
+      .then((l) => { ui.launcher = l; render(); toast("Saved"); }).catch((err) => toast(err.message));
+  }
+  if (kind === "launcher-upload") {
+    const file = form.file.files[0], path = form.place.value || form.path.value.trim();
+    if (!file) return toast("Choose a file first.");
+    if (!path) return toast("Say where in the game folder it goes.");
+    toast("Uploading " + file.name + "...");
+    return panelUpload("api/launcher/files?path=" + encodeURIComponent(path), new Blob([file], { type: "application/octet-stream" }))
+      .then((l) => { ui.launcher = l; render(); toast("Published " + (path === "@launcher" ? "the launcher" : path)); }).catch((err) => toast(err.message));
+  }
+
   if (kind === "sign-in") {
     const username = form.username.value.trim(), password = form.password.value;
     if (!username) { ui.signInError = "Type your username."; return render("#username"); }
@@ -2791,6 +2873,15 @@ document.addEventListener("click", async (event) => {
   if (action === "tc-plan-delete") {
     if (!await ask("Delete this whole plan, its test cases and every pass of it?")) return;
     return tcCall("DELETE", `/testcases/plans/${id}`, undefined, "Plan deleted");
+  }
+  if (action === "launcher-remove") {
+    const path = el.dataset.path;
+    if (!await ask("Take " + (path === "@launcher" ? "the launcher" : path) + " out of the update? Launchers stop installing it; copies already on players' PCs stay.")) return;
+    return call("DELETE", "/launcher/files?path=" + encodeURIComponent(path)).then((l) => { ui.launcher = l; render(); toast("Removed"); }).catch((err) => toast(err.message));
+  }
+  if (action === "launcher-local") {
+    if (!await ask("Publish the patch and launcher as last built on the server's PC? Every player's launcher installs them the next time it starts.")) return;
+    return call("POST", "/launcher/local").then((l) => { ui.launcher = l; render(); toast(l.published.length ? "Published " + l.published.length + " file(s)" : "Nothing had changed"); }).catch((err) => toast(err.message));
   }
   if (action === "store-remove") {
     if (!await ask("Take this item out of the store? Anyone who bought it keeps it.")) return;
