@@ -259,3 +259,7 @@ Done 2026-10-11 (bug list):
   the colour lists instead of an avatar (fixed); audit log much deeper (economy/moderation/room kinds, old→new
   values, panel login + IP, search, player filter, details, paging).
 - Not server-side: quests have no music (nothing in the configs we serve controls it; look at the patch).
+- Custom shirts on sale errored for buyers. Every custom item was served with PurchaseInfo null (as RecFlare does),
+  though the store search asks for it; now published items carry it. Plus price band for custom items too; a
+  custom-only bag needs no StorefrontType. Untested in game: if it still fails, the server log has a "[store]" line
+  saying why and what the game sent.
