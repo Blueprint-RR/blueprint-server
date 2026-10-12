@@ -38,6 +38,7 @@ import { moderation } from './recnet/moderation.js'
 import { match } from './recnet/match.js'
 import { attachHub, notify } from './recnet/notify.js'
 import { attachMinecraft, startMinecraft } from './minecraft.js'
+import { launcher } from './launcher.js'
 import { rooms } from './recnet/rooms.js'
 import { social } from './recnet/social.js'
 import { nameServer } from './recnet/ns.js'
@@ -72,6 +73,7 @@ app.use(express.raw({ type: ['image/*', 'video/*', 'application/octet-stream', '
 
 // ---- the admin panel ----
 app.use('/admin/api', adminApi)
+app.use('/launcher', launcher)
 app.use('/admin', express.static(join(ROOT, 'admin'), { etag: false, lastModified: false, setHeaders: (res) => res.setHeader('Cache-Control', 'no-store') }))
 
 // ---- RecNet ----

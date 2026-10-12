@@ -16,7 +16,8 @@ import {
 	COACH_ID, accountData, accountsForSteam, clearPassword, createAccount, deleteAccount, getAccount, getAccountByUsername, getWhitelistEntry, linkSteam, steamIdsOf, unlinkSteam,
 	hasPassword, listAccounts, mergeAccountData, setAccountData, setPassword, updateAccount,
 } from '../accounts.js'
-import { DATA_DIR, GAME_VERSION, config, savePhoton } from '../config.js'
+import { DATA_DIR, GAME_VERSION, ROOT, config, savePhoton } from '../config.js'
+import { LAUNCHER_FILE, installPath, launcherManifest, publishFile, setLauncherInfo, unpublishFile } from '../launcher.js'
 import { allSettings, db, getBlob, now, setBlob, setSetting } from '../db.js'
 import { GAME_ROLES } from '../jwt.js'
 import { clearUnanswered, recentRequests, unansweredRequests, uptimeSeconds } from '../log.js'
@@ -39,7 +40,7 @@ import { grantGiftDrop, receiverOwns } from '../recnet/store.js'
 import { catalog, searchCatalog } from '../recnet/catalog.js'
 import * as tcm from '../testcases.js'
 import { STOREFRONT_NAMES, isEdited, resetStorefront, saveStorefront, storefront, storefrontTypes } from '../storefronts.js'
-import { writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
 import { boardSettings, dropBoardMedia, importYouTube, saveBoard, storeBoardMedia } from '../board.js'
@@ -67,14 +68,14 @@ export const adminApi = Router()
 //   testcases    test plans                       store        what the store sells
 //   server       the server page, announcements   maintenance  scheduled maintenance
 //   stress       stress tests                     settings     Photon apps, Steam checks
-//   logins       panel logins
-const ALL = ['whitelist', 'players', 'playerAdmin', 'gifts', 'rooms', 'audit', 'cases', 'bluenet', 'content', 'testcases', 'store', 'server', 'maintenance', 'stress', 'settings', 'logins']
+//   logins       panel logins                     launcher     what the launcher installs on players' PCs
+const ALL = ['whitelist', 'players', 'playerAdmin', 'gifts', 'rooms', 'audit', 'cases', 'bluenet', 'content', 'testcases', 'store', 'server', 'maintenance', 'stress', 'settings', 'logins', 'launcher']
 export const PANEL_ROLES = {
 	Owner: ALL,
 	// Everything an owner does, except making anyone an owner (or touching an owner's login).
 	CoOwner: ALL,
 	// Running the game day to day: everything but maintenance, stress tests, server settings and panel logins.
-	Admin: ALL.filter((p) => !['maintenance', 'stress', 'settings', 'logins'].includes(p)),
+	Admin: ALL.filter((p) => !['maintenance', 'stress', 'settings', 'logins', 'launcher'].includes(p)),
 	// The community: players (looking, messaging, gifting), the photo feed, reports, the board and weekly
 	// challenge, test plans. Nothing that changes an account, a room, the store or the server.
 	CommunityTeam: ['players', 'gifts', 'bluenet', 'cases', 'content', 'testcases', 'audit'],
@@ -1177,6 +1178,95 @@ const storeType = (req, res) => {
 	return { type, sf: structuredClone(sf) }
 }
 const validPrice = (v) => Number.isSafeInteger(v) && v >= 0 && v <= MAX_INT
+
+// ---- the launcher's update feed (src/launcher.js): what every player's launcher installs ----
+// Owners and co-owners only: whatever is published here runs on every player's PC.
+
+const MAX_LAUNCHER_FILE = 200 * 1024 * 1024
+// Built on this PC, next to the server (lunar's Blueprint folder): [install path, where the build leaves it]
+const LOCAL_BUILD = [
+	['BepInEx/plugins/BlueprintPatch.dll', join(ROOT, '..', 'patch', 'bin', 'Release', 'BlueprintPatch.dll')],
+	[LAUNCHER_FILE, join(ROOT, '..', 'launcher', 'blueprint-launcher', 'dist', 'BlueprintLauncher.exe')],
+]
+
+function launcherView() {
+	const m = launcherManifest()
+	return {
+		version: m.version, notes: m.notes, updatedAt: m.updatedAt, steam: m.steam, tools: m.tools,
+		files: Object.entries(m.files).map(([path, f]) => ({ path, ...f })).sort((a, b) => a.path.localeCompare(b.path)),
+		// what "take this PC's build" would publish: which of the built files are there, and whether they differ
+		local: LOCAL_BUILD.map(([path, from]) => {
+			if (!existsSync(from)) return { path, found: false, same: false }
+			const sha256 = createHash('sha256').update(readFileSync(from)).digest('hex')
+			return { path, found: true, same: m.files[path]?.sha256 === sha256 }
+		}),
+	}
+}
+
+adminApi.get('/launcher', need('launcher'), (_req, res) => res.json(launcherView()))
+
+adminApi.patch('/launcher', need('launcher'), (req, res) => {
+	const body = req.body ?? {}
+	const change = {}
+	if (body.version !== undefined) {
+		const version = String(body.version).trim()
+		if (!/^[0-9A-Za-z][0-9A-Za-z.\-_ ]{0,39}$/.test(version)) return fail(res, 400, 'Give the update a version, like 1.2.0 (letters, numbers, dots and dashes).')
+		change.version = version
+	}
+	if (body.notes !== undefined) {
+		if (String(body.notes).length > 4000) return fail(res, 400, 'Those notes are over 4,000 characters.')
+		change.notes = String(body.notes)
+	}
+	if (body.steamManifest !== undefined) {
+		const id = String(body.steamManifest).trim()
+		if (!/^\d{5,25}$/.test(id)) return fail(res, 400, "A Steam manifest id is a long number, like 3332492622123310277.")
+		change.steam = { manifest: id }
+	}
+	for (const [field, key] of [['bepinexUrl', 'bepinex'], ['depotDownloaderUrl', 'depotDownloader']]) {
+		if (body[field] === undefined) continue
+		const url = String(body[field]).trim()
+		if (!/^https:\/\/\S+\.zip$/i.test(url)) return fail(res, 400, 'That has to be an https link to a .zip file.')
+		change.tools = { ...change.tools, [key]: url }
+	}
+	const before = launcherManifest().version
+	setLauncherInfo(change)
+	audit('admin', 'changed the launcher update' + (change.version && change.version !== before ? ' (version ' + before + ' → ' + change.version + ')' : ''), { actor: req.login.username })
+	res.json(launcherView())
+})
+
+// One file, raw bytes; ?path= is where it installs inside the game folder ("@launcher" = the launcher itself).
+adminApi.post('/launcher/files', need('launcher'), (req, res) => {
+	const path = installPath(req.query.path)
+	if (!path) return fail(res, 400, "That isn't a place inside the game folder. Use a path like BepInEx/plugins/BlueprintPatch.dll.")
+	const bytes = req.body
+	if (!Buffer.isBuffer(bytes) || bytes.length === 0) return fail(res, 400, 'Choose a file first.')
+	if (bytes.length > MAX_LAUNCHER_FILE) return fail(res, 400, 'That file is over 200 MB.')
+	if (path === LAUNCHER_FILE && bytes.subarray(0, 2).toString('latin1') !== 'MZ') return fail(res, 400, "The launcher has to be its .exe.")
+	const file = publishFile(path, bytes)
+	audit('admin', 'published ' + (path === LAUNCHER_FILE ? 'a new launcher' : path) + ' to the launcher (' + file.sha256.slice(0, 12) + ', ' + bytes.length + ' bytes)', { actor: req.login.username })
+	res.json(launcherView())
+})
+
+adminApi.delete('/launcher/files', need('launcher'), (req, res) => {
+	const path = installPath(req.query.path)
+	if (!path || !unpublishFile(path)) return fail(res, 404, 'No such file in the update.')
+	audit('admin', 'took ' + (path === LAUNCHER_FILE ? 'the launcher' : path) + ' out of the launcher update', { actor: req.login.username })
+	res.json(launcherView())
+})
+
+// Publishes the patch, the plugins and the launcher as they were last built on this PC, in one go.
+adminApi.post('/launcher/local', need('launcher'), (req, res) => {
+	const published = []
+	for (const [path, from] of LOCAL_BUILD) {
+		if (!existsSync(from)) continue
+		const bytes = readFileSync(from)
+		if (launcherManifest().files[path]?.sha256 === createHash('sha256').update(bytes).digest('hex')) continue
+		publishFile(path, bytes)
+		published.push(path)
+	}
+	if (published.length) audit('admin', "published this PC's build to the launcher: " + published.join(', '), { actor: req.login.username })
+	res.json({ ...launcherView(), published })
+})
 
 adminApi.get('/store', need('store'), (_req, res) => res.json({
 	currencies: STORE_CURRENCIES,
