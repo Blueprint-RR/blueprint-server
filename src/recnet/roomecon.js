@@ -9,9 +9,9 @@ import { Router } from 'express'
 import { db, now } from '../db.js'
 import { canManageRoom, getRoomById } from '../rooms.js'
 import { allInstances } from '../presence.js'
-import { requireAccount } from './common.js'
+import { optionalAccount, requireAccount } from './common.js'
 import { notifyPlayers } from './notify.js'
-import { ALL_PLATFORMS, CURRENCY, balanceOf, credit, pushPurchase, spend } from './wallet.js'
+import { ALL_PLATFORMS, CURRENCY, balanceOf, credit, pushBalance, pushPurchase, spend } from './wallet.js'
 
 export const roomEcon = Router()
 
@@ -146,7 +146,17 @@ roomEcon.post('/api/roomcurrencies/v1/awardCurrency/bulk', requireAccount, (req,
 	}))
 })
 
-roomEcon.get('/api/roomcurrencies/v1/getAllBalances', (_req, res) => res.json([]))
+// What the caller holds of each room currency (of one room with ?roomId=), in the same shape a purchase answers
+// its CurrencyBalanceResponse. This was an empty list (RecFlare's stub), so a room's coins never showed.
+roomEcon.get('/api/roomcurrencies/v1/getAllBalances', optionalAccount, (req, res) => {
+	if (req.accountId === null) return res.json([])
+	const roomId = int(req.query.roomId)
+	const rows = roomId === undefined
+		? db.prepare('SELECT c.currency_id, b.amount FROM room_currencies c LEFT JOIN room_balances b ON b.currency_id = c.currency_id AND b.player_id = ? WHERE b.player_id IS NOT NULL ORDER BY c.created_at').all(req.accountId)
+		: db.prepare('SELECT c.currency_id, b.amount FROM room_currencies c LEFT JOIN room_balances b ON b.currency_id = c.currency_id AND b.player_id = ? WHERE c.room_id = ? ORDER BY c.created_at').all(req.accountId, roomId)
+	const at = now()
+	res.json(rows.map((r) => ({ AccountId: req.accountId, CurrencyId: r.currency_id, Balance: r.amount ?? 0, ModifiedAt: at })))
+})
 
 // ---- purchase offers: a room selling its currency for tokens ----
 
@@ -214,7 +224,11 @@ roomEcon.post('/api/roomcurrencies/v1/deletePurchaseOffer', requireAccount, (req
 
 // Buying room currency with tokens. The tokens go to the room's creator; its owners take for free.
 roomEcon.post('/api/roomCurrencies/v2/purchase', requireAccount, (req, res) => {
-	const refuse = (error) => res.json({ Value: null, Success: false, Error: error, error_id: null })
+	// nothing moved: the real token balance goes back, so the game doesn't keep what it took off on screen
+	const refuse = (error) => {
+		pushBalance(req.accountId)
+		return res.json({ Value: null, Success: false, Error: error, error_id: null })
+	}
 	const b = bodyOf(req)
 	const found = findOffer(str(b.PurchaseOfferId)?.trim() ?? '')
 	if (!found) return refuse('No such purchase offer')
@@ -281,6 +295,15 @@ roomEcon.put('/api/roomconsumables/v1/roomConsumable', requireAccount, (req, res
 		.run(id, roomId, name, str(b.Description) ?? '', typeof b.ImageName === 'string' ? b.ImageName : null, int(pc.Price) ?? 0,
 			typeof pc.CurrencyId === 'string' ? pc.CurrencyId : null, int(b.MaximumCountPerPurchase) ?? 0, at, at)
 	envelope(res, toConsumable(consumableRow(id)))
+})
+
+// The caller's own stock of a room's consumables (RecFlare answers an empty list; Blueprint had no route).
+roomEcon.get('/api/roomconsumables/v1/roomConsumable/room/:roomId/me', optionalAccount, (req, res) => {
+	const roomId = int(req.params.roomId)
+	if (req.accountId === null || roomId === undefined) return res.json([])
+	const rows = db.prepare(`SELECT c.room_consumable_id, i.quantity FROM room_consumables c JOIN room_inventory i ON i.consumable_id = c.room_consumable_id
+		WHERE c.room_id = ? AND i.player_id = ? AND i.quantity > 0 ORDER BY c.created_at`).all(roomId, req.accountId)
+	res.json(rows.map((r) => ({ PlayerId: req.accountId, ConsumableId: r.room_consumable_id, RoomConsumableId: r.room_consumable_id, Quantity: r.quantity })))
 })
 
 // The client gives the caller consumables: { Requests: { <consumable id>: { Quantity } } }.
@@ -397,15 +420,19 @@ roomEcon.get('/api/storefronts/v1/buyRoomKey', requireAccount, (req, res) => {
 		RoomKeyResponse: { Status: code === RESULT.OK ? KEY_STATUS.OK : KEY_STATUS.Failed, RoomKey: code === RESULT.OK ? key : null },
 		BalanceUpdateResponse: { BalanceUpdates: [{ UpdateResponse: code, Data: key }], Balance: balanceOf(req.accountId), CurrencyType: CURRENCY.RecCenterTokens, Platform: ALL_PLATFORMS },
 	})
-	if (!key || key.PurchaseCurrencyId !== null) return answer(RESULT.NoItemAvailable)
-	if ((int(req.query.RequestedPrice) ?? 0) !== key.Price) return answer(RESULT.RequestedPriceDoesNotMatch)
+	const refuse = (code) => {
+		pushBalance(req.accountId)
+		return answer(code)
+	}
+	if (!key || key.PurchaseCurrencyId !== null) return refuse(RESULT.NoItemAvailable)
+	if ((int(req.query.RequestedPrice) ?? 0) !== key.Price) return refuse(RESULT.RequestedPriceDoesNotMatch)
 	const room = getRoomById(key.RoomId)
-	if (!room) return answer(RESULT.NoItemAvailable)
-	if (!claimKey(req.accountId, key.RoomKeyId)) return answer(RESULT.AlreadyOwned)
+	if (!room) return refuse(RESULT.NoItemAvailable)
+	if (!claimKey(req.accountId, key.RoomKeyId)) return refuse(RESULT.AlreadyOwned)
 	if (key.Price > 0 && room.CreatorAccountId !== req.accountId) {
 		if (!spend(req.accountId, key.Price)) {
 			releaseKey(req.accountId, key.RoomKeyId)
-			return answer(RESULT.NotEnoughCredit)
+			return refuse(RESULT.NotEnoughCredit)
 		}
 		credit(room.CreatorAccountId, key.Price)
 		pushPurchase(req.accountId, -key.Price)

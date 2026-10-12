@@ -51,6 +51,10 @@ test('an offer sells the currency for tokens, paid to the room\'s creator', asyn
 	assert.equal(bought.Value.CurrencyBalanceResponse.Balance, 40)
 	assert.equal(bought.Value.TokenBalanceResponse.Balance, before.visitor - 100)
 	assert.equal(await tokens(owner), before.owner + 100)
+	// what the visitor holds shows in the room's balances, not only in the purchase answer
+	const [held] = await get(visitor, `/api/roomcurrencies/v1/getAllBalances?roomId=${roomId}`)
+	assert.deepEqual([held.AccountId, held.CurrencyId, held.Balance], [visitor.id, currency.CurrencyId, 40])
+	assert.deepEqual((await get(visitor, '/api/roomcurrencies/v1/getAllBalances')).map((b) => b.Balance), [40])
 
 	assert.equal((await post(owner, '/api/roomcurrencies/v1/deletePurchaseOffer', { PurchaseOfferId: offer.CurrencyPurchaseOfferId })).Success, true)
 	assert.deepEqual((await get(visitor, `/api/roomcurrencies/v1/getPurchaseOffersBatch?ids=${currency.CurrencyId}`))[0].PurchaseOffers, [])
@@ -68,6 +72,9 @@ test('a room lists consumables, and players are given them', async () => {
 	const given = await (await visitor.call('POST', '/svc/econ/api/roomconsumables/v1/roomConsumable/awardBulk', { Requests: { [made.RoomConsumableId]: { Quantity: 2 }, nope: { Quantity: 1 } } })).json()
 	assert.deepEqual(given.map((g) => g.Success), [true, false])
 	assert.equal(given[0].Response.Quantity, 2)
+	const mine = await get(visitor, `/api/roomconsumables/v1/roomConsumable/room/${roomId}/me`)
+	assert.deepEqual(mine.map((c) => [c.ConsumableId, c.Quantity]), [[made.RoomConsumableId, 2]])
+	assert.deepEqual(await get(owner, `/api/roomconsumables/v1/roomConsumable/room/${roomId}/me`), [])
 })
 
 test('room keys: tokens or room currency, once each, owners pay nothing', async () => {
