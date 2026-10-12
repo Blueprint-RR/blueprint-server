@@ -1147,7 +1147,7 @@ function launcherPage() {
     <form class="section" data-form="launcher-info" novalidate>
       <div class="section-head"><div><h2>This update</h2><p>The version and notes players see in the launcher. Last changed ${l.updatedAt ? when(l.updatedAt) : "never"}.</p></div></div>
       <div class="field"><label for="l-version">Version</label><input class="input input-short" id="l-version" name="version" value="${esc(l.version)}" placeholder="1.0.0" autocomplete="off"></div>
-      <div class="field"><label for="l-notes">Patch notes</label><textarea class="input" id="l-notes" name="notes" rows="5" placeholder="What's new in this update">${esc(l.notes)}</textarea></div>
+      <div class="field"><label for="l-notes">Patch notes</label><textarea class="input area" id="l-notes" name="notes" rows="5" placeholder="What's new in this update">${esc(l.notes)}</textarea></div>
       <button class="btn btn-primary" type="submit">Save</button>
     </form>
     <section class="section">
