@@ -804,9 +804,9 @@ function playerPage(p) {
             <span class="ban-chips">${CHEER_KINDS.map(([key, label]) => `<button class="chip badge-chip ${p.cheers[key] > 0 ? "is-on" : ""}" type="button" data-action="badge-toggle" data-cheer-key="${key}" aria-pressed="${p.cheers[key] > 0}" ${off}>${label}</button>`).join("")}
               <span class="chip badge-chip ${p.role === "Developer" ? "is-on" : ""}" title="Every Developer has it; it can't be granted">Developer${p.role === "Developer" ? "" : " (Developers only)"}</span></span>
             <span class="hint">A badge is theirs once someone cheers them that way. Click one to grant it (or take it away), then save. The Developer badge comes with the Developer role.</span></div>
-          <div class="field"><label for="p-subs">Subscriber count shown</label>
-            <input class="input" id="p-subs" name="fakeSubscribers" type="text" inputmode="numeric" data-number min="0" step="1" value="${p.subscribers.fake ?? ""}" placeholder="Real count: ${p.subscribers.real}" ${off}>
-            <span class="hint">What players see on their profile. Leave it empty for the real count (${p.subscribers.real}).</span></div>
+          <div class="field"><label for="p-subs">Extra subscribers</label>
+            <input class="input" id="p-subs" name="fakeSubscribers" type="text" inputmode="numeric" data-number min="0" step="1" value="${p.subscribers.fake ?? ""}" placeholder="0" ${off}>
+            <span class="hint">Added to their ${p.subscribers.real} real subscriber${p.subscribers.real === 1 ? "" : "s"}; players see ${p.subscribers.shown}. Real subscribers still count on top.</span></div>
         </fieldset>
 
         ${editable ? `<fieldset class="panel edit edit-wide">

@@ -16,7 +16,7 @@ import { field, idList, requireAccount } from './common.js'
 import { notifyPlayer, notifyPlayers } from './notify.js'
 import { grantGiftDrop, storefront } from './store.js'
 import { credit, ownedAvatarItems, ownedEquipment, pushGift } from './wallet.js'
-import { subscriberCounts } from './clubs.js'
+import { subscribedCount, subscriberCounts } from './clubs.js'
 
 export const progression = Router()
 
@@ -183,7 +183,7 @@ export function getReputation(accountId) {
 	return {
 		AccountId: accountId, IsCheerful: true, Noteriety: 0, SelectedCheer: r.selected_cheer ?? 0, CheerCredit: cheerCredit(accountId),
 		CheerGeneral: r.cheer_general ?? 0, CheerHelpful: r.cheer_helpful ?? 0, CheerCreative: r.cheer_creative ?? 0,
-		CheerGreatHost: r.cheer_great_host ?? 0, CheerSportsman: r.cheer_sportsman ?? 0, SubscriberCount: subscriberCounts(accountId).shown, SubscribedCount: 0,
+		CheerGreatHost: r.cheer_great_host ?? 0, CheerSportsman: r.cheer_sportsman ?? 0, SubscriberCount: subscriberCounts(accountId).shown, SubscribedCount: subscribedCount(accountId),
 	}
 }
 

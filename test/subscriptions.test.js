@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { FORM, useServer } from './harness.js'
 
-const { game: GAME, player } = useServer('subscriptions')
+const { game: GAME, player, panelOwner } = useServer('subscriptions')
 const body = (fields) => new URLSearchParams(fields).toString()
 const get = async (p, path) => (await p.call('GET', path)).json()
 
@@ -47,4 +47,16 @@ test("a creator's published inventions show on their profile, and anyone can get
 	assert.equal((await (await buy(paid, 50)).json()).InventionResponse.Success, true)
 	const mine = (await get(fan, '/svc/api/api/inventions/v2/mine')).map((i) => i.InventionId)
 	assert.ok(mine.includes(free) && mine.includes(paid), 'both are in my inventions')
+})
+
+test('subscribing to Coach, or to anyone the panel gave extra subscribers, still counts', async () => {
+	const panel = await panelOwner()
+	const someone = await player('76561190000000613')
+	await panel('PATCH', '/players/1', { fakeSubscribers: 500 })
+	assert.equal(await get(someone, '/svc/clubs/subscription/subscriberCount/1'), 500)
+	assert.equal((await (await someone.call('POST', '/svc/clubs/subscription/1')).json()).success, true)
+	assert.equal(await get(someone, '/svc/clubs/subscription/subscriberCount/1'), 501)
+	assert.equal((await get(someone, '/svc/api/api/playerReputation/v1/1')).SubscriberCount, 501)
+	assert.ok((await get(someone, '/svc/clubs/subscription/mine/member')).some((s) => s.AccountId === 1 && s.SubscriberCount === 501))
+	assert.equal((await get(someone, `/svc/api/api/playerReputation/v1/${someone.id}`)).SubscribedCount, 1)
 })

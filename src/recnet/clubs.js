@@ -211,19 +211,28 @@ function getOrCreateSubscriptionClub(accountId) {
 const realSubscriberCount = (club) =>
 	db.prepare('SELECT COUNT(*) AS n FROM club_members WHERE club_id = ? AND membership_type >= ? AND account_id != ?').get(club.ClubId, MEMBERSHIP.Member, club.CreatorAccountId).n
 
-/** A creator's subscriber count as players see it: the panel can set one (fakeSubscribers in account data). */
+/**
+ * A creator's subscriber count as players see it. The panel can give a creator extra subscribers
+ * (fakeSubscribers in account data); real ones are added on top, so subscribing still moves the number.
+ * (They used to replace the real count, so subscribing to Coach looked like it did nothing.)
+ */
 const fakeSubscribersOf = (accountId) => {
 	const fake = accountData(getAccount(accountId) ?? {}).fakeSubscribers
-	return Number.isSafeInteger(fake) && fake >= 0 ? fake : null
+	return Number.isSafeInteger(fake) && fake >= 0 ? fake : 0
 }
-const subscriberCount = (club) => fakeSubscribersOf(club.CreatorAccountId) ?? realSubscriberCount(club)
+const subscriberCount = (club) => fakeSubscribersOf(club.CreatorAccountId) + realSubscriberCount(club)
 
 /** For the reputation and the panel: the count players see, and the real one. */
 export function subscriberCounts(accountId) {
 	const club = subscriptionClubOf(accountId)
 	const real = club ? realSubscriberCount(club) : 0
-	return { shown: fakeSubscribersOf(accountId) ?? real, real }
+	return { shown: fakeSubscribersOf(accountId) + real, real }
 }
+
+/** How many creators this player is subscribed to (their own subscription club not counted). */
+export const subscribedCount = (accountId) =>
+	db.prepare('SELECT COUNT(*) AS n FROM club_members m JOIN clubs c ON c.id = m.club_id WHERE m.account_id = ? AND m.membership_type >= ? AND c.club_type = ? AND c.creator_id != ?')
+		.get(accountId, MEMBERSHIP.Member, SUBSCRIPTION_CLUB, accountId).n
 
 // ---- routes ----
 
