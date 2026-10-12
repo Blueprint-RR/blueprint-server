@@ -223,7 +223,8 @@ const managed = (req, res) => {
 		return null
 	}
 	if (!canManageRoom(room, req.accountId)) {
-		res.status(403).end()
+		say('rooms', `account ${req.accountId} isn't an owner of room ${room.RoomId} (${room.Name}), so it can't ${req.path.endsWith('/publish_save') ? 'restore or publish a save' : 'save'} there`)
+		res.json({ success: false, error: 'You are not the owner of this room!', value: null })
 		return null
 	}
 	return room
@@ -249,20 +250,53 @@ const isStaff = (accountId) => (GAME_ROLES[getAccount(accountId)?.role] ?? []).s
 const canReadSaves = (req, room) =>
 	canManageRoom(room, req.accountId) || isStaff(req.accountId) || presenceOf(req.accountId)?.roomInstance?.roomId === room.RoomId
 
+// The save history (the restore screen). no_unity_assets is the light list, without the bundle arrays.
 rooms.get(['/rooms/:roomId/subrooms/:subRoomId/saves', '/rooms/:roomId/subrooms/:subRoomId/saves/no_unity_assets'], requireAccount, (req, res) => {
 	const room = getRoomById(Number(req.params.roomId))
-	if (!room) return res.json({ Results: [], TotalResults: 0, TotalCount: 0 })
-	if (!canReadSaves(req, room)) return res.status(403).end()
+	if (!room || !room.SubRooms.some((s) => s.SubRoomId === Number(req.params.subRoomId))) return res.json({ Results: [], TotalResults: 0, TotalCount: 0 })
+	if (!canReadSaves(req, room)) {
+		say('rooms', `account ${req.accountId} can't read the saves of room ${room.RoomId} (not an owner, staff, or in the room)`)
+		return res.status(403).end()
+	}
 	const saves = subRoomSaves(Number(req.params.subRoomId))
-	res.json({ Results: page(req, saves, saves.length || 1), TotalResults: saves.length, TotalCount: saves.length })
+	const rows = page(req, saves, saves.length || 1)
+	res.json({ Results: req.path.endsWith('/no_unity_assets') ? rows.map(saveWithoutUnityAssets) : rows, TotalResults: saves.length, TotalCount: saves.length })
 })
+
+// Save rows as RecFlare serves them (MIT, djdevin), built key by key so the client's strict reader gets every field.
+const str = (v) => (typeof v === 'string' ? v : null)
+const num = (v) => (typeof v === 'number' ? v : null)
+const saveCore = (save) => ({
+	SubRoomDataSaveId: num(save.SubRoomDataSaveId), SubRoomId: num(save.SubRoomId), UnityAssetId: str(save.UnityAssetId),
+	ReferencedUnityAssetIds: Array.isArray(save.ReferencedUnityAssetIds) ? save.ReferencedUnityAssetIds : [], DataBlob: str(save.DataBlob) ?? '',
+	DataBlobHash: str(save.DataBlobHash), PersistenceVersion: num(save.PersistenceVersion) ?? 0, OMVersion: num(save.OMVersion) ?? 0,
+	SavedByAccountId: num(save.SavedByAccountId), SavedOnPlatform: num(save.SavedOnPlatform) ?? 0, SavedOnDeviceClass: num(save.SavedOnDeviceClass) ?? 0,
+	Description: str(save.Description) ?? '', ModerationState: num(save.ModerationState) ?? 0, CreatedAt: str(save.CreatedAt) ?? '', UgcSubVersion: num(save.UgcSubVersion) ?? 0,
+})
+const saveWithoutUnityAssets = (save) => saveCore(save)
+/**
+ * One save as the restore screen reads it: each bundle as { UnityAssetId, UnityAsset, UnityAssetHash }, the main one
+ * (the target's, else Windows) lifted to UnityAsset/UnityAssetHash, and no Tags. The raw stored save lacked those keys.
+ */
+function saveDetail(save, target) {
+	const rows = (Array.isArray(save.UnitySubAssets) ? save.UnitySubAssets : []).filter((r) => r && typeof r === 'object')
+	const bundles = rows.filter((r) => target === null || r.Target === target)
+	const main = target === null ? rows.find((r) => r.Target === 0) ?? rows[0] : rows.find((r) => r.Target === target)
+	const mainFile = typeof main?.Filename === 'string' && main.Filename ? main.Filename : null
+	return {
+		UnitySubAssets: bundles.map((r) => ({ UnityAssetId: str(r.UnityAssetId), UnityAsset: str(r.Filename), UnityAssetHash: str(r.Hash) })),
+		ReferencedUnityAssets: Array.isArray(save.ReferencedUnityAssets) ? save.ReferencedUnityAssets : [],
+		UnityAsset: mainFile, UnityAssetHash: mainFile && typeof main.Hash === 'string' && main.Hash ? main.Hash : null,
+		...saveCore(save),
+	}
+}
 
 // ---- the owner's edits ----
 
 /** Tells the player (and anyone else named) what the room looks like now. */
 const pushRoom = (room, ...ids) => notifyPlayers([...new Set(ids)], 'RoomUpdate', room)
 /** The same, to everyone standing in the room too. */
-function pushRoomToRoom(room, ...ids) {
+export function pushRoomToRoom(room, ...ids) {
 	const inRoom = allInstances().filter((i) => i.roomId === room.RoomId).flatMap((i) => i.players)
 	pushRoom(room, ...inRoom, ...ids)
 }
@@ -287,12 +321,16 @@ rooms.post('/rooms/:roomId/clone', requireAccount, (req, res) => {
 	envelope(res, room)
 })
 
-// Name, description and picture: only the room's creator, answered { Success, Value, ErrorId, Error }.
+// Name, description and picture, answered { Success, Value, ErrorId, Error }. The creator and co-owners: a
+// co-owner put on the room (from the panel, say) to run it has to be able to change these too.
 function creatorEdit(path, read) {
 	rooms.put('/rooms/:roomId/' + path, requireAccount, (req, res) => {
 		const room = roomOf(req)
 		if (!room) return result(res, NO_ROOM)
-		if (room.CreatorAccountId !== req.accountId) return result(res, NOT_OWNER)
+		if (!canManageRoom(room, req.accountId)) {
+			say('rooms', `account ${req.accountId} isn't an owner of room ${room.RoomId} (${room.Name}), so it can't change its ${path}`)
+			return result(res, NOT_OWNER)
+		}
 		const patch = read(req, room, res)
 		if (!patch) return
 		pushRoom(editRoom(room.RoomId, (r) => Object.assign(r, patch)), req.accountId)
@@ -320,7 +358,10 @@ function ownerEdit(path, read) {
 	rooms.put('/rooms/:roomId/' + path, requireAccount, (req, res) => {
 		const room = roomOf(req)
 		if (!room) return envelope(res, null, 'This room does not exist!')
-		if (!canManageRoom(room, req.accountId)) return res.status(403).end()
+		if (!canManageRoom(room, req.accountId)) {
+			say('rooms', `account ${req.accountId} isn't an owner of room ${room.RoomId} (${room.Name}), so it can't change its ${path}`)
+			return envelope(res, null, 'You are not the owner of this room!')
+		}
 		const patch = read(req, res)
 		if (!patch) return
 		const updated = editRoom(room.RoomId, (r) => Object.assign(r, patch))
@@ -549,7 +590,8 @@ rooms.get('/rooms/:roomId/subrooms/:subRoomId/saves/:saveId(\\d+)', requireAccou
 	if (!room) return res.status(404).end()
 	if (!canReadSaves(req, room)) return res.status(403).end()
 	const save = subRoomSave(Number(req.params.subRoomId), Number(req.params.saveId))
-	return save ? res.json(save) : res.status(404).end()
+	const target = /^-?\d+$/.test(String(req.query.unityAssetTarget ?? '')) ? Number(req.query.unityAssetTarget) : null
+	return save ? res.json(saveDetail(save, target)) : res.status(404).end()
 })
 
 // ---- what the client asks before spawning into a room ----

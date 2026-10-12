@@ -140,7 +140,7 @@ test('a build uploaded and saved in the dorm is what the next visit to the dorm 
 	assert.equal(saved.success, true)
 	assert.equal(saved.error, null)
 	assert.equal(saved.value.room.SubRooms[0].CurrentSave.DataBlob, stored.filename) // dorms publish straight away
-	assert.equal((await b.call('POST', '/svc/rooms/rooms/' + dorm.RoomId + '/subrooms/' + sub + '/data', {})).status, 403)
+	assert.equal((await (await b.call('POST', '/svc/rooms/rooms/' + dorm.RoomId + '/subrooms/' + sub + '/data', {})).json()).success, false)
 	const back = (await (await a.call('POST', '/svc/match/matchmake/dorm')).json()).roomInstance
 	assert.equal(back.dataBlob, stored.filename)
 	const saves = await (await a.call('GET', '/svc/rooms/rooms/' + dorm.RoomId + '/subrooms/' + sub + '/saves')).json()

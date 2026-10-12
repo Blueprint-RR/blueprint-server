@@ -19,7 +19,11 @@ import { GAME_ROLES } from '../jwt.js'
 import { clearUnanswered, recentRequests, unansweredRequests, uptimeSeconds } from '../log.js'
 import { checkPassword, hashPassword } from '../passwords.js'
 import { allInstances, clearPresence, presenceOf, touchPresence } from '../presence.js'
-import { allRoomSummaries, answerRoomRoleInvite, clearSubRoomSave, getRoomById, publishSave, subRoomSaves, updateRoom } from '../rooms.js'
+import {
+	ROLE, allRoomSummaries, answerRoomRoleInvite, clearSubRoomSave, editRoom, getRoomById, modifySubRoom, publishSave, roleIn, roomNameRejection, roomRoles, subRoomSaves,
+	transferRoomOwnership, updateRoom,
+} from '../rooms.js'
+import { pushRoomToRoom } from '../recnet/rooms.js'
 import { broadcast, connectedAccountIds } from '../recnet/notify.js'
 import { acceptFriendRequest, relationshipsOf, removeFriend, sendFriendRequest, sendMessage, sendPlayerMessage, setRelationshipFlag } from '../recnet/social.js'
 import { IMAGE_DIR } from '../recnet/img.js'
@@ -775,25 +779,153 @@ adminApi.get('/rooms/:id', need('rooms'), (req, res) => {
 	res.json({ room, saves: Object.fromEntries((room.SubRooms ?? []).map((s) => [s.SubRoomId, subRoomSaves(s.SubRoomId)])) })
 })
 
+// The settings the game's own room screens change, on/off ones by the room's field name.
+const ROOM_SWITCHES = {
+	CloningAllowed: 'cloning allowed', SupportsScreens: 'screens', SupportsWalkVR: 'walk VR', SupportsTeleportVR: 'teleport VR', SupportsVRLow: 'low-end VR',
+	SupportsQuest2: 'Quest 2', SupportsMobile: 'mobile', SupportsJuniors: 'juniors', SupportsLevelVoting: 'level voting', ExcludeFromLists: 'hidden from lists',
+	ExcludeFromSearch: 'hidden from search', IsRRO: 'Rec Room Original', IsRecRoomApproved: 'approved',
+}
+const VISIBILITY = { 0: 'private', 1: 'public', 2: 'unlisted' }
+/** Tells the game of everyone in the room (and anyone who runs it) what the room looks like now. */
+const pushRoomEdit = (room) => room && pushRoomToRoom(room, room.CreatorAccountId, ...roomRoles(room).filter((r) => r.Role >= ROLE.CoOwner).map((r) => r.AccountId))
+
+// Anything about a room: name, description, visibility, warnings, max players, its switches, its picture (an
+// image name the server has). Every change is audited one by one, with the old and new value.
 adminApi.patch('/rooms/:id', need('rooms'), (req, res) => {
 	const room = getRoomById(Number(req.params.id))
 	if (!room) return fail(res, 404, 'No such room.')
 	const body = req.body ?? {}
 	const patch = {}
+	const changes = []
+	const change = (field, label, from, to) => { patch[field] = to; changes.push({ field, label, from, to }) }
 	if (typeof body.name === 'string' && body.name.trim() && body.name.trim() !== room.Name) {
+		const name = body.name.trim()
 		if (room.CreatorAccountId === COACH_ID) return fail(res, 400, "An official room's name is what the game looks it up by, so it can't change.")
-		if (db.prepare('SELECT id FROM rooms WHERE name = ? AND id <> ?').get(body.name.trim(), room.RoomId)) return fail(res, 409, 'Another room already has that name.')
-		patch.Name = body.name.trim()
+		const bad = roomNameRejection(name, 'room name')
+		if (bad) return fail(res, 400, bad)
+		if (db.prepare('SELECT id FROM rooms WHERE name = ? COLLATE NOCASE AND id <> ?').get(name, room.RoomId)) return fail(res, 409, 'Another room already has that name.')
+		change('Name', 'name', room.Name, name)
 	}
-	if (typeof body.description === 'string' && body.description !== (room.Description ?? '')) patch.Description = body.description
+	if (typeof body.description === 'string' && body.description !== (room.Description ?? '')) change('Description', 'description', room.Description ?? '', body.description.slice(0, 1000))
 	if (body.accessibility !== undefined && Number(body.accessibility) !== room.Accessibility) {
-		if (![0, 1, 2].includes(Number(body.accessibility))) return fail(res, 400, 'Unknown visibility.')
-		patch.Accessibility = Number(body.accessibility)
+		if (!(Number(body.accessibility) in VISIBILITY)) return fail(res, 400, 'Unknown visibility.')
+		change('Accessibility', 'visibility', VISIBILITY[room.Accessibility] ?? room.Accessibility, Number(body.accessibility))
 	}
-	if (Object.keys(patch).length === 0) return res.json({ ok: true, changed: [] })
-	updateRoom(room.RoomId, patch)
-	audit('admin', 'edited the room ' + room.Name + ': ' + Object.keys(patch).join(', ').toLowerCase(), { actor: req.login.username, data: { roomId: room.RoomId } })
-	res.json({ ok: true, changed: Object.keys(patch) })
+	if (typeof body.imageName === 'string' && body.imageName.trim() && body.imageName.trim() !== room.ImageName) {
+		const imageName = body.imageName.trim()
+		if (!/^[\w./-]+$/.test(imageName) || imageName.includes('..')) return fail(res, 400, "That isn't an image name.")
+		change('ImageName', 'picture', room.ImageName ?? '', imageName)
+	}
+	if (body.warningMask !== undefined && Number(body.warningMask) !== (room.WarningMask ?? 0)) {
+		if (!Number.isSafeInteger(Number(body.warningMask)) || Number(body.warningMask) < 0) return fail(res, 400, 'Unknown content warning.')
+		change('WarningMask', 'content warnings', room.WarningMask ?? 0, Number(body.warningMask))
+	}
+	if (typeof body.customWarning === 'string' && body.customWarning !== (room.CustomWarning ?? '')) change('CustomWarning', 'custom warning', room.CustomWarning ?? '', body.customWarning.slice(0, 100) || null)
+	for (const [field, label] of Object.entries(ROOM_SWITCHES)) {
+		if (typeof body[field] === 'boolean' && body[field] !== (room[field] === true)) change(field, label, room[field] === true, body[field])
+	}
+	if (body.maxPlayers !== undefined) {
+		const max = Number(body.maxPlayers)
+		if (!Number.isInteger(max) || max < 1 || max > 100) return fail(res, 400, 'Max players is 1 to 100.')
+		const sub = Number(body.subRoomId ?? room.SubRooms[0]?.SubRoomId)
+		const current = room.SubRooms.find((s) => s.SubRoomId === sub)
+		if (!current) return fail(res, 404, 'No such subroom.')
+		if (current.MaxPlayers !== max) {
+			modifySubRoom(room.RoomId, sub, { maxPlayers: max })
+			changes.push({ field: 'MaxPlayers', label: `max players in ${current.Name || 'subroom ' + sub}`, from: current.MaxPlayers, to: max })
+		}
+	}
+	if (changes.length === 0) return res.json({ ok: true, changed: [] })
+	const updated = Object.keys(patch).length ? editRoom(room.RoomId, (r) => Object.assign(r, patch)) : getRoomById(room.RoomId)
+	pushRoomEdit(updated)
+	audit('admin', `edited the room ${room.Name}: ` + changes.map((c) => `${c.label} ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join('; '), {
+		actor: req.login.username, data: { roomId: room.RoomId, changes },
+	})
+	res.json({ ok: true, changed: changes.map((c) => c.field) })
+})
+
+// A new room picture, as raw PNG or JPEG bytes (the panel converts anything else). It's also kept as a room
+// photo, so it can be picked again later.
+adminApi.post('/rooms/:id/image', need('rooms'), (req, res) => {
+	const room = getRoomById(Number(req.params.id))
+	if (!room) return fail(res, 404, 'No such room.')
+	const bytes = req.body
+	if (!Buffer.isBuffer(bytes) || bytes.length === 0) return fail(res, 400, 'Choose an image file first.')
+	if (bytes.length > MAX_PHOTO) return fail(res, 400, 'That image is over 20 MB.')
+	const extension = gameImageExtension(bytes)
+	if (!extension) return fail(res, 400, NOT_GAME_IMAGE)
+	const image = saveImage({ bytes, extension, playerId: room.CreatorAccountId ?? COACH_ID, type: IMAGE_TYPE.RoomThumbnail, roomId: room.RoomId })
+	const updated = editRoom(room.RoomId, (r) => { r.ImageName = image.ImageName })
+	pushRoomEdit(updated)
+	audit('admin', `uploaded a new picture for the room ${room.Name}`, { actor: req.login.username, data: { roomId: room.RoomId, from: room.ImageName, to: image.ImageName } })
+	res.json({ imageName: image.ImageName })
+})
+
+// Photos to pick a room picture from: the ones taken in this room first, then everyone's latest public ones.
+adminApi.get('/rooms/:id/photos', need('rooms'), (req, res) => {
+	const room = getRoomById(Number(req.params.id))
+	if (!room) return fail(res, 404, 'No such room.')
+	const row = (r) => ({ id: r.id, name: r.name, by: r.player_id, takenHere: r.room_id === room.RoomId, at: r.created_at })
+	const here = db.prepare('SELECT * FROM images WHERE room_id = ? ORDER BY id DESC LIMIT 60').all(room.RoomId).map(row)
+	const recent = db.prepare('SELECT * FROM images WHERE accessibility = 1 AND (room_id IS NULL OR room_id <> ?) AND type IN (?, ?) ORDER BY id DESC LIMIT 60')
+		.all(room.RoomId, IMAGE_TYPE.ShareCamera, IMAGE_TYPE.RoomThumbnail).map(row)
+	res.json({ current: room.ImageName ?? '', photos: [...here, ...recent] })
+})
+
+const ROLE_NAMES = { [ROLE.None]: 'nothing', [ROLE.Host]: 'host', [ROLE.Moderator]: 'moderator', [ROLE.CoOwner]: 'co-owner', [ROLE.Creator]: 'creator' }
+const playerFrom = (value) => {
+	const text = String(value ?? '').trim()
+	const tagged = /#(\d+)\s*$/.exec(text)?.[1] ?? (/^\d+$/.test(text) ? text : null)
+	return tagged ? getAccount(Number(tagged)) : getAccountByUsername(text.replace(/^@/, ''))
+}
+
+// Puts a player in a role in the room straight away, co-owner included, with no invite to accept.
+adminApi.post('/rooms/:id/roles', need('rooms'), (req, res) => {
+	const room = getRoomById(Number(req.params.id))
+	if (!room) return fail(res, 404, 'No such room.')
+	const account = playerFrom(req.body?.player)
+	if (!account) return fail(res, 404, 'No such player. Use their username or account id.')
+	const role = Number(req.body?.role)
+	if (![ROLE.Host, ROLE.Moderator, ROLE.CoOwner].includes(role)) return fail(res, 400, 'A role is host, moderator or co-owner.')
+	if (account.id === room.CreatorAccountId) return fail(res, 400, `${account.username} created the room already.`)
+	const before = roleIn(room, account.id)
+	const updated = editRoom(room.RoomId, (r) => {
+		const roles = roomRoles(r).filter((x) => x.AccountId !== account.id)
+		roles.push({ AccountId: account.id, Role: role, LastChangedByAccountId: COACH_ID, InvitedRole: ROLE.None })
+		r.Roles = roles
+	})
+	pushRoomEdit(updated)
+	pushRoomToRoom(updated, account.id)
+	audit('admin', `made ${account.username} ${ROLE_NAMES[role]} of the room ${room.Name} (was ${ROLE_NAMES[before] ?? before})`, { actor: req.login.username, accountId: account.id, data: { roomId: room.RoomId, from: before, to: role } })
+	res.json({ ok: true, roles: roomRoles(updated) })
+})
+
+adminApi.delete('/rooms/:id/roles/:accountId', need('rooms'), (req, res) => {
+	const room = getRoomById(Number(req.params.id))
+	if (!room) return fail(res, 404, 'No such room.')
+	const accountId = Number(req.params.accountId)
+	if (accountId === room.CreatorAccountId) return fail(res, 400, "The creator can't be removed. Hand the room to someone else first.")
+	const before = roleIn(room, accountId)
+	const updated = editRoom(room.RoomId, (r) => { r.Roles = roomRoles(r).filter((x) => x.AccountId !== accountId) })
+	pushRoomEdit(updated)
+	pushRoomToRoom(updated, accountId)
+	audit('admin', `took ${getAccount(accountId)?.username ?? 'account ' + accountId} off the room ${room.Name} (was ${ROLE_NAMES[before] ?? before})`, { actor: req.login.username, accountId, data: { roomId: room.RoomId, from: before } })
+	res.json({ ok: true, roles: roomRoles(updated) })
+})
+
+// Hands the room to another player; the old creator stays on as co-owner.
+adminApi.post('/rooms/:id/creator', need('rooms'), (req, res) => {
+	const room = getRoomById(Number(req.params.id))
+	if (!room) return fail(res, 404, 'No such room.')
+	if (room.IsDorm) return fail(res, 400, "A dorm belongs to its player and can't be handed over.")
+	const account = playerFrom(req.body?.player)
+	if (!account) return fail(res, 404, 'No such player. Use their username or account id.')
+	if (account.id === room.CreatorAccountId) return fail(res, 400, `${account.username} already owns it.`)
+	const updated = transferRoomOwnership(room.RoomId, room.CreatorAccountId, account.id)
+	if (!updated) return fail(res, 400, "That room can't be handed over.")
+	pushRoomEdit(updated)
+	audit('admin', `handed the room ${room.Name} from ${getAccount(room.CreatorAccountId)?.username ?? room.CreatorAccountId} to ${account.username}`, { actor: req.login.username, accountId: account.id, data: { roomId: room.RoomId, from: room.CreatorAccountId, to: account.id } })
+	res.json({ ok: true, roles: roomRoles(updated) })
 })
 
 adminApi.post('/rooms/:id/subrooms/:sub/restore', need('rooms'), (req, res) => {

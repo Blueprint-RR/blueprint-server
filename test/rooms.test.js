@@ -49,7 +49,7 @@ test('the creator renames it and changes its settings; nobody else can', async (
 	const now = await call(owner, 'GET', `/rooms/${room.RoomId}`)
 	assert.deepEqual([now.Name, now.Description], ['MyBetterPlace', 'come hang out'])
 	assert.equal((await call(owner, 'GET', '/rooms/bulk?name=mybetterplace'))[0].RoomId, room.RoomId)
-	assert.equal((await friend.call('PUT', `/svc/rooms/rooms/${room.RoomId}/warning`, form({ warningMask: 1 }), FORM)).status, 403)
+	assert.equal((await (await friend.call('PUT', `/svc/rooms/rooms/${room.RoomId}/warning`, form({ warningMask: 1 }), FORM)).json()).success, false)
 })
 
 test('roles: helpers are granted, co-owners are invited and accept', async () => {
@@ -186,4 +186,28 @@ test('the Maker Pen in rooms that are not yours is a panel switch, not part of b
 	assert.equal(await pen(), 'True')
 	await panel('PATCH', `/players/${owner.id}`, { makerPenEverywhere: false })
 	assert.equal(await pen(), 'False')
+})
+
+test('a co-owner restores an older save, reads a save as the restore screen does, and edits the room', async () => {
+	const creator = await player('76561190000000983')
+	const helper = await player('76561190000000984')
+	const made = (await call(creator, 'POST', '/rooms/25/clone', { name: 'RestoreMe' })).value
+	const sub = made.SubRooms[0].SubRoomId
+	const save = (p, file) => p.call('POST', `/svc/rooms/rooms/${made.RoomId}/subrooms/${sub}/data`, { SubRoomData: { Filename: file, Hash: 'h-' + file } }).then((r) => r.json())
+	// not an owner yet: refused in the game's own envelope
+	assert.equal((await save(helper, 'x.room')).success, false)
+	// the panel makes them a co-owner outright, no invite
+	const panel = await panelOwner()
+	await panel('POST', `/rooms/${made.RoomId}/roles`, { player: String(helper.id), role: 30 })
+	const first = (await save(helper, 'one.room')).value.subRoomDataSave
+	await save(helper, 'two.room')
+	const list = await (await helper.call('GET', `/svc/rooms/rooms/${made.RoomId}/subrooms/${sub}/saves/no_unity_assets?skip=0&take=10`)).json()
+	assert.equal(list.TotalResults, 2)
+	assert.ok(!('UnitySubAssets' in list.Results[0]) && 'UnityAssetId' in list.Results[0])
+	const detail = await (await helper.call('GET', `/svc/rooms/rooms/${made.RoomId}/subrooms/${sub}/saves/${first.SubRoomDataSaveId}`)).json()
+	assert.deepEqual([detail.DataBlob, detail.UnityAsset, 'Tags' in detail], ['one.room', null, false])
+	const restored = await (await helper.call('POST', `/svc/rooms/rooms/${made.RoomId}/subrooms/${sub}/publish_save`, form({ subRoomDataSaveId: first.SubRoomDataSaveId }), FORM)).json()
+	assert.equal(restored.success, true)
+	assert.equal(restored.value.SubRooms[0].CurrentSave.DataBlob, 'one.room')
+	assert.equal((await call(helper, 'PUT', `/rooms/${made.RoomId}/description`, { description: 'run by a co-owner' })).Success, true)
 })
