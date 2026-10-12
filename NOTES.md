@@ -223,3 +223,39 @@ Done 2026-10-11 (bug list):
   latest report from the last hour; the body may be multipart, raw or text. In game, the private rooms fix
   and test case management are confirmed working. Next session: VPS move (copy data/ by hand), then the
   room importer (see Planned).
+
+## 2026-10-12: lunar's bug list, round 2
+- Gifts/purchases/kicks reaching everyone: the game calls SubscribeToPlayers for its friends, and notifyPlayers
+  delivered to subscribers too. Every friend got your gift boxes, consumables, DMs, room updates and ModerationKick
+  frames (a friend being kicked kicked everyone following them: the likely "kicked out of nowhere"). Now every
+  notification goes only to the player it's for. The "10k − 3k = 2k" was the same leak: balance frames set an
+  absolute total, so a friend's balance overwrote yours on screen.
+- Store: Plus players' games post the discounted price (409 "An error occurred" before; RecFlare's band ported);
+  gifts the receiver owns (or has via dev locker) are refused as AlreadyOwned, in the panel too; refused buys push
+  the real balance; negative balances clamped (migration 29). Main store is the real store from RecFlare's 2025
+  dump, limited to items 20230616 is known to have (tools/build-store.mjs, static/client-items.json). A panel-edited
+  sf3 in data/storefronts still wins: Reset it on the Store page to get the new one.
+- Subscriptions: fakeSubscribers is now extra on top of real ones (subscribing to Coach looked like it did nothing);
+  SubscribedCount is real.
+- Presence: a game whose hub connection closes and doesn't come back in 20s is shown gone (room remembered, so a
+  live game's heartbeat puts it back instead of sending it to the dorm).
+- Levels: level frames go to every connected game. Untested in game whether the client applies another player's.
+- Passwords: a typed wrong password at the Steam login is refused (it was ignored); panel reset/change signs the
+  account out everywhere; reset passwords last 24h; 5 wrong in 15 min locks password logins 15 min; password logins
+  audited with IP and whether the Steam account is linked.
+- Accounts: create_account keeps the posted username (fields tried: username/Username/userName/displayName...; a
+  refusal is logged with what the game sent, so check the log after the next new account). @name change sets the
+  display name too.
+- Rooms: single save / no_unity_assets shapes as RecFlare (restore screen); co-owners edit name/description/image;
+  refusals answer the envelope and are logged; saves log whether they went live or were only staged (a staged save
+  isn't what the room loads, which looks like a lost build: make it live from the panel's room page). A second game
+  logging in to an account already playing (shared Coach) is logged.
+- Vote kick: needs 2+ yes votes and a majority of the room minus the accused; owners/moderators/staff can't be voted.
+- Room economy: getAllBalances and roomConsumable/room/:id/me answer real data (RecFlare stubs both).
+- Panel: own confirm dialog (the browser's "don't show again" made every confirm() answer no); typed text survives
+  refreshes; profile pictures in the squares; room management page; finer permissions with Admin (all but
+  maintenance/stress/settings/logins) and new Community Team; black avatar switch (colour ids are a Server-page
+  setting, since the game's colours carry no names: check in game and change if it isn't black); hide avatar served
+  the colour lists instead of an avatar (fixed); audit log much deeper (economy/moderation/room kinds, old→new
+  values, panel login + IP, search, player filter, details, paging).
+- Not server-side: quests have no music (nothing in the configs we serve controls it; look at the patch).
