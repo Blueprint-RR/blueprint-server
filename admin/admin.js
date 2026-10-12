@@ -781,10 +781,10 @@ function playerPage(p) {
           <div class="field"><label for="p-password">Game password: ${p.hasPassword ? "one is set" : "none set"}</label>
             <input class="input" id="p-password" name="password" type="password" autocomplete="new-password" placeholder="${p.hasPassword ? "Type a new one to replace it" : "Type one to set it"}" ${off}>
             <span class="hint">Stored as a hash, so nobody can read it back, including you. Type one above and save to change it. ${p.hasPassword && editable ? `<button class="link" type="button" data-action="player-clear-password" data-id="${p.account}">Remove their password</button>` : "They can also set it themselves in the game."}</span>
-            ${editable ? `<span class="hint"><button class="link" type="button" data-action="player-reset-password" data-id="${p.account}">Reset it to a new random password</button> to hand over to them.</span>` : ""}
+            ${editable ? `<span class="hint"><button class="link" type="button" data-action="player-reset-password" data-id="${p.account}">Reset it to a new temporary password</button> to hand over to them. It signs them out everywhere.</span>` : ""}
             ${ui.resetPassword?.account === p.account ? `<p class="handover">New password for @${esc(p.username)}: <code>${esc(ui.resetPassword.password)}</code>
               <button class="btn btn-quiet" type="button" data-action="copy" data-id="${esc(ui.resetPassword.password)}" data-what="Password">Copy</button>
-              <span class="hint">Shown only now. They log in with their username and this, and can change it in game.</span></p>` : ""}</div>
+              <span class="hint">Shown only now. It works for 24 hours; they log in with their username and this, then set their own in game. Everyone who was in the account has been signed out.</span></p>` : ""}</div>
 `}
           <div class="switch-row">
             <button class="switch" type="button" role="switch" aria-checked="${p.devLocker}" aria-labelledby="p-devlocker-label" data-action="player-devlocker-toggle" ${off}></button>

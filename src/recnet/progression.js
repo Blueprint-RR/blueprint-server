@@ -13,7 +13,7 @@ import { GAME_ROLES } from '../jwt.js'
 import { say } from '../log.js'
 import { presenceOf, playersIn } from '../presence.js'
 import { field, idList, requireAccount } from './common.js'
-import { notifyPlayer, notifyPlayers } from './notify.js'
+import { connectedAccountIds, notifyPlayer, notifyPlayers } from './notify.js'
 import { grantGiftDrop, storefront } from './store.js'
 import { credit, ownedAvatarItems, ownedEquipment, pushGift } from './wallet.js'
 import { subscribedCount, subscriberCounts } from './clubs.js'
@@ -82,7 +82,15 @@ onAccountChanged((id, fields) => {
 	}
 })
 
-const pushProgression = (p) => notifyPlayer(p.PlayerId, NOTIFY.LevelUpdate, { PlayerId: p.PlayerId, Level: p.Level, XP: p.XP })
+/**
+ * A level change reaches the player, and every other game connected: the frame names whose level it is, and
+ * without it other players kept showing the old level (a level set from the panel only showed for the player).
+ */
+function pushProgression(p) {
+	const frame = { PlayerId: p.PlayerId, Level: p.Level, XP: p.XP }
+	notifyPlayer(p.PlayerId, NOTIFY.LevelUpdate, frame)
+	notifyPlayers(connectedAccountIds().filter((id) => id !== p.PlayerId), NOTIFY.LevelUpdate, frame)
+}
 
 /** A consumable any store sells, picked at random. */
 function rollConsumable() {
@@ -102,7 +110,7 @@ function grantLevelUpGift(accountId, level) {
 
 progression.get('/api/players/v1/progression/:id(\\d+)', (req, res) => {
 	const p = getProgression(Number(req.params.id))
-	pushProgression(p) // the frame is how a freshly connected client gets its level bar right
+	notifyPlayer(p.PlayerId, NOTIFY.LevelUpdate, { PlayerId: p.PlayerId, Level: p.Level, XP: p.XP }) // how a freshly connected client gets its level bar right
 	res.json(p)
 })
 const askedIds = (req) => {

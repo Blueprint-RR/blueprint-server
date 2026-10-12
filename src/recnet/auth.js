@@ -8,7 +8,7 @@ import { Router } from 'express'
 import { audit } from '../audit.js'
 import {
 	accountAllowed, accountData, accountsForSteam, banMessage, checkAccess, getAccount, getAccountByUsername, hasBannedAccount, hasPassword, isLinked,
-	newAccountForSteam, steamIdsOf,
+	mergeAccountData, newAccountForSteam, steamIdsOf,
 	passwordMatches, setPassword, touchLogin,
 } from '../accounts.js'
 import { db, getSetting } from '../db.js'
@@ -42,6 +42,20 @@ function deny(steamId, reason, data = {}) {
 }
 
 const hashToken = (token) => createHash('sha256').update(token).digest('hex')
+
+// Wrong passwords: five for one account within 15 minutes locks its password logins for 15 minutes.
+const FAILURE_WINDOW_MS = 15 * 60_000
+const MAX_FAILURES = 5
+const failures = new Map() // accountId -> [times]
+const recentFailures = (accountId) => (failures.get(accountId) ?? []).filter((t) => Date.now() - t < FAILURE_WINDOW_MS)
+const lockedOut = (accountId) => recentFailures(accountId).length >= MAX_FAILURES
+function failedPassword(account, ip, how) {
+	const list = [...recentFailures(account.id), Date.now()]
+	failures.set(account.id, list)
+	audit('denied', `wrong password for ${account.username} (${how}, from ${ip || 'an unknown address'})` + (list.length >= MAX_FAILURES ? '; password logins locked for 15 minutes' : ''), {
+		actor: account.username, accountId: account.id, data: { ip, attempts: list.length },
+	})
+}
 
 function issueRefreshToken(accountId) {
 	const token = randomBytes(32).toString('base64url')
@@ -153,17 +167,32 @@ auth.post('/connect/token', (req, res) => {
 		const username = field(req, 'username').trim().replace(/^@/, '')
 		const postedId = Number(field(req, 'account_id'))
 		const account = username ? getAccountByUsername(username) : Number.isSafeInteger(postedId) ? getAccount(postedId) : null
+		const ip = clientIp(req)
+		if (account && lockedOut(account.id)) return refused(res, 'Too many wrong passwords for that account. Wait a few minutes and try again.')
 		// one answer for "no such account", "no password set" and "wrong password", so none of them can be probed
 		if (!account || !passwordMatches(account, field(req, 'password'))) {
+			if (account) failedPassword(account, ip, 'password login')
 			return refused(res, "That username and password don't match.")
+		}
+		const temp = accountData(account).tempPasswordUntil
+		if (typeof temp === 'string' && temp < new Date().toISOString()) {
+			audit('denied', 'tried an expired temporary password', { actor: account.username, accountId: account.id, data: { ip } })
+			return refused(res, 'That temporary password has expired. Ask staff for a new one.')
 		}
 		const access = accountAllowed(account)
 		if (!access.allowed) {
 			if (access.reason !== 'banned') deny(steamIdsOf(account.id)[0] ?? '', access.reason)
 			return refused(res, access.reason === 'banned' ? banMessage(account) : NOT_ALLOWED[access.reason])
 		}
+		failures.delete(account.id)
 		touchLogin(account.id)
-		audit('login', 'logged in with their password', { actor: account.username, accountId: account.id, data: { version, grant } })
+		// Who used the password, from where: a login from a Steam account that isn't theirs stands out.
+		const steamId = STEAM_ID.test(field(req, 'platform_id')) ? field(req, 'platform_id') : null
+		const own = steamId !== null && isLinked(account.id, steamId)
+		audit('login', `logged in with ${typeof temp === 'string' ? 'the temporary password staff made' : 'their password'} from ${ip || 'an unknown address'}` +
+			(steamId === null ? '' : own ? '' : ` on Steam account ${steamId}, which isn't linked to them`), {
+			actor: account.username, accountId: account.id, steamId, data: { version, grant, ip, ownSteam: own, temporaryPassword: typeof temp === 'string' },
+		})
 		return tokenReply(req, res, getAccount(account.id), version)
 	}
 
@@ -223,6 +252,16 @@ auth.post('/connect/token', (req, res) => {
 			deny(steamId, 'banned')
 			return refused(res, banMessage(account))
 		}
+		// The Steam link is the credential here, so no password is needed. But one that is typed has to be
+		// right: a wrong password used to be ignored, and the login went through anyway.
+		if (password !== '' && hasPassword(account)) {
+			if (lockedOut(account.id)) return refused(res, 'Too many wrong passwords for that account. Wait a few minutes and try again.')
+			if (!passwordMatches(account, password)) {
+				failedPassword(account, clientIp(req), 'Steam login')
+				return refused(res, "That password isn't right.")
+			}
+			failures.delete(account.id)
+		}
 	}
 	if (maintenanceActive() && !isStaffRole(account.role)) {
 		deny(steamId, 'maintenance')
@@ -255,7 +294,8 @@ auth.post('/account/me/changepassword', requireAccount, (req, res) => {
 		return res.status(400).json({ success: false, error: 'Your old password is incorrect.' })
 	}
 	setPassword(account.id, newPassword)
-	audit('account', (hasPassword(account) ? 'changed' : 'set') + ' their game password', { actor: account.username, accountId: account.id })
+	if (accountData(account).tempPasswordUntil !== undefined) mergeAccountData(account.id, { tempPasswordUntil: undefined }) // their own now
+	audit('account', (hasPassword(account) ? 'changed' : 'set') + ' their game password', { actor: account.username, accountId: account.id, data: { ip: clientIp(req) } })
 	res.json({ success: true })
 })
 

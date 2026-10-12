@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { FORM, useServer, wait } from './harness.js'
 
-const { player } = useServer('progression')
+const { player, panelOwner } = useServer('progression')
 
 const form = (fields) => new URLSearchParams(fields).toString()
 const get = async (p, path) => (await p.call('GET', path)).json()
@@ -64,4 +64,16 @@ test('a profile change reaches the game at once', async () => {
 	await wait()
 	assert.equal(a.notes.find((n) => n.Id === 'SelfAccountUpdate')?.Msg.displayName, 'Fresh Name')
 	assert.equal(b.notes.find((n) => n.Id === 'AccountUpdate')?.Msg.displayName, 'Fresh Name')
+})
+
+test('a level set from the panel reaches every game connected, not just the player', async () => {
+	const panel = await panelOwner()
+	const leveled = await player('76561190000000931')
+	const watcher = await player('76561190000000932')
+	watcher.notes.length = 0
+	assert.equal((await panel('PATCH', `/players/${leveled.id}`, { level: 30 })).status, 200)
+	await wait()
+	const seen = watcher.notes.filter((n) => n.Id === 'PlayerProgressionLevelUpdate' && n.Msg.PlayerId === leveled.id)
+	assert.equal(seen.at(-1)?.Msg.Level, 30)
+	assert.ok(leveled.notes.some((n) => n.Id === 'PlayerProgressionLevelUpdate' && n.Msg.Level === 30))
 })

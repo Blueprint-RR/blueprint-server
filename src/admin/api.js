@@ -559,6 +559,12 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 	if (changed.length === 0) return res.json({ ok: true, changed })
 	if (newPassword !== undefined) setPassword(account.id, newPassword)
 	else if (body.clearPassword === true && hasPassword(account)) clearPassword(account.id)
+	if (newPassword !== undefined || body.clearPassword === true) {
+		// a password the panel set is theirs to keep; whoever was in the account with the old one is signed out
+		mergeAccountData(account.id, { tempPasswordUntil: undefined })
+		signOutNow(account.id)
+		changed.push('signed out everywhere')
+	}
 	if (Object.keys(fields).length) updateAccount(account.id, fields)
 	if (data !== undefined) setAccountData(account.id, data)
 	if (devLocker !== undefined) mergeAccountData(account.id, { devLocker })
@@ -1442,8 +1448,13 @@ adminApi.post('/players/:id/password/reset', need('players'), (req, res) => {
 	const words = randomBytes(9).toString('base64url').replace(/[-_]/g, 'x')
 	const password = 'bp-' + words.slice(0, 4) + '-' + words.slice(4, 8) + '-' + words.slice(8, 12)
 	setPassword(account.id, password)
-	audit('admin', 'reset the game password of ' + account.username, { actor: req.login.username, accountId: account.id })
-	res.json({ password })
+	// It lasts a day, and stops being needed once they set their own in game. Anyone in the account now
+	// (with the old password, or anyone else's) is signed out.
+	const until = new Date(Date.now() + 24 * 3600_000).toISOString()
+	mergeAccountData(account.id, { tempPasswordUntil: until })
+	signOutNow(account.id)
+	audit('admin', 'reset the game password of ' + account.username + ' (temporary, for 24 hours) and signed them out everywhere', { actor: req.login.username, accountId: account.id })
+	res.json({ password, until })
 })
 
 adminApi.get('/ipbans', need('players'), (_req, res) => res.json(allIpBans()))
