@@ -50,9 +50,9 @@ const ROLES = {
   Admin: "The whitelist, players (roles and bans), the audit log and the server page.",
   Moderator: "The whitelist and the audit log.",
 };
-const ROLE_NAMES = { Owner: "Owner", CoOwner: "Co-owner", Admin: "Admin", Moderator: "Moderator" };
+const ROLE_NAMES = { Owner: "Owner", CoOwner: "Co-owner", Admin: "Admin", CommunityTeam: "Community Team", Moderator: "Moderator" };
 // The roles the signed-in login may hand out: only an owner makes owners.
-const grantableRoles = () => (state.me.role === "Owner" ? ["Owner", "CoOwner", "Admin", "Moderator"] : ["CoOwner", "Admin", "Moderator"]);
+const grantableRoles = () => (state.me.role === "Owner" ? ["Owner", "CoOwner", "Admin", "CommunityTeam", "Moderator"] : state.me.role === "CoOwner" ? ["CoOwner", "Admin", "CommunityTeam", "Moderator"] : ["Admin", "CommunityTeam", "Moderator"]);
 // The gift box a panel gift comes in: the game draws the box from its context. A plain context-0 box
 // can show "cannot display", so the store's gift box is the default.
 const GIFT_BOXES = [
@@ -94,11 +94,17 @@ const dayLabel = (at) => {
 const clock = (at) => new Date(at).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" });
 
 const initials = (name) => esc(name.trim().slice(0, 2).toLowerCase());
-function avatar(name, online) {
+/** A player's square: their profile picture (or a room's picture), over their initials should it not load. */
+function avatar(name, online, image) {
   let hash = 0;
   for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
-  return `<span class="avatar a${hash % 4}${online ? " is-on" : ""}">${initials(name)}</span>`;
+  const picture = image ? `<img src="../svc/img/${encodeURIComponent(image)}" alt="" loading="lazy" decoding="async">` : "";
+  return `<span class="avatar a${hash % 4}${online ? " is-on" : ""}${image ? " has-picture" : ""}">${initials(name)}${picture}</span>`;
 }
+/** A panel login's picture: the game account with the same username, if there is one. */
+const pictureOf = (username) => state?.players?.find((pl) => pl.username.toLowerCase() === String(username).toLowerCase())?.profileImage;
+// a picture that won't load leaves the initials showing
+document.addEventListener("error", (event) => { if (event.target.matches?.(".avatar img")) { event.target.parentElement?.classList.remove("has-picture"); event.target.remove(); } }, true);
 const rolePill = (role) => `<span class="pill ${role === "Owner" || role === "CoOwner" ? "owner" : role === "Admin" ? "admin" : ""}">${esc(ROLE_NAMES[role] ?? role)}</span>`;
 
 // The logo's waves: the same four blues, as thick parallel strokes.
@@ -263,19 +269,19 @@ const pages = {
   overview: { title: "Overview", render: overviewPage },
   whitelist: { title: "Whitelist", render: whitelistPage, needs: "whitelist", count: () => state.whitelist.length },
   players: { title: "Players", render: playersPage, count: () => state.players.length },
-  gifts: { title: "Mass gift", render: massGiftPage, needs: "players" },
-  bluenet: { title: "BlueNet", render: blueNetPage, needs: "cases", icon: true },
+  gifts: { title: "Mass gift", render: massGiftPage, needs: "gifts" },
+  bluenet: { title: "BlueNet", render: blueNetPage, needs: "bluenet", icon: true },
   rooms: { title: "Rooms", render: roomsPage, needs: "rooms" },
   audit: { title: "Audit log", render: auditPage, needs: "audit" },
   cases: { title: "Cases", render: casesPage, needs: "cases", count: () => state.openCases || null },
-  board: { title: "Board", render: boardPage, needs: "server" },
-  store: { title: "Store", render: storePage, needs: "server" },
-  testcases: { title: "Test cases", render: testCasesPage, needs: "server" },
-  challenge: { title: "Weekly challenge", render: challengePage, needs: "server" },
-  tips: { title: "Loading screen", render: tipsPage, needs: "server" },
+  board: { title: "Board", render: boardPage, needs: "content" },
+  store: { title: "Store", render: storePage, needs: "store" },
+  testcases: { title: "Test cases", render: testCasesPage, needs: "testcases" },
+  challenge: { title: "Weekly challenge", render: challengePage, needs: "content" },
+  tips: { title: "Loading screen", render: tipsPage, needs: "content" },
   server: { title: "Server", render: serverPage, needs: "server", count: () => state.server.unanswered.length || null },
-  testing: { title: "Testing", render: testingPage, needs: "players" },
-  stress: { title: "Stress test", render: stressPage, needs: "server" },
+  testing: { title: "Testing", render: testingPage, needs: "playerAdmin" },
+  stress: { title: "Stress test", render: stressPage, needs: "stress" },
   logins: { title: "Panel logins", render: loginsPage, count: () => state.logins.length },
 };
 // Panel themes (admin.css), kept in this browser only.
@@ -317,37 +323,37 @@ async function loadRoute() {
       ui.room = /^\d+$/.test(sub ?? "") ? await call("GET", "/rooms/" + sub) : null;
     } catch (err) { ui.room = null; toast(err.message); }
   } else ui.room = null;
-  if (key === "testing" && can("players")) {
+  if (key === "testing" && can("playerAdmin")) {
     try { ui.testing = await call("GET", "/testing"); } catch (err) { toast(err.message); }
   }
   if (key === "cases" && can("cases")) {
     ui.caseStatus = sub === "closed" ? "closed" : "open";
     try { const got = await call("GET", "/cases?status=" + ui.caseStatus); ui.cases = got.cases; ui.caseCounts = got.counts; } catch (err) { toast(err.message); }
   }
-  if (key === "stress" && can("server")) {
+  if (key === "stress" && can("stress")) {
     try { ui.stress = await call("GET", "/stress"); } catch (err) { toast(err.message); }
     watchStress();
   }
-  if (key === "testcases" && can("server")) {
+  if (key === "testcases" && can("testcases")) {
     try { ui.testcases = await call("GET", "/testcases"); } catch (err) { toast(err.message); }
   }
-  if (key === "store" && can("server")) {
+  if (key === "store" && can("store")) {
     try {
       ui.store = await call("GET", "/store");
       const type = /^\d+$/.test(sub ?? "") ? Number(sub) : 3;
       ui.storefront = await call("GET", "/store/" + type);
     } catch (err) { toast(err.message); }
   }
-  if (key === "board" && can("server")) {
+  if (key === "board" && can("content")) {
     try { ui.board = await call("GET", "/board"); } catch (err) { toast(err.message); }
   }
-  if (key === "bluenet" && can("cases")) {
+  if (key === "bluenet" && can("bluenet")) {
     try { ui.bluenet = await call("GET", "/bluenet?all=" + (ui.bluenetAll ? 1 : 0)); } catch (err) { toast(err.message); }
   }
-  if (key === "tips" && can("server") && !ui.tipsDirty) {
+  if (key === "tips" && can("content") && !ui.tipsDirty) {
     try { ui.tips = await call("GET", "/tips"); } catch (err) { toast(err.message); }
   }
-  if (key === "challenge" && can("server")) {
+  if (key === "challenge" && can("content")) {
     try { ui.challenge = await call("GET", "/challenge"); } catch (err) { toast(err.message); }
   }
   const id = currentPlayerId();
@@ -385,7 +391,7 @@ function shell(pageKey, body, entering) {
             <select data-action-theme aria-label="Panel theme">${THEMES.map(([v, l]) => `<option value="${v}"${v === currentTheme() ? " selected" : ""}>${l}</option>`).join("")}</select>
           </label>
           <div class="me">
-            ${avatar(me.username)}
+            ${avatar(me.username, false, pictureOf(me.username))}
             <span><span class="me-name">${esc(me.username)}</span><br><span class="me-role">${esc(ROLE_NAMES[me.role] ?? me.role)}</span></span>
             <button class="link" type="button" data-action="sign-out">Sign out</button>
           </div>
@@ -490,7 +496,7 @@ function overviewPage() {
         <div class="section-head"><h2>Online now</h2><a class="link" href="#/players">All players</a></div>
         ${online.length ? `<ul class="log panel">${online.map((p) => `
           <li>
-            <span class="person">${avatar(p.name, true)}<span class="person-name">${esc(p.name)}</span></span>
+            <span class="person">${avatar(p.name, true, p.profileImage)}<span class="person-name">${esc(p.name)}</span></span>
             <span class="secondary" style="color:var(--muted)">${esc(p.room ?? "")}</span><span></span>
           </li>`).join("")}</ul>`
         : `<div class="empty"><strong>Nobody's on right now</strong>People show up here the moment they log in.</div>`}
@@ -519,7 +525,7 @@ function whitelistPage() {
               <input class="input" name="name" maxlength="32" autocomplete="off" aria-label="Name for ${w.id}" value="${esc(w.name === "No name yet" ? "" : w.name)}">
               <button class="btn btn-quiet" type="submit">Save</button>
             </form>` : `
-            <span class="person">${avatar(w.name)}<span class="person-name">${esc(w.name)}</span>
+            <span class="person">${avatar(w.name, false, w.accounts[0]?.profileImage)}<span class="person-name">${esc(w.name)}</span>
               <button class="link rename-link" type="button" data-action="rename" data-id="${w.id}">Rename</button></span>`}</td>
           <td data-label="Steam ID"><span class="steamid">${w.id}</span><button class="link copy" type="button" data-action="copy" data-id="${w.id}">Copy</button>${w.accounts.length > 1 ? `<span class="secondary">${w.accounts.length} accounts: ${w.accounts.map((a) => "@" + esc(a.username)).join(", ")}</span>` : ""}</td>
           <td data-label="Added">${ago(t(w.addedAt))}<span class="secondary">by ${esc(w.addedBy)}</span></td>
@@ -635,7 +641,7 @@ function massGiftPage() {
 }
 
 function playersPage() {
-  const editable = can("players");
+  const editable = can("playerAdmin");
   return `
     <header class="band">
       ${markPattern}
@@ -669,8 +675,8 @@ function playersPage() {
         <thead><tr><th>Player</th><th>Steam ID</th><th>Level</th><th>Last seen</th><th>Role in game</th><th><span class="visually-hidden">Ban</span></th></tr></thead>
         <tbody>${shownPlayers().map((p) => `
           <tr class="${p.banned ? "is-paused" : ""}">
-            <td><span class="person">${avatar(p.name, p.online)}
-              <span>${editable ? `<a class="person-name person-link" href="#/players/${p.account}">${esc(p.name)}</a>` : `<span class="person-name">${esc(p.name)}</span>`}${p.banned ? ' <span class="pill">Banned</span>' : ""}${p.influencer ? ' <span class="pill ok">Influencer</span>' : ""}<span class="secondary">@${esc(p.username)}, account ${p.account}</span></span></span></td>
+            <td><span class="person">${avatar(p.name, p.online, p.profileImage)}
+              <span>${can("players") ? `<a class="person-name person-link" href="#/players/${p.account}">${esc(p.name)}</a>` : `<span class="person-name">${esc(p.name)}</span>`}${p.banned ? ' <span class="pill">Banned</span>' : ""}${p.influencer ? ' <span class="pill ok">Influencer</span>' : ""}<span class="secondary">@${esc(p.username)}, account ${p.account}</span></span></span></td>
             <td data-label="Steam ID">${p.steamIds.length ? `<span class="steamid">${p.steamIds[0]}</span>${p.steamIds.length > 1 ? `<span class="secondary">and ${p.steamIds.length - 1} more</span>` : ""}` : `<span class="secondary">None</span>`}</td>
             <td data-label="Level">${p.level}</td>
             <td data-label="Last seen">${p.online ? `<span class="dot on"></span>${p.room ? "In " + esc(p.room) : "Online"}` : ago(t(p.lastSeen))}</td>
@@ -678,7 +684,7 @@ function playersPage() {
               <select class="select" aria-label="Role for ${esc(p.name)}" data-input="role" data-account="${p.account}" ${editable ? "" : "disabled"}>
                 ${GAME_ROLES.map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}
               </select>` : `<span class="secondary">${esc(p.role)}</span>`}</td>
-            <td>${editable ? `<a class="btn btn-quiet" href="#/players/${p.account}">Edit</a>` : ""}${p.role !== "Built in" && editable ? `<button class="btn ${p.banned ? "btn-quiet" : "btn-danger"}" type="button" data-action="ban" data-id="${p.account}">${p.banned ? "Unban" : "Ban"}</button>` : ""}</td>
+            <td>${can("players") ? `<a class="btn btn-quiet" href="#/players/${p.account}">${editable ? "Edit" : "Open"}</a>` : ""}${p.role !== "Built in" && editable ? `<button class="btn ${p.banned ? "btn-quiet" : "btn-danger"}" type="button" data-action="ban" data-id="${p.account}">${p.banned ? "Unban" : "Ban"}</button>` : ""}</td>
           </tr>`).join("") || `<tr><td colspan="6"><span class="secondary">No player matches "${esc(ui.playerSearch)}".</span></td></tr>`}</tbody>
       </table></div>
     </section>
@@ -713,7 +719,7 @@ function ipBansSection() {
 
 // One player, with everything about them editable. `p` is GET /admin/api/players/:id.
 function playerPage(p) {
-  const editable = can("players");
+  const editable = can("playerAdmin");
   const off = editable ? "" : "disabled";
   const fixed = p.builtIn ? "disabled" : off;   // the built-in account keeps its username, role and (lack of) Steam account
   const linksEditable = editable && (!p.builtIn || state.me.role === "Owner" || state.me.role === "CoOwner");   // who logs in as Coach: owners and co-owners
@@ -809,7 +815,7 @@ function playerPage(p) {
             <span class="hint">Added to their ${p.subscribers.real} real subscriber${p.subscribers.real === 1 ? "" : "s"}; players see ${p.subscribers.shown}. Real subscribers still count on top.</span></div>
         </fieldset>
 
-        ${editable ? `<fieldset class="panel edit edit-wide">
+        ${can("gifts") ? `<fieldset class="panel edit edit-wide">
           <legend>Send a gift</legend>
           ${giftFields("g")}
           <button class="btn" type="button" data-action="player-gift" data-id="${p.account}">Send the gift box</button>
@@ -866,7 +872,7 @@ function playerPage(p) {
         : `<div class="empty"><strong>None recorded yet</strong>Addresses are recorded each time they log in.</div>`}</div>
     </section>` : ""}
 
-    ${editable && !p.builtIn ? `
+    ${can("players") && !p.builtIn ? `
     <section class="section">
       <div class="section-head"><div><h2>Send a message</h2><p>It arrives in their in-game messages from Coach, and pops up right away if they're playing.</p></div></div>
       <form class="add-form" data-form="player-message" data-id="${p.account}" novalidate>
@@ -944,7 +950,7 @@ function statsSection(st, p) {
       </div>
       <div class="panel edit photo-wall">
         <h3>Photos</h3>
-        ${can("players") ? `<div class="photo-post">
+        ${can("playerAdmin") ? `<div class="photo-post">
           <input class="input" name="photo-description" maxlength="500" placeholder="Description (optional)">
           <label class="check"><input type="checkbox" name="photo-private"> Only they can see it</label>
           <label class="btn btn-quiet file-btn">Post photos to their wall<input type="file" accept="image/*" multiple data-action-file="player-photos" data-id="${p.account}" hidden></label>
@@ -952,8 +958,8 @@ function statsSection(st, p) {
         <p class="hint">JPEG, PNG, WebP or any image your browser opens; several at once is fine. They show on their profile in the game as if they'd taken them.</p>` : ""}
         ${st.made.photos.length ? `<div class="photo-strip">${st.made.photos.map((ph) => `<figure class="photo-tile">
           <img src="../svc/img/${encodeURIComponent(ph.name)}" alt="" loading="lazy" title="${esc(when(ph.createdAt))}${ph.accessibility === 0 ? " · private" : ""}">
-          ${can("players") ? `<button class="photo-del" type="button" data-action="player-photo-delete" data-id="${p.account}" data-photo="${ph.id}" aria-label="Delete this photo" title="Delete">×</button>` : ""}
-          ${can("players") ? `<button class="photo-privacy" type="button" data-action="player-photo-privacy" data-id="${p.account}" data-photo="${ph.id}" data-private="${ph.accessibility === 0}" title="${ph.accessibility === 0 ? "Private: click to make public" : "Public: click to make private"}">${ph.accessibility === 0 ? "Private" : "Public"}</button>` : ""}
+          ${can("playerAdmin") ? `<button class="photo-del" type="button" data-action="player-photo-delete" data-id="${p.account}" data-photo="${ph.id}" aria-label="Delete this photo" title="Delete">×</button>` : ""}
+          ${can("playerAdmin") ? `<button class="photo-privacy" type="button" data-action="player-photo-privacy" data-id="${p.account}" data-photo="${ph.id}" data-private="${ph.accessibility === 0}" title="${ph.accessibility === 0 ? "Private: click to make public" : "Public: click to make private"}">${ph.accessibility === 0 ? "Private" : "Public"}</button>` : ""}
         </figure>`).join("")}</div>` : '<p class="hint">No photos yet.</p>'}
       </div>
       <div class="panel edit stat-lines">
@@ -1316,8 +1322,8 @@ function openPhoto(index) {
       ${tagged.length ? `<p class="hint">With ${tagged.map((t) => `<a class="person-link" href="#/players/${t.id}" data-close>${esc(t.displayName)}</a>`).join(", ")}</p>` : ""}
       <div class="dialog-actions">
         <a class="btn btn-quiet" href="../svc/img/${encodeURI(ph.name)}" target="_blank" rel="noopener">Open full size</a>
-        ${can("players") && ph.player.username ? `<button class="btn" type="button" data-privacy>${ph.private ? "Make public" : "Make private"}</button>` : ""}
-        ${can("players") ? `<button class="btn btn-danger" type="button" data-delete>Delete</button>` : ""}
+        ${can("playerAdmin") && ph.player.username ? `<button class="btn" type="button" data-privacy>${ph.private ? "Make public" : "Make private"}</button>` : ""}
+        ${can("playerAdmin") ? `<button class="btn btn-danger" type="button" data-delete>Delete</button>` : ""}
         <button class="btn btn-quiet" type="button" data-close>Close</button>
       </div>
     </div>`;
@@ -1333,7 +1339,7 @@ function openPhoto(index) {
     } catch (err) { toast(err.message); }
   });
   dialog.querySelector("[data-delete]")?.addEventListener("click", async () => {
-    if (!confirm("Delete this photo? It's gone from their profile for good.")) return;
+    if (!await ask("Delete this photo? It's gone from their profile for good.")) return;
     try {
       await call("DELETE", `/players/${ph.player.id}/photos/${ph.id}`);
       list.splice(index, 1);
@@ -1488,7 +1494,7 @@ function roomsPage() {
         <tbody>${shown.map((r) => {
           const people = r.instances.flatMap((i) => i.players);
           return `<tr>
-            <td><span class="person">${avatar(r.name.replace(/^@/, ""))}<span><a class="person-name person-link" href="#/rooms/${r.id}">${esc(r.name)}</a><span class="secondary">${r.official ? (r.isDorm ? "The template every dorm is made from" : "Official") : r.isDorm ? "Dorm" : "Player room"}, room ${r.id}</span></span></span></td>
+            <td><span class="person">${avatar(r.name.replace(/^@/, ""), false, r.imageName)}<span><a class="person-name person-link" href="#/rooms/${r.id}">${esc(r.name)}</a><span class="secondary">${r.official ? (r.isDorm ? "The template every dorm is made from" : "Official") : r.isDorm ? "Dorm" : "Player room"}, room ${r.id}</span></span></span></td>
             <td data-label="Made by">${esc(r.creator)}</td>
             <td data-label="Visibility">${VISIBILITY[r.accessibility] ?? r.accessibility}</td>
             <td data-label="Visits">${r.visits}</td>
@@ -1577,7 +1583,7 @@ function loginsPage() {
         <thead><tr><th>Login</th><th>Role</th><th>Created</th><th>Last signed in</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
         <tbody>${state.logins.map((l) => `
           <tr>
-            <td><span class="person">${avatar(l.username)}<span class="person-name">${esc(l.username)}</span>
+            <td><span class="person">${avatar(l.username, false, pictureOf(l.username))}<span class="person-name">${esc(l.username)}</span>
               ${l.username === me.username ? '<span class="secondary">This is you</span>' : ""}${l.mustChange ? '<span class="pill">One-time password</span>' : ""}</span></td>
             <td data-label="Role">${owner && l.username !== me.username && (l.role !== "Owner" || me.role === "Owner")
               ? `<select class="select" data-input="login-role" data-id="${esc(l.username)}" aria-label="Role for ${esc(l.username)}">${grantableRoles().map((r) => `<option value="${r}" ${r === l.role ? "selected" : ""}>${ROLE_NAMES[r]}</option>`).join("")}</select>`
@@ -1712,7 +1718,7 @@ function serverPage() {
     </section>
 
     <section class="section">
-      ${maintenancePanel(s.maintenance)}
+      ${can("maintenance") ? maintenancePanel(s.maintenance) : ""}
     </section>
 
     <section class="section">
@@ -1813,7 +1819,41 @@ function auditPage() {
 
 let shownPage = null;   // what the last render showed, so entrances play on a real page change only
 
-function render(focusSelector) {
+// What someone has typed but not sent, by field, so a redraw can put it back. A field is known by its id, or by
+// its form (or fieldset) and name; the n-th of several alike counts too.
+function fieldKeys() {
+  const seen = new Map(), keys = new Map();
+  for (const el of $app.querySelectorAll("input, textarea, select")) {
+    if (el.type === "hidden" || el.type === "file" || el.dataset.input) continue;
+    const scope = el.closest("form, fieldset, [data-id]");
+    const where = scope ? [scope.dataset.form, scope.dataset.id, scope.querySelector("legend, h2")?.textContent].join("|") : "";
+    const base = el.id ? "#" + el.id : where + "|" + (el.name || el.dataset.gift || el.getAttribute("aria-label") || el.placeholder || el.tagName);
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    keys.set(el, base + "|" + n);
+  }
+  return keys;
+}
+function typedFields() {
+  const kept = new Map();
+  for (const [el, key] of fieldKeys()) {
+    if (el.type === "checkbox" || el.type === "radio") { if (el.checked !== el.defaultChecked) kept.set(key, { checked: el.checked }); continue; }
+    if (el.tagName === "SELECT") { if ([...el.options].some((o) => o.selected !== o.defaultSelected)) kept.set(key, { value: el.value }); continue; }
+    if (el.value !== el.defaultValue) kept.set(key, { value: el.value });
+  }
+  return kept;
+}
+function putBackTyped(kept) {
+  if (!kept.size) return;
+  for (const [el, key] of fieldKeys()) {
+    const was = kept.get(key);
+    if (!was) continue;
+    if ("checked" in was) el.checked = was.checked;
+    else el.value = was.value;
+  }
+}
+
+function render(focusSelector, { keepTyped = false } = {}) {
   // Slow ambient motion (the waves, the floating logo) restarts whenever the page is redrawn; a negative delay
   // equal to the time so far drops each one back where it was.
   document.documentElement.style.setProperty("--phase", `-${(performance.now() / 1000).toFixed(2)}s`);
@@ -1830,8 +1870,14 @@ function render(focusSelector) {
   const room = key === "rooms" && ui.room ? ui.room : null;
   const showing = player ? "player-" + player.account : room ? "room-" + room.room.RoomId : key;
   const changed = showing !== shownPage;
+  const typed = keepTyped && !changed ? typedFields() : null;
+  const focusedKey = typed ? fieldKeys().get(document.activeElement) : null;
   $app.innerHTML = shell(key, player ? playerPage(player) : room ? roomPage(room) : pages[key].render(), changed);
   shownPage = showing;
+  if (typed) {
+    putBackTyped(typed);
+    if (focusedKey) for (const [el, k] of fieldKeys()) if (k === focusedKey) el.focus();
+  }
   if (changed) window.scrollTo(0, 0);   // a new page opens at its top, not wherever the last one was scrolled to
   ui.flash = null;
   document.title = `${pages[key].title} | Blueprint admin`;
@@ -1850,6 +1896,34 @@ function showPlayerError(form) {
   const box = form.querySelector(".form-msg-top");
   box.textContent = ui.playerError;
   box.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+/**
+ * "Are you sure?" in the panel's own dialog, answering true or false. The browser's own confirm box has a
+ * "don't let this page show more dialogs" option: once ticked, it answers no without asking, and every
+ * remove button that asks first stopped doing anything.
+ */
+function ask(message, { yes = "Yes", no = "Cancel", danger = true } = {}) {
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "ban-dialog confirm-dialog";
+    dialog.innerHTML = `
+      <form method="dialog" novalidate>
+        <p class="confirm-text">${esc(message)}</p>
+        <div class="dialog-actions">
+          <button class="btn btn-quiet" type="button" data-answer="no">${esc(no)}</button>
+          <button class="btn ${danger ? "btn-ban" : ""}" type="submit" data-answer="yes">${esc(yes)}</button>
+        </div>
+      </form>`;
+    let answer = false;
+    dialog.querySelector('[data-answer="no"]').addEventListener("click", () => dialog.close());
+    dialog.querySelector("form").addEventListener("submit", (event) => { event.preventDefault(); answer = true; dialog.close(); });
+    dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+    dialog.addEventListener("close", () => { dialog.remove(); resolve(answer); });
+    document.body.append(dialog);
+    dialog.showModal();
+    dialog.querySelector('[data-answer="yes"]').focus();
+  });
 }
 
 // A ban or unban from the player page, then the page again with the new state.
@@ -1987,7 +2061,7 @@ function watchStress() {
   stressTimer = setTimeout(async () => {
     if (currentPage() !== "stress") return;
     try { ui.stress = await call("GET", "/stress"); } catch { return; }
-    if (currentPage() === "stress" && !document.activeElement?.closest?.("[data-form=stress]")) render();
+    if (currentPage() === "stress" && !document.activeElement?.closest?.("[data-form=stress]")) render(undefined, { keepTyped: true });
     watchStress();
   }, 1000);
 }
@@ -2116,7 +2190,7 @@ async function enter(work, focus) {
   }
 }
 
-document.addEventListener("submit", (event) => {
+document.addEventListener("submit", async (event) => {
   const form = event.target, kind = form.dataset.form;
   if (!kind) return;
   event.preventDefault();
@@ -2253,7 +2327,7 @@ document.addEventListener("submit", (event) => {
     const areas = [...form.querySelectorAll("[name=area]:checked")].map((c) => c.value);
     if (!areas.length) return toast("Pick at least one thing to test.");
     const players = Number(form.players.value), seconds = Number(form.seconds.value);
-    if (!confirm(`Start a stress test: ${players} players for ${seconds} seconds? The server will be slower while it runs.`)) return;
+    if (!await ask(`Start a stress test: ${players} players for ${seconds} seconds? The server will be slower while it runs.`)) return;
     ui.busy = true;
     return call("POST", "/stress", { players, seconds, areas })
       .then(async () => { ui.stress = await call("GET", "/stress"); render(); watchStress(); toast("Stress test started"); })
@@ -2311,7 +2385,7 @@ document.addEventListener("submit", (event) => {
   if (kind === "maintenance") {
     ui.busy = true;
     const startsNow = !form.in.value.trim();
-    if (startsNow && !confirm("Start maintenance right now? Everyone but staff is signed out at once.")) { ui.busy = false; return; }
+    if (startsNow && !await ask("Start maintenance right now? Everyone but staff is signed out at once.")) { ui.busy = false; return; }
     return call("POST", "/maintenance", { in: form.in.value, message: form.message.value })
       .then(async () => { await refresh(); render(); toast(startsNow ? "Maintenance is on; players were signed out" : "Maintenance scheduled; everyone online was warned"); })
       .catch((err) => toast(err.message))
@@ -2352,7 +2426,7 @@ document.addEventListener("submit", (event) => {
   }
 });
 
-document.addEventListener("click", (event) => {
+document.addEventListener("click", async (event) => {
   const brand = event.target.closest(".brand");
   if (brand) logoRain(brand);   // just the easter egg: the logo goes nowhere
 
@@ -2526,7 +2600,7 @@ document.addEventListener("click", (event) => {
       return act(async () => { ui.tips = await call("PUT", "/tips", { tips: t.tips }); ui.tipsDirty = false; }, { done: "Tips saved. Players get them next time the game loads them." });
     }
     if (action === "tips-reset") {
-      if (!confirm("Put the default tips back? Your own tips and uploaded photos are removed.")) return;
+      if (!await ask("Put the default tips back? Your own tips and uploaded photos are removed.")) return;
       return act(async () => { ui.tips = await call("POST", "/tips/reset"); ui.tipsDirty = false; }, { done: "The default tips are back" });
     }
   }
@@ -2557,19 +2631,19 @@ document.addEventListener("click", (event) => {
   if (action === "tc-pass-start") return tcCall("POST", `/testcases/plans/${id}/passes`, {}, "Test pass started: testers see it in the game");
   if (action === "tc-pass-close") return tcCall("POST", `/testcases/passes/${id}/close`, {}, "Test pass closed");
   if (action === "tc-case-delete") {
-    if (!confirm("Remove this test case?")) return;
+    if (!await ask("Remove this test case?")) return;
     return tcCall("DELETE", `/testcases/cases/${id}`, undefined, "Removed");
   }
   if (action === "tc-plan-delete") {
-    if (!confirm("Delete this whole plan, its test cases and every pass of it?")) return;
+    if (!await ask("Delete this whole plan, its test cases and every pass of it?")) return;
     return tcCall("DELETE", `/testcases/plans/${id}`, undefined, "Plan deleted");
   }
   if (action === "store-remove") {
-    if (!confirm("Take this item out of the store? Anyone who bought it keeps it.")) return;
+    if (!await ask("Take this item out of the store? Anyone who bought it keeps it.")) return;
     return call("DELETE", `/store/${ui.storefront.type}/items/${id}`).then(async () => { await reloadStore(); toast("Removed"); }).catch((err) => toast(err.message));
   }
   if (action === "store-reset") {
-    if (!confirm("Put this storefront back the way it was? Every change made to it in the panel is undone.")) return;
+    if (!await ask("Put this storefront back the way it was? Every change made to it in the panel is undone.")) return;
     return call("POST", `/store/${id}/reset`).then(async () => { await reloadStore(); toast("Back to the original"); }).catch((err) => toast(err.message));
   }
   if (action === "gift-pick") {
@@ -2584,7 +2658,7 @@ document.addEventListener("click", (event) => {
     const box = el.closest("fieldset"), get = (n) => box.querySelector(`[data-gift="${n}"]`), kind = get("kind").value;
     const body = { kind, to: get("to").value, message: get("message").value, count: Number(get("amount").value) || 1, giftContext: Number(get("box").value), from: get("from").value.trim(), amount: Number(get("amount").value), key: get("item").value };
     if (!["tokens", "xp"].includes(kind) && !body.key) return toast("Pick the item from the list");
-    if (!confirm(body.to === "online" ? "Send this to everyone online?" : "Send this to every player?")) return;
+    if (!await ask(body.to === "online" ? "Send this to everyone online?" : "Send this to every player?")) return;
     ui.busy = true;
     return call("POST", "/gift/mass", body).then((r) => toast(`Sent to ${r.sent}` + (r.skipped ? ` (${r.skipped} already had it)` : ""))).catch((err) => toast(err.message)).finally(() => { ui.busy = false; });
   }
@@ -2615,7 +2689,7 @@ document.addEventListener("click", (event) => {
     }, { done: nowPrivate ? "Photo is private" : "Photo is public" });
   }
   if (action === "player-photo-delete") {
-    if (!confirm("Delete this photo? It's gone from their photo wall for good.")) return;
+    if (!await ask("Delete this photo? It's gone from their photo wall for good.")) return;
     return act(async () => {
       await call("DELETE", "/players/" + id + "/photos/" + el.dataset.photo);
       ui.stats = await call("GET", "/players/" + id + "/stats").catch(() => ui.stats);
@@ -2850,7 +2924,11 @@ setInterval(async () => {
   try {
     await refresh();
     if (route()[0] === "rooms") await loadRoute();
-    render();
+    // someone may have started typing or opened something while that was fetched: then leave the page alone
+    if (screen !== "app" || ui.busy || ui.renaming || ui.newLogin || ui.player || ui.room) return;
+    const now = document.activeElement;
+    if (now && ["INPUT", "SELECT", "TEXTAREA"].includes(now.tagName) && !now.dataset.input) return;
+    render(undefined, { keepTyped: true }); // and should anything typed slip through, it's put back
     // a new account (someone just made one in the game): say so
     for (const pl of state.players ?? []) if (known.size && !known.has(pl.account)) toast(`New account: ${pl.name} (@${pl.username})`);
   } catch { /* the next tick will try again */ }

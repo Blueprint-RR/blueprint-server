@@ -194,7 +194,7 @@ export function allRoomSummaries() {
 		const room = JSON.parse(row.data)
 		return {
 			id: row.id, name: row.name, creatorId: row.creator_id, isDorm: !!row.is_dorm, visits: row.visits,
-			accessibility: room.Accessibility ?? 0, official: row.creator_id === 1, description: room.Description ?? '',
+			accessibility: room.Accessibility ?? 0, official: row.creator_id === 1, description: room.Description ?? '', imageName: room.ImageName ?? '',
 			subRooms: (room.SubRooms ?? []).map((s) => ({ id: s.SubRoomId, name: s.Name ?? '', saved: !!s.CurrentSave?.DataBlob })),
 		}
 	})

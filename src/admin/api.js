@@ -3,9 +3,12 @@
 //
 // Panel logins are their own usernames and passwords. They are not Steam accounts and not game
 // accounts. Roles are enforced HERE, on every request; what the page hides is only for tidiness.
-//   Owner      everything, and the only role that can create, reset or remove panel logins
-//   Admin      the whitelist, players, the audit log, and the server page
-//   Moderator  the whitelist and the audit log
+//   Owner          everything, and the only role that makes owners
+//   Co-owner       everything an owner does but make owners
+//   Admin          everything but maintenance, stress tests, server settings and panel logins
+//   Community Team players (look, message, gift), BlueNet, cases, board/tips/challenge, test plans, audit
+//   Moderator      the whitelist, players (look), cases, BlueNet and the audit log
+// (PANEL_ROLES below has the exact list.)
 import { createHash, randomBytes } from 'node:crypto'
 import { Router } from 'express'
 import { audit, readAudit, turnedAway } from '../audit.js'
@@ -55,14 +58,29 @@ import { cancelMaintenance, coachAnnounce, endMaintenance, maintenanceActive, ma
 
 export const adminApi = Router()
 
+// What each permission opens:
+//   whitelist    the whitelist                    players      see players, message them
+//   playerAdmin  edit, ban, passwords, Steam links, photos, IP bans, delete, test players
+//   gifts        gift boxes to one player or all  rooms        rooms and everything about them
+//   audit        the audit log                    cases        reports and what's done about them
+//   bluenet      the photo feed                   content      community board, loading tips, weekly challenge
+//   testcases    test plans                       store        what the store sells
+//   server       the server page, announcements   maintenance  scheduled maintenance
+//   stress       stress tests                     settings     Photon apps, Steam checks
+//   logins       panel logins
+const ALL = ['whitelist', 'players', 'playerAdmin', 'gifts', 'rooms', 'audit', 'cases', 'bluenet', 'content', 'testcases', 'store', 'server', 'maintenance', 'stress', 'settings', 'logins']
 export const PANEL_ROLES = {
-	Owner: ['whitelist', 'players', 'rooms', 'audit', 'server', 'settings', 'logins', 'cases'],
+	Owner: ALL,
 	// Everything an owner does, except making anyone an owner (or touching an owner's login).
-	CoOwner: ['whitelist', 'players', 'rooms', 'audit', 'server', 'settings', 'logins', 'cases'],
-	Admin: ['whitelist', 'players', 'rooms', 'audit', 'server', 'cases'],
-	Moderator: ['whitelist', 'audit', 'cases'],
+	CoOwner: ALL,
+	// Running the game day to day: everything but maintenance, stress tests, server settings and panel logins.
+	Admin: ALL.filter((p) => !['maintenance', 'stress', 'settings', 'logins'].includes(p)),
+	// The community: players (looking, messaging, gifting), the photo feed, reports, the board and weekly
+	// challenge, test plans. Nothing that changes an account, a room, the store or the server.
+	CommunityTeam: ['players', 'gifts', 'bluenet', 'cases', 'content', 'testcases', 'audit'],
+	Moderator: ['whitelist', 'players', 'audit', 'cases', 'bluenet'],
 }
-const GRANTABLE = ['Admin', 'Moderator']
+const GRANTABLE = ['Admin', 'CommunityTeam', 'Moderator']
 /** An owner may also make other owners: the server can have several, all equal. */
 const grantable = (req) => (isOwner(req) ? ['Owner', 'CoOwner', ...GRANTABLE] : req.login?.role === 'CoOwner' ? ['CoOwner', ...GRANTABLE] : GRANTABLE)
 const isOwner = (req) => req.login?.role === 'Owner'
@@ -233,7 +251,7 @@ function whitelistRows() {
 				addedAt: row.added_at,
 				lastLogin: accounts[0]?.last_login_at ?? null,
 				accountId: accounts[0]?.id ?? null,
-				accounts: accounts.map((a) => ({ account: a.id, username: a.username })),
+				accounts: accounts.map((a) => ({ account: a.id, username: a.username, profileImage: a.profile_image || 'DefaultProfileImage.jpg' })),
 			}
 		})
 }
@@ -245,6 +263,7 @@ function playerRows() {
 			account: account.id,
 			name: account.display_name,
 			username: account.username,
+			profileImage: account.profile_image || 'DefaultProfileImage.jpg',
 			steamIds: steamIdsOf(account.id),
 			role: account.id === COACH_ID ? 'Built in' : account.role,
 			level: account.level,
@@ -266,7 +285,7 @@ function state(login) {
 	out.turnedAway = can('whitelist') ? turnedAway() : []
 	out.players = playerRows()
 	out.openCases = can('cases') ? openCaseCount() : 0
-	out.ipBans = can('players') ? allIpBans() : []
+	out.ipBans = can('playerAdmin') ? allIpBans() : []
 	out.audit = can('audit') ? readAudit({ limit: 300 }) : []
 	out.logins = db
 		.prepare('SELECT username, role, created_at, last_sign_in_at, must_change FROM panel_logins ORDER BY created_at')
@@ -384,7 +403,7 @@ adminApi.put('/settings', (req, res) => {
 
 // Make an account by hand. Normally the game does this itself the first time a Steam account logs in;
 // this is for setting one up ahead of time, or for an account nobody logs in to.
-adminApi.post('/players', need('players'), (req, res) => {
+adminApi.post('/players', need('playerAdmin'), (req, res) => {
 	const username = String(req.body?.username ?? '').trim()
 	if (!/^[A-Za-z0-9._-]{3,25}$/.test(username)) return fail(res, 400, 'Usernames are 3 to 25 letters, numbers, dots, dashes or underscores.')
 	if (db.prepare('SELECT 1 FROM accounts WHERE username = ?').get(username)) return fail(res, 409, 'Another player already has that username.')
@@ -444,7 +463,7 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 
 // Change anything about a player. Only the fields that are sent are touched, and only the ones that
 // actually differ are written and logged.
-adminApi.patch('/players/:id', need('players'), (req, res) => {
+adminApi.patch('/players/:id', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	const body = req.body ?? {}
@@ -591,7 +610,7 @@ adminApi.patch('/players/:id', need('players'), (req, res) => {
 // Each upload gets a new name so the game, which caches pictures by name, fetches the new one.
 const MAX_PICTURE = 8 * 1024 * 1024
 const NOT_GAME_IMAGE = 'The game shows only PNG and JPEG. Upload through the panel, which converts WebP and other images.'
-adminApi.post('/players/:id/picture', need('players'), (req, res) => {
+adminApi.post('/players/:id/picture', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	const bytes = req.body
@@ -609,7 +628,7 @@ adminApi.post('/players/:id/picture', need('players'), (req, res) => {
 // A photo on a player's photo wall (their profile's photos in the game), as if they'd taken it with the
 // share camera. Raw PNG or JPEG bytes; ?description= and ?private=1 are optional.
 const MAX_PHOTO = 20 * 1024 * 1024
-adminApi.post('/players/:id/photos', need('players'), (req, res) => {
+adminApi.post('/players/:id/photos', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	const bytes = req.body
@@ -627,7 +646,7 @@ adminApi.post('/players/:id/photos', need('players'), (req, res) => {
 })
 
 // Make one of a player's photos public or private: { private: true|false }.
-adminApi.patch('/players/:id/photos/:photoId', need('players'), (req, res) => {
+adminApi.patch('/players/:id/photos/:photoId', need('playerAdmin'), (req, res) => {
 	const image = imageById(Number(req.params.photoId))
 	if (!image || image.PlayerId !== Number(req.params.id)) return fail(res, 404, 'No such photo.')
 	if (typeof req.body?.private !== 'boolean') return fail(res, 400, 'Say whether the photo is private.')
@@ -636,7 +655,7 @@ adminApi.patch('/players/:id/photos/:photoId', need('players'), (req, res) => {
 	res.json({ id: image.Id, private: req.body.private })
 })
 
-adminApi.delete('/players/:id/photos/:photoId', need('players'), (req, res) => {
+adminApi.delete('/players/:id/photos/:photoId', need('playerAdmin'), (req, res) => {
 	const image = imageById(Number(req.params.photoId))
 	if (!image || image.PlayerId !== Number(req.params.id)) return fail(res, 404, 'No such photo.')
 	deleteImage(image)
@@ -644,7 +663,7 @@ adminApi.delete('/players/:id/photos/:photoId', need('players'), (req, res) => {
 	res.json({ ok: true })
 })
 
-adminApi.delete('/players/:id/picture', need('players'), (req, res) => {
+adminApi.delete('/players/:id/picture', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	updateAccount(account.id, { profileImage: 'DefaultProfileImage.jpg' })
@@ -654,7 +673,7 @@ adminApi.delete('/players/:id/picture', need('players'), (req, res) => {
 
 // Lets another Steam account log in as this one. Any account can have several, Coach included: that is
 // how an account is shared. The Steam account still has to get past the whitelist when it's on.
-adminApi.post('/players/:id/steam', need('players'), (req, res) => {
+adminApi.post('/players/:id/steam', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	if (account.id === COACH_ID && !runsServer(req)) return fail(res, 403, 'Only an owner or co-owner can change who logs in as Coach.')
@@ -667,7 +686,7 @@ adminApi.post('/players/:id/steam', need('players'), (req, res) => {
 })
 
 // Stops a Steam account logging in as this one. It keeps any other accounts it has.
-adminApi.delete('/players/:id/steam/:steamId', need('players'), (req, res) => {
+adminApi.delete('/players/:id/steam/:steamId', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	if (account.id === COACH_ID && !runsServer(req)) return fail(res, 403, 'Only an owner or co-owner can change who logs in as Coach.')
@@ -677,7 +696,7 @@ adminApi.delete('/players/:id/steam/:steamId', need('players'), (req, res) => {
 })
 
 // Ends every session the player has. Their game stops being accepted at once and they log in again.
-adminApi.post('/players/:id/signout', need('players'), (req, res) => {
+adminApi.post('/players/:id/signout', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account || account.id === COACH_ID) return fail(res, 404, 'No such player.')
 	db.prepare('DELETE FROM refresh_tokens WHERE account_id = ?').run(account.id)
@@ -688,7 +707,7 @@ adminApi.post('/players/:id/signout', need('players'), (req, res) => {
 })
 
 // Deletes the account and everything saved under it. The username has to be typed back to do it.
-adminApi.delete('/players/:id', need('players'), (req, res) => {
+adminApi.delete('/players/:id', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	if (account.id === COACH_ID) return fail(res, 400, "The built-in account can't be deleted.")
@@ -967,10 +986,10 @@ adminApi.post('/broadcast', need('server'), (req, res) => {
 
 // ---- maintenance ----
 
-adminApi.get('/maintenance', need('server'), (_req, res) => res.json(maintenanceState()))
+adminApi.get('/maintenance', need('maintenance'), (_req, res) => res.json(maintenanceState()))
 
 // { in: "15m" | "1h" | "" } (empty starts it now), or the older { inMinutes } / { at }.
-adminApi.post('/maintenance', need('server'), (req, res) => {
+adminApi.post('/maintenance', need('maintenance'), (req, res) => {
 	if (req.body?.in !== undefined) {
 		if (String(req.body.in).trim() === '') {
 			const message = String(req.body?.message ?? '').trim().slice(0, 300)
@@ -991,12 +1010,12 @@ adminApi.post('/maintenance', need('server'), (req, res) => {
 	res.json(maintenanceState())
 })
 
-adminApi.post('/maintenance/start', need('server'), (req, res) => {
+adminApi.post('/maintenance/start', need('maintenance'), (req, res) => {
 	start()
 	res.json(maintenanceState())
 })
 
-adminApi.delete('/maintenance', need('server'), (req, res) => {
+adminApi.delete('/maintenance', need('maintenance'), (req, res) => {
 	if (maintenanceActive()) endMaintenance()
 	else cancelMaintenance()
 	audit('admin', 'ended or cancelled maintenance', { actor: req.login.username })
@@ -1039,59 +1058,59 @@ const planDetail = (plan) => ({
 })
 const idOf = (req, name = 'id') => Number(req.params[name])
 
-adminApi.get('/testcases', need('server'), (_req, res) => res.json(tcm.plans().map(planDetail)))
-adminApi.post('/testcases/plans', need('server'), (req, res) => {
+adminApi.get('/testcases', need('testcases'), (_req, res) => res.json(tcm.plans().map(planDetail)))
+adminApi.post('/testcases/plans', need('testcases'), (req, res) => {
 	const id = tcm.createPlan(req.body ?? {})
 	if (!id) return fail(res, 400, 'Give the plan a name.')
 	audit('admin', `made test plan ${id}`, { actor: req.login.username })
 	res.json(planDetail(tcm.planById(id)))
 })
-adminApi.patch('/testcases/plans/:id', need('server'), (req, res) => {
+adminApi.patch('/testcases/plans/:id', need('testcases'), (req, res) => {
 	if (!tcm.updatePlan(idOf(req), req.body ?? {})) return fail(res, 404, 'No such plan.')
 	res.json(planDetail(tcm.planById(idOf(req))))
 })
-adminApi.delete('/testcases/plans/:id', need('server'), (req, res) => {
+adminApi.delete('/testcases/plans/:id', need('testcases'), (req, res) => {
 	if (!tcm.deletePlan(idOf(req))) return fail(res, 404, 'No such plan.')
 	audit('admin', `deleted test plan ${idOf(req)}`, { actor: req.login.username })
 	res.json({ ok: true })
 })
-adminApi.post('/testcases/plans/:id/cases', need('server'), (req, res) => {
+adminApi.post('/testcases/plans/:id/cases', need('testcases'), (req, res) => {
 	const id = tcm.createCase(idOf(req), req.body ?? {})
 	if (!id) return fail(res, 400, tcm.planById(idOf(req)) ? 'Give the test case a title.' : 'No such plan.')
 	res.json(planDetail(tcm.planById(idOf(req))))
 })
-adminApi.patch('/testcases/cases/:id', need('server'), (req, res) => {
+adminApi.patch('/testcases/cases/:id', need('testcases'), (req, res) => {
 	const c = tcm.caseById(idOf(req))
 	if (!c || !tcm.updateCase(c.id, req.body ?? {})) return fail(res, 404, 'No such test case.')
 	res.json(planDetail(tcm.planById(c.plan_id)))
 })
 // A screenshot or log a bug report attached, as the game sent it.
-adminApi.get('/testcases/cases/:id/files/:name', need('server'), (req, res) => {
+adminApi.get('/testcases/cases/:id/files/:name', need('testcases'), (req, res) => {
 	const c = tcm.caseById(idOf(req))
 	const file = c && JSON.parse(c.attachments || '[]').find((a) => a.name === req.params.name)
 	if (!file) return fail(res, 404, 'No such attachment.')
 	res.sendFile(join(DATA_DIR, 'bugreports', String(c.id), file.name), { dotfiles: 'deny' })
 })
 
-adminApi.delete('/testcases/cases/:id', need('server'), (req, res) => {
+adminApi.delete('/testcases/cases/:id', need('testcases'), (req, res) => {
 	const c = tcm.caseById(idOf(req))
 	if (!c) return fail(res, 404, 'No such test case.')
 	tcm.deleteCase(c.id)
 	res.json(planDetail(tcm.planById(c.plan_id)))
 })
-adminApi.post('/testcases/plans/:id/passes', need('server'), (req, res) => {
+adminApi.post('/testcases/plans/:id/passes', need('testcases'), (req, res) => {
 	const id = tcm.startPass(idOf(req), req.body ?? {})
 	if (!id) return fail(res, 404, 'No such plan.')
 	audit('admin', `started test pass ${id}`, { actor: req.login.username })
 	res.json(planDetail(tcm.planById(idOf(req))))
 })
-adminApi.post('/testcases/passes/:id/close', need('server'), (req, res) => {
+adminApi.post('/testcases/passes/:id/close', need('testcases'), (req, res) => {
 	const pass = tcm.passById(idOf(req))
 	if (!pass) return fail(res, 404, 'No such test pass.')
 	tcm.closePass(pass.id)
 	res.json(planDetail(tcm.planById(pass.plan_id)))
 })
-adminApi.delete('/testcases/passes/:id', need('server'), (req, res) => {
+adminApi.delete('/testcases/passes/:id', need('testcases'), (req, res) => {
 	const pass = tcm.passById(idOf(req))
 	if (!pass) return fail(res, 404, 'No such test pass.')
 	tcm.deletePass(pass.id)
@@ -1133,19 +1152,19 @@ const storeType = (req, res) => {
 }
 const validPrice = (v) => Number.isSafeInteger(v) && v >= 0 && v <= MAX_INT
 
-adminApi.get('/store', need('server'), (_req, res) => res.json({
+adminApi.get('/store', need('store'), (_req, res) => res.json({
 	currencies: STORE_CURRENCIES,
 	storefronts: storefrontTypes().map((type) => ({ type, name: STOREFRONT_NAMES[type] ?? `Storefront ${type}`, items: storefront(type)?.StoreItems.length ?? 0, edited: isEdited(type) })),
 }))
 
-adminApi.get('/store/:type', need('server'), (req, res) => {
+adminApi.get('/store/:type', need('store'), (req, res) => {
 	const found = storeType(req, res)
 	if (!found) return
 	res.json({ type: found.type, name: STOREFRONT_NAMES[found.type] ?? `Storefront ${found.type}`, edited: isEdited(found.type), items: found.sf.StoreItems.map(toStoreRow) })
 })
 
 // An item's price (in one currency; sets the subscriber price too) and whether it's featured.
-adminApi.patch('/store/:type/items/:id', need('server'), (req, res) => {
+adminApi.patch('/store/:type/items/:id', need('store'), (req, res) => {
 	const found = storeType(req, res)
 	if (!found) return
 	const item = found.sf.StoreItems.find((i) => i.PurchasableItemId === Number(req.params.id))
@@ -1167,7 +1186,7 @@ adminApi.patch('/store/:type/items/:id', need('server'), (req, res) => {
 	res.json(toStoreRow(item))
 })
 
-adminApi.delete('/store/:type/items/:id', need('server'), (req, res) => {
+adminApi.delete('/store/:type/items/:id', need('store'), (req, res) => {
 	const found = storeType(req, res)
 	if (!found) return
 	const at = found.sf.StoreItems.findIndex((i) => i.PurchasableItemId === Number(req.params.id))
@@ -1179,7 +1198,7 @@ adminApi.delete('/store/:type/items/:id', need('server'), (req, res) => {
 })
 
 // Puts a catalog item up for sale: { kind: avatar|equipment|consumable, key, price, currencyType, featured }.
-adminApi.post('/store/:type/items', need('server'), (req, res) => {
+adminApi.post('/store/:type/items', need('store'), (req, res) => {
 	const found = storeType(req, res)
 	if (!found) return
 	const body = req.body ?? {}
@@ -1212,7 +1231,7 @@ adminApi.post('/store/:type/items', need('server'), (req, res) => {
 	res.json(toStoreRow(item))
 })
 
-adminApi.post('/store/:type/reset', need('server'), (req, res) => {
+adminApi.post('/store/:type/reset', need('store'), (req, res) => {
 	const type = Number(req.params.type)
 	if (!storefrontTypes().includes(type)) return fail(res, 404, 'No such storefront.')
 	resetStorefront(type)
@@ -1222,7 +1241,7 @@ adminApi.post('/store/:type/reset', need('server'), (req, res) => {
 
 // ---- gifts: an item (or tokens) in a gift box, opened in game like any other ----
 
-adminApi.get('/catalog', need('players'), (req, res) => {
+adminApi.get('/catalog', need('gifts'), (req, res) => {
 	const kind = ['avatar', 'equipment', 'consumable'].includes(req.query.kind) ? req.query.kind : 'avatar'
 	res.json(searchCatalog(kind, req.query.q, 60).map((i) => ({
 		kind, key: i.AvatarItemDesc ?? i.ModificationGuid ?? i.ConsumableItemDesc, name: i.FriendlyName || '(unnamed)', rarity: i.Rarity,
@@ -1281,10 +1300,10 @@ function giftHandler(req, res) {
 	audit('admin', `gifted ${account.username} ${what}${count > 1 && body.kind === 'consumable' ? ' x' + count : ''}${from !== COACH_ID ? ' from ' + getAccount(from).username : ''}`, { actor: req.login.username, accountId: account.id })
 	res.json({ ok: true, giftId: granted.id, ...(body.kind === 'xp' ? { level: getAccount(account.id).level, levelsReached: levels } : {}) })
 }
-adminApi.post('/players/:id/gift', need('players'), giftHandler)
+adminApi.post('/players/:id/gift', need('gifts'), giftHandler)
 
 // The same gift to many: everyone, or everyone in the game now.
-adminApi.post('/gift/mass', need('players'), (req, res) => {
+adminApi.post('/gift/mass', need('gifts'), (req, res) => {
 	const online = new Set(connectedAccountIds())
 	const ids = listAccounts().filter((a) => a.id !== COACH_ID && !stressAccounts.has(a.id) && (req.body?.to !== 'online' || online.has(a.id))).map((a) => a.id)
 	let sent = 0
@@ -1311,7 +1330,7 @@ const isTestPlayer = (account) => !!account && accountData(account).testPlayer =
 const testPlayers = () => listAccounts().filter(isTestPlayer)
 const isTestTarget = (account) => !!account && !isTestPlayer(account) && account.id !== COACH_ID && !stressAccounts.has(account.id) && !!presenceOf(account.id)
 
-adminApi.get('/testing', need('players'), (_req, res) => {
+adminApi.get('/testing', need('playerAdmin'), (_req, res) => {
 	res.json({
 		players: testPlayers().map((a) => ({ account: a.id, username: a.username, online: testOnline.has(a.id), relationships: relationshipsOf(a.id) })),
 		// only players in the game right now can be acted on
@@ -1321,7 +1340,7 @@ adminApi.get('/testing', need('players'), (_req, res) => {
 	})
 })
 
-adminApi.post('/testing/players', need('players'), (req, res) => {
+adminApi.post('/testing/players', need('playerAdmin'), (req, res) => {
 	const count = Math.min(Math.max(Number(req.body?.count) || 1, 1), 10)
 	const made = []
 	for (let i = 0; i < count; i++) {
@@ -1362,7 +1381,7 @@ const TEST_ACTIONS = {
 	},
 }
 
-adminApi.post('/testing/players/:id/act', need('players'), (req, res) => {
+adminApi.post('/testing/players/:id/act', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!isTestPlayer(account)) return fail(res, 404, 'No such test player.')
 	const action = String(req.body?.action ?? '')
@@ -1382,7 +1401,7 @@ adminApi.post('/testing/players/:id/act', need('players'), (req, res) => {
 	res.json({ ok: true, ...(typeof result?.accepted === 'number' ? { accepted: result.accepted } : {}) })
 })
 
-adminApi.delete('/testing/players/:id', need('players'), (req, res) => {
+adminApi.delete('/testing/players/:id', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!isTestPlayer(account)) return fail(res, 404, 'No such test player.')
 	testOnline.delete(account.id)
@@ -1399,7 +1418,7 @@ adminApi.delete('/testing/players/:id', need('players'), (req, res) => {
 
 // Share-camera photos by default; ?all=1 adds outfit, room, profile and invention pictures. ?player= one
 // player's, ?before= the id to page back from.
-adminApi.get('/bluenet', need('cases'), (req, res) => {
+adminApi.get('/bluenet', need('bluenet'), (req, res) => {
 	const limit = Math.min(Math.max(Number(req.query.limit) || 60, 1), 200)
 	const where = []
 	const args = []
@@ -1425,19 +1444,19 @@ adminApi.get('/bluenet', need('cases'), (req, res) => {
 
 // ---- the loading screen's tips ----
 
-adminApi.get('/tips', need('server'), (_req, res) => res.json({ tips: tipSettings(), images: builtInImages() }))
-adminApi.put('/tips', need('server'), (req, res) => {
+adminApi.get('/tips', need('content'), (_req, res) => res.json({ tips: tipSettings(), images: builtInImages() }))
+adminApi.put('/tips', need('content'), (req, res) => {
 	const saved = saveTips(req.body?.tips)
 	if (saved.error) return fail(res, 400, saved.error)
 	audit('admin', 'changed the loading screen tips', { actor: req.login.username })
 	res.json({ tips: saved.tips, images: builtInImages() })
 })
-adminApi.post('/tips/reset', need('server'), (req, res) => {
+adminApi.post('/tips/reset', need('content'), (req, res) => {
 	const reset = resetTips()
 	audit('admin', 'put the default loading screen tips back', { actor: req.login.username })
 	res.json({ ...reset, images: builtInImages() })
 })
-adminApi.post('/tips/image', need('server'), (req, res) => {
+adminApi.post('/tips/image', need('content'), (req, res) => {
 	if (Buffer.isBuffer(req.body) && req.body.length > 20 * 1024 * 1024) return fail(res, 400, 'That image is over 20 MB.')
 	const stored = storeTipImage(req.body)
 	if (stored.error) return fail(res, 400, stored.error)
@@ -1446,8 +1465,8 @@ adminApi.post('/tips/image', need('server'), (req, res) => {
 
 // ---- the weekly challenge ----
 
-adminApi.get('/challenge', need('server'), (_req, res) => res.json(challengeOverview()))
-adminApi.put('/challenge', need('server'), (req, res) => {
+adminApi.get('/challenge', need('content'), (_req, res) => res.json(challengeOverview()))
+adminApi.put('/challenge', need('content'), (req, res) => {
 	const body = req.body ?? {}
 	const result = saveChallengeSettings({
 		reward: body.reward === null ? null : body.reward ? { kind: String(body.reward.kind), key: String(body.reward.key) } : undefined,
@@ -1486,9 +1505,9 @@ adminApi.post('/cases/:id', need('cases'), (req, res) => {
 
 // ---- the dorm's community board ----
 
-adminApi.get('/board', need('server'), (_req, res) => res.json(boardSettings()))
+adminApi.get('/board', need('content'), (_req, res) => res.json(boardSettings()))
 
-adminApi.put('/board', need('server'), (req, res) => {
+adminApi.put('/board', need('content'), (req, res) => {
 	const before = boardSettings()
 	const saved = saveBoard(req.body ?? {})
 	if (saved.error) return fail(res, 400, saved.error)
@@ -1500,7 +1519,7 @@ adminApi.put('/board', need('server'), (req, res) => {
 })
 
 // { url }: a YouTube video downloaded for the board. Answers what to add to its videos (save to put it up).
-adminApi.post('/board/youtube', need('server'), async (req, res) => {
+adminApi.post('/board/youtube', need('content'), async (req, res) => {
 	const got = await importYouTube(req.body?.url)
 	if (got.error) return fail(res, 400, got.error)
 	audit('admin', 'downloaded a YouTube video for the board: ' + got.sourceUrl, { actor: req.login.username })
@@ -1510,7 +1529,7 @@ adminApi.post('/board/youtube', need('server'), async (req, res) => {
 // A photo or video for the board, as raw bytes with its own content type. Answers the name to put in
 // the board's images or videos; it shows once the board is saved with it.
 const MAX_BOARD_MEDIA = 200 * 1024 * 1024
-adminApi.post('/board/media', need('server'), (req, res) => {
+adminApi.post('/board/media', need('content'), (req, res) => {
 	if (Buffer.isBuffer(req.body) && req.body.length > MAX_BOARD_MEDIA) return fail(res, 400, 'That file is over 200 MB.')
 	const stored = storeBoardMedia(req.body, req.headers['content-type'] ?? '')
 	if (stored.error) return fail(res, 400, stored.error)
@@ -1539,7 +1558,7 @@ adminApi.get('/players/:id/stats', need('players'), (req, res) => {
 // ---- bans with a reason and a length ----
 
 // { reason, hours }: hours 0 or missing bans for good. Signs them out of the game at once.
-adminApi.post('/players/:id/ban', need('players'), (req, res) => {
+adminApi.post('/players/:id/ban', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	if (account.id === COACH_ID) return fail(res, 400, "The built-in account can't be banned.")
@@ -1561,7 +1580,7 @@ adminApi.post('/players/:id/ban', need('players'), (req, res) => {
 	res.json({ ok: true, bannedUntil: after.banned_until ?? null, banReason: after.ban_reason ?? '' })
 })
 
-adminApi.delete('/players/:id/ban', need('players'), (req, res) => {
+adminApi.delete('/players/:id/ban', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account) return fail(res, 404, 'No such player.')
 	if (account.banned) {
@@ -1574,7 +1593,7 @@ adminApi.delete('/players/:id/ban', need('players'), (req, res) => {
 // ---- passwords and IP bans ----
 
 // A new game password made up for the player, shown once so it can be handed over. Their old one stops working.
-adminApi.post('/players/:id/password/reset', need('players'), (req, res) => {
+adminApi.post('/players/:id/password/reset', need('playerAdmin'), (req, res) => {
 	const account = getAccount(Number(req.params.id))
 	if (!account || account.id === COACH_ID) return fail(res, 404, 'No such player.')
 	const words = randomBytes(9).toString('base64url').replace(/[-_]/g, 'x')
@@ -1589,10 +1608,10 @@ adminApi.post('/players/:id/password/reset', need('players'), (req, res) => {
 	res.json({ password, until })
 })
 
-adminApi.get('/ipbans', need('players'), (_req, res) => res.json(allIpBans()))
+adminApi.get('/ipbans', need('playerAdmin'), (_req, res) => res.json(allIpBans()))
 
 // { ip, reason, accountId? }: nobody can log in from it after this; everyone seen on it is signed out now.
-adminApi.post('/ipbans', need('players'), (req, res) => {
+adminApi.post('/ipbans', need('playerAdmin'), (req, res) => {
 	const result = banIp(req.body?.ip, { reason: req.body?.reason ?? '', by: req.login.username, accountId: Number(req.body?.accountId) || null })
 	if (result.error) return fail(res, 400, result.error)
 	for (const id of result.accounts) if (id !== COACH_ID) signOutNow(id)
@@ -1600,7 +1619,7 @@ adminApi.post('/ipbans', need('players'), (req, res) => {
 	res.json({ ok: true, ip: result.ip, signedOut: result.accounts.length })
 })
 
-adminApi.delete('/ipbans/:ip', need('players'), (req, res) => {
+adminApi.delete('/ipbans/:ip', need('playerAdmin'), (req, res) => {
 	if (!unbanIp(req.params.ip)) return fail(res, 404, "That address isn't banned.")
 	audit('admin', 'lifted the ban on IP address ' + req.params.ip, { actor: req.login.username })
 	res.json({ ok: true })
@@ -1608,21 +1627,21 @@ adminApi.delete('/ipbans/:ip', need('players'), (req, res) => {
 
 // ---- stress tests ----
 
-adminApi.get('/stress', need('server'), (_req, res) => res.json({
+adminApi.get('/stress', need('stress'), (_req, res) => res.json({
 	areas: Object.entries(AREAS).map(([key, a]) => ({ key, label: a.label, actions: Object.keys(a.actions) })),
 	limits: { players: MAX_PLAYERS, seconds: MAX_SECONDS },
 	run: stressStatus(),
 }))
 
 // { players, seconds, areas }: starts a run in the background; poll GET /stress for its progress.
-adminApi.post('/stress', need('server'), (req, res) => {
+adminApi.post('/stress', need('stress'), (req, res) => {
 	const run = startStress(req.body ?? {}, req.login.username)
 	if (run.error) return fail(res, 409, run.error)
 	audit('admin', `started a stress test: ${run.settings.players} players for ${run.settings.seconds}s`, { actor: req.login.username })
 	res.json(run)
 })
 
-adminApi.delete('/stress', need('server'), (_req, res) => res.json({ stopping: stopStress() }))
+adminApi.delete('/stress', need('stress'), (_req, res) => res.json({ stopping: stopStress() }))
 
 // Must stay last.
 adminApi.use((_req, res) => fail(res, 404, 'No such panel route.'))

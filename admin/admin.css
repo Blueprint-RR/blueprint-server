@@ -845,3 +845,11 @@ button.brand { background: none; border: 0; margin: 0; color: inherit; font: inh
 .pill.good { color: #2e9d57; } .pill.bad { color: var(--danger); } .pill.warn { color: var(--warn); }
 .tc-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .tc-files img { height: 72px; border-radius: 8px; border: 1px solid var(--line); }
+
+/* the panel's own "are you sure?" (the browser's can be switched off for the page) */
+.confirm-dialog { max-width: 420px; }
+.confirm-dialog .confirm-text { margin: 0 0 18px; font-size: 15px; line-height: 1.5; }
+
+/* a profile (or room) picture in the square, the initials underneath in case it doesn't load */
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.avatar.has-picture { color: transparent; }

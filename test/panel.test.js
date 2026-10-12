@@ -292,3 +292,40 @@ test('mass gift reaches every player', async () => {
 	assert.ok(r.body.sent >= 2)
 	assert.equal((await panel('POST', '/gift/mass', { kind: 'avatar', key: 'nope' })).status, 400)
 })
+
+test('roles: Admin runs everything but maintenance and the server; Community Team looks, gifts and runs the community', async () => {
+	const signIn = async (username, role) => {
+		const made = (await panel('POST', '/logins', { username, role })).body
+		let cookie = null
+		const as = async (method, path, body) => {
+			const res = await fetch(GAME.replace('https:', 'http:') + '/admin/api' + path, {
+				method, headers: { 'content-type': 'application/json', 'x-blueprint-panel': '1', ...(cookie ? { cookie } : {}) },
+				body: body === undefined ? undefined : JSON.stringify(body),
+			})
+			const set = res.headers.get('set-cookie')
+			if (set) cookie = set.split(';')[0]
+			return { status: res.status, body: await res.json().catch(() => null) }
+		}
+		assert.equal((await as('POST', '/session', { username, password: made.password })).status, 200)
+		await as('PUT', '/password', { current: made.password, next: 'a long new password' })
+		return as
+	}
+	const target = await player('76561190000000993')
+	const admin = await signIn('runner', 'Admin')
+	for (const [method, path, body] of [['GET', '/store'], ['GET', '/bluenet'], ['GET', '/board'], ['GET', `/players/${target.id}`], ['POST', `/players/${target.id}/gift`, { kind: 'tokens', amount: 5 }], ['PATCH', `/players/${target.id}`, { level: 3 }]]) {
+		assert.equal((await admin(method, path, body)).status, 200, `Admin: ${method} ${path}`)
+	}
+	for (const [method, path, body] of [['POST', '/maintenance', { in: '30m', message: 'x' }], ['GET', '/stress'], ['PUT', '/photon', {}], ['POST', '/logins', { username: 'x1', role: 'Moderator' }]]) {
+		assert.equal((await admin(method, path, body)).status, 403, `Admin can't: ${method} ${path}`)
+	}
+
+	const community = await signIn('community', 'CommunityTeam')
+	const me = (await community('GET', '/state')).body.me
+	assert.equal(me.role, 'CommunityTeam')
+	for (const [method, path, body] of [['GET', '/bluenet'], ['GET', '/board'], ['GET', '/challenge'], ['GET', '/testcases'], ['GET', `/players/${target.id}`], ['POST', `/players/${target.id}/gift`, { kind: 'tokens', amount: 5 }], ['POST', `/players/${target.id}/message`, { message: 'hi' }]]) {
+		assert.equal((await community(method, path, body)).status, 200, `Community Team: ${method} ${path}`)
+	}
+	for (const [method, path, body] of [['PATCH', `/players/${target.id}`, { level: 4 }], ['POST', `/players/${target.id}/ban`, { length: '1h' }], ['GET', '/store'], ['GET', '/rooms'], ['POST', '/broadcast', { message: 'x' }], ['POST', '/maintenance', { in: '30m' }]]) {
+		assert.equal((await community(method, path, body)).status, 403, `Community Team can't: ${method} ${path}`)
+	}
+})
