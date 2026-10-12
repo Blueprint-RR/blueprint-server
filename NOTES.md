@@ -312,3 +312,47 @@ become [REDACTED] the same way. Watch settings tab for Minecraft waits until the
 - Sounds: Bridge "pcm" decodes into C:/Users/lunar/Documents/steveworks/reccraft/pcm (fixed path in the Java) from the
   path the game sends. Works on lunar's PC (plugin reads that folder when it exists). Friends get NO Minecraft sounds
   until decoding happens on their own PC (needs an ogg decoder in the plugin, e.g. NVorbis).
+
+## 2026-10-12 (later): one-file patch, launcher, first in-game run of RecCraft
+- RecCraft is INSIDE BlueprintPatch.dll now (lunar: one file for friends). patch\src\craft\*.cs, started by
+  RecCraft.Craft.Install from Plugin.Load; rcjvm.dll is an embedded resource unpacked to %TEMP%\reccraft.
+  patch\craft and the BlueprintCraft plugin are gone; settings are the [Minecraft] section of blueprint.patch.cfg.
+  A loaded plugin DLL can't be overwritten but CAN be renamed aside while the game runs.
+- First in-game run (lunar, Blueprint game): the port works (JVM boots, self-test PASS, Steve, building). It ran in
+  its OWN world: the game never connected to the server's Minecraft, and nothing was logged about why. Fixed blind:
+  the token is now read with HTTPRequest.GetFirstHeaderValue and from AddHeader/SetHeader hooks, and Net.cs logs
+  "the Blueprint server is at ...", "signed in", "can't connect ...: why", "not connected yet: ...". READ THOSE LINES
+  in Player-Blueprint.log first next time. The websocket code itself is proven outside the game (scratch wstest).
+  An unauthenticated websocket through the workers.dev address answers 502, not 401: that's normal, not a fault.
+- Steve dead on arrival in a new room: he was left in the last room's area when you switched to your Rec Room
+  body, that room's barrier floor is cleared on leaving, he fell into the void. Now a room change while switched
+  off (stage 5) goes back to stage 0 (line up + scan first), and Bridge.spawnSteve revives a dead Steve.
+- F3+F4 cycles creative > survival > spectator (through /gamemode, so chat says which).
+- Entities are only re-meshed when a tick arrives on a shared world (20/s instead of every frame). lunar says
+  Minecraft is laggy: not profiled yet, ask where (frame rate vs input delay) and measure before changing more.
+- Builds belong to a room INSTANCE (minecraft.js worldKey): the room's own key goes to the first live instance and
+  keeps its builds; a second live copy of the same room gets "roomId:sub#2". Same instance = same builds + Steves.
+- Launcher: server\src\launcher.js (feed: /launcher/manifest, /launcher/file/<sha256>, /launcher/download), panel
+  page Launcher (permission "launcher": Owner/CoOwner only), test\launcher.test.js, tools\launcher-check.mjs (real
+  exe, 9 checks pass). The app is launcher\blueprint-launcher (lunar's repo): WPF on .NET Framework 4.8 so it is
+  one 126 KB exe with nothing to install; --sync and --shot are for checking it without clicking. It gets Rec Room
+  from Steam with the player's own account (DepotDownloader, QR or username), BepInEx from its release page, and
+  our files from the feed; it replaces itself when the panel has a newer launcher. NOT tried: the Steam download
+  step and the real BepInEx download (links checked to exist only).
+- The live server must be restarted (with the bat) for: the launcher feed + page, instance-scoped builds, and the
+  rebuilt Minecraft classes.
+- 2026-10-12 evening, second in-game run: the log said "the Blueprint server is at wss://..." then "haven't seen the
+  game's sign-in token": this build never shows its Authorization header to HTTPManager.SendRequest, AddHeader or
+  SetHeader hooks. So the plugin now signs in with the id of the game's own hub connection, which it reads off the
+  hub URL (wss://.../svc/notify/hub/v1?&id=<id>, seen in SendRequest/SendRequestImpl): /svc/minecraft/hub?hub=<id>,
+  and the server (notify.js hubAccount) takes it only while that hub socket is open. NEEDS the restarted server.
+- Steve not following your Rec Room body after switching back: ViewCam() returned our own first-person hand camera
+  (highest depth, left where Steve was). ViewCam now returns Rec Room's camera when you're yourself and never the
+  hand camera; SpawnAsSteve reads s_rrCam.
+- Others.cs hides a player's Rec Room avatar for everyone else while they are Steve (Player.IHHGPICHFAO = account id).
+  Untested in game.
+- Launcher: an installed game is no longer changed on start; the big button says "Update" when the folder differs
+  from what the panel published, and Play after. lunar's flow: upload BlueprintPatch.dll on the panel's Launcher page
+  (or "Publish this PC's build"), friends press Update.
+- ops.json / usercache.json / whitelist.json / banned-*.json in the game folder come from the Minecraft inside the
+  game (relative paths = the process's folder). Harmless; the shared world's are in server\data\minecraft.

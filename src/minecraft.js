@@ -22,7 +22,8 @@ import { accountData, getAccount } from './accounts.js'
 import { DATA_DIR, config } from './config.js'
 import { accountIdFromRequest } from './jwt.js'
 import { say } from './log.js'
-import { presenceOf } from './presence.js'
+import { getInstance, playersIn, presenceOf } from './presence.js'
+import { hubAccount } from './recnet/notify.js'
 import { censorSlurs } from './slurs.js'
 
 export const MC_PATH = '/svc/minecraft/hub'
@@ -155,9 +156,27 @@ function fromLink(op, who, req, payload) {
 const roomOf = (accountId) => presenceOf(accountId)?.roomInstance?.roomInstanceId ?? 0
 
 // Every game in a Rec Room room has to lay the Minecraft grid over it the same way, or one player's blocks
-// sit half a block off for the next. Where the room goes in the Minecraft world comes from its key (the same
-// for everyone: the room and subroom ids, so two players' dorms are different places); how high its floor is
-// gets measured by the first game in and kept here for everyone after.
+// sit half a block off for the next. Where the room goes in the Minecraft world comes from its key; how high
+// its floor is gets measured by the first game in and kept here for everyone after.
+//
+// You see someone's Steve and builds only if you are in the same room instance as them. So the key belongs
+// to the instance: the room's own place ("roomId:subRoomId", which keeps its builds between visits) goes to
+// the instance that is there first, and a second live copy of the same room gets a place of its own ("...#2")
+// rather than showing the first one's builds to people who can't see who is building them.
+const keyOfInstance = new Map() // live instance id -> key
+export function worldKey(instance) {
+	const known = keyOfInstance.get(instance.roomInstanceId)
+	if (known) return known
+	// instances that have ended give their place back
+	for (const id of [...keyOfInstance.keys()]) if (!getInstance(id) || playersIn(id).length === 0) keyOfInstance.delete(id)
+	const base = instance.roomId + ':' + (instance.subRoomId ?? 0)
+	const taken = new Set(keyOfInstance.values())
+	let key = base
+	for (let n = 2; taken.has(key); n++) key = base + '#' + n
+	keyOfInstance.set(instance.roomInstanceId, key)
+	return key
+}
+
 const roomsPath = join(dir, 'rooms.json')
 let rooms = null
 function roomInfo(accountId, proposedFloor) {
@@ -166,7 +185,7 @@ function roomInfo(accountId, proposedFloor) {
 	}
 	const instance = presenceOf(accountId)?.roomInstance
 	if (!instance) return { key: null, floor: null }
-	const key = instance.roomId + ':' + (instance.subRoomId ?? 0)
+	const key = worldKey(instance)
 	const room = (rooms[key] ??= { floor: null })
 	if (room.floor === null && Number.isFinite(proposedFloor)) {
 		room.floor = proposedFloor
@@ -252,7 +271,8 @@ export function attachMinecraft(server) {
 		if (!req.headers.authorization && url.searchParams.get('access_token')) {
 			req.headers.authorization = 'Bearer ' + url.searchParams.get('access_token')
 		}
-		const accountId = accountIdFromRequest(req)
+		// the game's token, or the id of its live hub connection (what the plugin can actually see: Net.cs)
+		const accountId = accountIdFromRequest(req) ?? hubAccount(url.searchParams.get('hub'))
 		const account = accountId === null ? null : getAccount(accountId)
 		if (!account) {
 			socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')

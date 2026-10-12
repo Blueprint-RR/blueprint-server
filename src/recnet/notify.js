@@ -155,6 +155,17 @@ notify.post('/hub/v1/negotiate', (req, res) => {
 notify.get('/hub/v1', (_req, res) => res.status(426).json({ error: 'Expected a WebSocket upgrade request' }))
 notify.get('/', (_req, res) => res.json({ service: 'notify', status: 'ok' }))
 
+/**
+ * Whose live hub connection has this id? The id is a random one this server handed to a signed-in game, and it
+ * only counts while that game's hub connection is open. RecCraft's websocket uses it to say who it is: the
+ * plugin can see the hub's address go by, but not the game's token.
+ */
+export function hubAccount(connectionId) {
+	if (typeof connectionId !== 'string' || connectionId.length < 16) return null
+	for (const entry of sockets) if (entry.connectionId === connectionId && entry.ws.readyState === 1) return entry.accountId
+	return null
+}
+
 /** Accepts the hub's websocket on the game's https server. */
 export function attachHub(server) {
 	const wss = new WebSocketServer({ noServer: true })
@@ -172,7 +183,8 @@ export function attachHub(server) {
 			return socket.destroy()
 		}
 		wss.handleUpgrade(req, socket, head, (ws) => {
-			const entry = { ws, accountId, subscriptions: new Set(), ready: false }
+			// the id the game was handed by /negotiate: RecCraft signs in with it (hubAccount)
+			const entry = { ws, accountId, subscriptions: new Set(), ready: false, connectionId: url.searchParams.get('id') }
 			sockets.add(entry)
 			ws.on('message', (data) => onMessage(entry, data))
 			ws.on('close', () => dropSocket(entry))

@@ -111,3 +111,54 @@ test('a game needs a token; its name and rights come from the server, and chat i
 	assert.ok(frames.some((f) => f.op === 2 && f.who === friend.id))
 	a.ws.close()
 })
+
+test('a game can sign in with the id of its live hub connection instead of its token', async () => {
+	const p = await player('76561190000000121')
+	const id = (await (await p.call('POST', '/svc/notify/hub/v1/negotiate?negotiateVersion=1')).json()).connectionToken
+	const open = (query) => new Promise((resolve) => {
+		const ws = new WebSocket(game.replace('https', 'wss') + '/svc/minecraft/hub' + query, { rejectUnauthorized: false })
+		ws.on('message', (data) => { if (data.readUInt8(0) === 110) { resolve(JSON.parse(data.subarray(5))); ws.close() } })
+		ws.on('error', () => resolve(null))
+		ws.on('unexpected-response', () => resolve(null))
+	})
+	assert.equal(await open('?hub=' + id), null) // negotiated, but no hub connection is open with it yet
+	const hub = new WebSocket(game.replace('https', 'wss') + '/svc/notify/hub/v1?&id=' + id, { headers: { authorization: 'Bearer ' + p.token }, rejectUnauthorized: false })
+	await new Promise((resolve, reject) => { hub.on('open', resolve); hub.on('error', reject) })
+	await wait(100)
+	const welcome = await open('?hub=' + id)
+	assert.ok(welcome) // now it says who the game is
+	assert.equal((await open('?hub=' + id.replace(/.$/, id.endsWith('0') ? '1' : '0'))), null) // a made-up id doesn't
+	hub.close()
+	await wait(200)
+	assert.equal(await open('?hub=' + id), null) // and it stops counting when the hub connection closes
+})
+
+test('builds belong to a room instance: the same instance shares a place, another copy of the room gets its own', async () => {
+	const a = await player('76561190000000111'), b = await player('76561190000000112'), c = await player('76561190000000113')
+	const rooms = await (await a.call('GET', '/svc/rooms/rooms/bulk?name=RecCenter')).json()
+	const rec = rooms[0]
+	const shared = (await (await a.call('POST', '/svc/match/matchmake/room/' + rec.RoomId)).json()).roomInstance
+	assert.equal((await (await b.call('POST', '/svc/match/matchmake/room/' + rec.RoomId)).json()).roomInstance.roomInstanceId, shared.roomInstanceId)
+	const alone = (await (await c.call('POST', '/svc/match/matchmake/room/' + rec.RoomId, 'JoinMode=2', 'application/x-www-form-urlencoded')).json()).roomInstance
+	assert.notEqual(alone.roomInstanceId, shared.roomInstanceId)
+
+	const ga = await join(a), gb = await join(b), gc = await join(c)
+	const ask = async (g, floor) => {
+		const req = 100 + Math.floor(Math.random() * 1e6), payload = Buffer.alloc(4)
+		payload.writeFloatLE(floor, 0)
+		g.say(20, req, payload)
+		await wait(200)
+		return JSON.parse(g.got.find((m) => m.op === 101 && m.req === req).body)
+	}
+	const ra = await ask(ga, 0.5), rb = await ask(gb, 9), rc = await ask(gc, NaN)
+	assert.equal(ra.key, rb.key) // same instance, same place
+	assert.equal(ra.floor, 0.5)
+	assert.equal(rb.floor, 0.5) // the first measurement is the room's floor for everyone in it
+	assert.notEqual(rc.key, ra.key) // the private copy is somewhere else: its players never see the first one's builds
+	assert.equal(rc.floor, null)
+	// and each game is put in its instance's group, which is who gets shown whose Steve
+	const groups = frames.filter((f) => f.op === 13)
+	assert.equal(groups.find((f) => f.who === a.id).payload.readInt32LE(0), shared.roomInstanceId)
+	assert.equal(groups.find((f) => f.who === c.id).payload.readInt32LE(0), alone.roomInstanceId)
+	for (const g of [ga, gb, gc]) g.ws.close()
+})
