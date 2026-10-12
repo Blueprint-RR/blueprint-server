@@ -470,6 +470,7 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		makerPenEverywhere: accountData(account).makerPenEverywhere === true,
 		hideAvatar: accountData(account).hideAvatar === true, // without this the switch always showed off after a reload
 		blackAvatar: accountData(account).blackAvatar === true,
+		minecraft: accountData(account).minecraft === true,
 		subscribers: { ...subscriberCounts(account.id), fake: Number.isSafeInteger(accountData(account).fakeSubscribers) ? accountData(account).fakeSubscribers : null },
 		ips: ipsOf(account.id),
 		cheers: cheerCounts(account.id),
@@ -558,7 +559,7 @@ adminApi.patch('/players/:id', need('playerAdmin'), (req, res) => {
 	// Per-player flags kept in the account data: Rec Room Plus, influencer (video partner), junior, and a
 	// subscriber count to show instead of the real one (null goes back to the real count).
 	const flags = {}
-	for (const [key, label] of [['hasPlus', 'Rec Room Plus'], ['isInfluencer', 'influencer'], ['isJunior', 'junior'], ['makerPenEverywhere', 'Maker Pen everywhere'], ['hideAvatar', 'avatar hidden'], ['blackAvatar', 'black avatar']]) {
+	for (const [key, label] of [['hasPlus', 'Rec Room Plus'], ['isInfluencer', 'influencer'], ['isJunior', 'junior'], ['makerPenEverywhere', 'Maker Pen everywhere'], ['hideAvatar', 'avatar hidden'], ['blackAvatar', 'black avatar'], ['minecraft', 'owns Minecraft']]) {
 		if (typeof body[key] === 'boolean' && body[key] !== (accountData(account)[key] === true)) {
 			if (builtIn && key === 'isJunior') return fail(res, 400, "The built-in account can't be a junior.")
 			flags[key] = body[key]

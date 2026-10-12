@@ -193,6 +193,7 @@ queries port straight into node:sqlite. Port feature by feature into src/recnet,
 10. Panel: create test cases (they can't be made in game).
 11. Scheduled maintenance sometimes sends only a coach message instead of running the maintenance event.
 12. Stress test: show a rating (stars, percent, good/bad/shitty).
+Minecraft (decided 2026-10-12): the Minecraft server is hosted alongside the Rec Room server (same machine, started together).
 Future (modding stage): launcher (VR/screen), redo the skin, dev cheats in the watch, custom watch themes and a fully customizable watch, the Minecraft stuff, custom item skins, custom consumables, clothing recolors, maybe Rec Room Studio.
 Done 2026-10-11 (bug list):
 - 1 events: PlayerEvent.Tags as {Tag,Type} (build > 20230414). Also similar rooms answers a page, referral progress is an object, objectives cleargroup is an object.
@@ -263,3 +264,48 @@ Done 2026-10-11 (bug list):
   though the store search asks for it; now published items carry it. Plus price band for custom items too; a
   custom-only bag needs no StorefrontType. Untested in game: if it still fails, the server log has a "[store]" line
   saying why and what the game sent.
+
+## 2026-10-12: RecCraft (Minecraft) in Blueprint, multiplayer
+lunar's rules: Minecraft's code runs INSIDE Rec Room (embedded JVM, as RecCraft did in LegacyPatch); only the
+world/server moves out of his game and runs alongside the Blueprint server. Everything must sync. Other players
+see your Steve, your builds and your nametag (your Rec Room @username) even while they are normal Rec Room
+players. People without Minecraft can't play as Steve but still see it all. MC chat <-> Rec Room chat, slurs
+become [REDACTED] the same way. Watch settings tab for Minecraft waits until the game's UI is reverse engineered.
+- Source of truth for our old code: Documents\steveworks\reccraft (rr\*.cs, native\rcjvm.c) and the Java in
+  Documents\steveworks\mcp-reborn-1.20\src\main\java\dev\lunar\reccraft (+ hooks in net\minecraft, marked "RecCraft").
+  That src tree is NOT in git: back up before editing (reccraft\mcp-src-backup-*).
+- Done: patch\craft = BlueprintCraft plugin (guid blueprint.craft), our rr\*.cs moved in, compiles against
+  Blueprint's interop. Paths come from BepInEx\config\blueprint.craft.cfg (src\Paths.cs). Theme.cs (the Minecraft UI
+  theme lunar had removed) was left out. NOT deployed or run in game yet.
+- Plan: (A) Java: per-player state (Ctx) so the one Minecraft server hosts many Steves + viewers, and Link (localhost
+  TCP) so the Blueprint server can drive it. (B) server\src\minecraft.js: starts Minecraft with the server, relays
+  games <-> Link over a websocket with the game token (names = @usernames), filters chat. (C) plugin: Jvm calls go to
+  the server when connected; draw other Steves + nametags; viewer mode without Minecraft. (D) chat both ways.
+- No Mojang code or textures get shipped to people who don't own Minecraft: viewers draw from what the server
+  sends (and their own jar if they have one).
+- STATUS 2026-10-12 (end of session). Built and checked with the real Minecraft, NOT yet run in the game:
+  - Java (mcp-reborn-1.20 src, dev.lunar.reccraft): Ctx.java (per-game state; Bridge.enter() swaps the old statics),
+    Link.java (localhost TCP, little-endian frames; calls run from Bridge.tick, never as server tasks: a task that
+    does submit().join() waits on itself). Bridge.attach is called every loop of the server, so it returns early.
+    Steves keep their inventory in <world>/reccraft-players/<uuid>.dat. Minecraft stops itself 2 min after the
+    Blueprint server goes away; a restarted server picks a running Minecraft back up (data/minecraft/link.key).
+    Rebuild: gradlew classes (JAVA_HOME = jdk-21). RRL's RecCraft uses the same classes: solo mode is unchanged.
+  - Server: src/minecraft.js (starts Minecraft from data/config.json "minecraft", world in data/minecraft, relays
+    /svc/minecraft/hub). Names come from the token. Watchers (no "Owns Minecraft" switch, not Developer) can't
+    spawn/build/use Steve commands. chat + Rec Room lines go through censorSlurs. Room key + shared floor height in
+    data/minecraft/rooms.json (op ROOM). test/minecraft.test.js (stand-in Link); tools/mc-check.mjs = the real thing,
+    19 checks, all pass. npm test 164/165 (youtube.test.js EPERM as before).
+  - Plugin patch\craft (BlueprintCraft.dll, deployed to game\BepInEx\plugins\BlueprintCraft with rcjvm.dll):
+    Net.cs (websocket, token read off the game's own requests, section cache kept current by "B" events, poses lerped
+    between ticks), Others.cs (other Steves + @name tags, for Steves and Rec Room players alike), Flat.cs (no jar:
+    blocks in the texture's overall colour from the server; no Mojang textures are sent). World calls go to the
+    server when it has Minecraft; "model"/"itemmodel"/block names/Steve's mesh are answered by the JVM in the game
+    when it is up. A friend with their own Minecraft 1.20.1 plays as Steve with no Minecraft code on their PC.
+    Kill switch: BepInEx\config\reccraft.disabled.
+  - Live server: config has minecraft enabled; it starts with the next server start (not restarted by me: the
+    launcher owns the tunnel).
+- NOT DONE: Rec Room chat <-> Minecraft chat inside the game (server side is ready: op SAY in, "C <name> text" events
+  out; the plugin doesn't touch Rec Room's chat UI yet). Hiding your Rec Room avatar from the others while you are
+  Steve. Mobs for watchers without Minecraft (no textures). Movement is simulated on the server (friends will feel
+  their ping; prediction with the in-game JVM is the fix). Entities arrive at 20 Hz without smoothing. Boss bars are
+  shared by all Steves. Barriers are never cleared on a shared world. The Minecraft watch tab (waits for the UI RE).

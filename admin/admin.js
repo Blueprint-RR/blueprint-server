@@ -923,6 +923,7 @@ const PLAYER_FLAGS = [
   ["isJunior", "Junior account", "Plays as a junior: voice and room chat are off. Applies at their next login."],
   ["hideAvatar", "Hide avatar on profile", "Everyone else sees the default avatar on their profile instead of theirs."],
   ["blackAvatar", "Black avatar", "Everyone else sees them all in black (skin and hair; the colours are set on the Server page). Separate from hiding: this wins if both are on."],
+  ["minecraft", "Owns Minecraft", "May play as Steve in RecCraft (they also need Minecraft 1.20.1 on their own PC). Off: they still see everyone's Steves and builds. Developers always can. Applies when their game next connects."],
   ["makerPenEverywhere", "Maker Pen everywhere", "The Maker Pen in every room, theirs or not (saving still needs the room's creator or a co-owner). Applies when they next enter a room."],
 ];
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });

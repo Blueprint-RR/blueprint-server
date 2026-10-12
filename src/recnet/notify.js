@@ -160,6 +160,7 @@ export function attachHub(server) {
 	const wss = new WebSocketServer({ noServer: true })
 	server.on('upgrade', (req, socket, head) => {
 		const url = new URL(req.url, 'https://local')
+		if (url.pathname.startsWith('/svc/minecraft/')) return // RecCraft's own websocket (src/minecraft.js)
 		if (url.pathname !== HUB_PATH) return socket.destroy()
 		// the token comes as a header, or as ?access_token= (browsers' websockets cannot set headers)
 		if (!req.headers.authorization && url.searchParams.get('access_token')) {
