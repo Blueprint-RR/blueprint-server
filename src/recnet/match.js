@@ -10,9 +10,9 @@ import { COACH_ID, getAccount, steamIdsOf } from '../accounts.js'
 import { GAME_VERSION, config } from '../config.js'
 import { db, now } from '../db.js'
 import { accountIdFromRequest, signClaims, verify } from '../jwt.js'
-import { notifyPlayer, notifyPlayers } from './notify.js'
+import { isConnected, notifyPlayer, notifyPlayers, onHubDisconnect } from './notify.js'
 import {
-	allInstances, clearPresence, createInstance, getInstance, joinableInstance, onlineAccountIds, ownedInstance, playersIn, presenceOf, touchPresence,
+	allInstances, clearPresence, createInstance, expirePresence, getInstance, joinableInstance, onlineAccountIds, ownedInstance, playersIn, presenceOf, touchPresence,
 } from '../presence.js'
 import { ACCESSIBILITY, ROLE, findRoom, getOrCreateDorm, getRoomById, isBannedFromRoom, recordVisit } from '../rooms.js'
 import { field, idList, optionalAccount, requireAccount } from './common.js'
@@ -267,7 +267,20 @@ match.post('/player/heartbeat', requireAccount, (req, res) => {
 	const before = presenceOf(req.accountId)
 	if (before && lock && before.loginLock && before.loginLock !== lock) return res.status(200).end() // an older session
 	const presence = touchPresence(req.accountId, { appVersion: tokenVersion(req) ?? before?.appVersion ?? GAME_VERSION })
+	if (!before) pushPresence(req.accountId) // back after being shown as gone
 	res.json(playerPayload(req.accountId, presence, tokenVersion(req)))
+})
+
+// A game that closes without logging out drops its hub connection. Unless it reconnects soon (a scene load
+// can drop it for a moment), its player is shown as gone at once: they used to stay "in the room" for up to
+// two minutes after they left, until their presence ran out.
+const HUB_GONE_GRACE_MS = Number(process.env.BLUEPRINT_HUB_GRACE_MS) || 20_000 // (tests shorten it)
+onHubDisconnect((accountId) => {
+	setTimeout(() => {
+		if (isConnected(accountId) || !presenceOf(accountId)) return
+		expirePresence(accountId)
+		pushPresence(accountId)
+	}, HUB_GONE_GRACE_MS).unref()
 })
 
 // Several players' presence at once.

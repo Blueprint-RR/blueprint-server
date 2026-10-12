@@ -21,6 +21,16 @@ export function clearPresence(accountId) {
 	seen.delete(accountId)
 }
 
+/**
+ * Shows the player as gone now (their game closed without logging out), without forgetting where they were:
+ * if the game is in fact still running, its next heartbeat brings them back in the same room. Forgetting the
+ * room would make that heartbeat read as out of sync, and the game would send them to their dorm.
+ */
+export function expirePresence(accountId) {
+	const entry = seen.get(accountId)
+	if (entry) entry.at = 0
+}
+
 export function presenceOf(accountId) {
 	const entry = seen.get(accountId)
 	if (!entry || Date.now() - entry.at > ONLINE_FOR_MS) return null

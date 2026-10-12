@@ -78,7 +78,9 @@ export function useServer(name) {
 		await wait(100)
 		/** Calls a hub method the way the game does, e.g. hub('SubscribeToPlayers', [[2, 3]]). */
 		const hub = (target, args = []) => ws.send(JSON.stringify({ type: 1, target, arguments: args }) + '')
-		return { token, id, call, notes, hub }
+		/** Closes the hub connection, as quitting the game does. */
+		const quit = () => ws.close()
+		return { token, id, call, notes, hub, quit }
 	}
 
 	/**

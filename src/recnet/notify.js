@@ -79,6 +79,16 @@ export function broadcast(type, data) {
 }
 
 export const connectedAccountIds = () => [...new Set([...sockets].map((s) => s.accountId))]
+export const isConnected = (accountId) => [...sockets].some((s) => s.accountId === accountId)
+
+const disconnectListeners = []
+/** Calls fn(accountId) when a player's last hub connection closes. */
+export const onHubDisconnect = (fn) => disconnectListeners.push(fn)
+function dropSocket(entry) {
+	if (!sockets.delete(entry)) return // 'error' and 'close' both arrive
+	if (isConnected(entry.accountId)) return
+	for (const fn of disconnectListeners) fn(entry.accountId)
+}
 
 function flush(socket, accountId) {
 	const list = queued.get(accountId)
@@ -164,8 +174,8 @@ export function attachHub(server) {
 			const entry = { ws, accountId, subscriptions: new Set(), ready: false }
 			sockets.add(entry)
 			ws.on('message', (data) => onMessage(entry, data))
-			ws.on('close', () => sockets.delete(entry))
-			ws.on('error', () => sockets.delete(entry))
+			ws.on('close', () => dropSocket(entry))
+			ws.on('error', () => dropSocket(entry))
 			if (!stressAccounts.has(accountId)) say('hub', 'account ' + accountId + ' connected')
 		})
 	})
