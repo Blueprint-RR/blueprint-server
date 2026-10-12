@@ -185,7 +185,7 @@ test('a custom shirt put on sale shows how to buy it, and anyone (Plus too) can 
 
 	await panel('PATCH', `/players/${fan.id}`, { hasPlus: true })
 	const before = { fan: await balance(fan), maker: await balance(maker) }
-	const line = { ItemPurchaseMethodId: { Type: 1, NumberId: null, Guid: id }, RequestedPrice: 180, DuplicateItemCount: 1 }
+	const line = { ItemPurchaseMethodId: { Type: 1, NumberId: 0, Guid: id }, RequestedPrice: 180, DuplicateItemCount: 0, CouponConsumablePlayerMappingId: 0 } // unset fields as zeros
 	const bought = await (await bag(fan, { CurrencyType: 2, PurchaseItemRequests: [line] })).json() // no storefront: it's not in one
 	assert.equal(bought.Success, true)
 	assert.equal(await balance(fan), before.fan - 180)

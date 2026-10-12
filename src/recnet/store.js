@@ -251,8 +251,9 @@ const methodOf = (raw) => {
 function resolveLine(line, sf, currencyType, buyerId, subscriber) {
 	const method = methodOf(line.ItemPurchaseMethodId)
 	const fail = (code, error) => ({ method, code, error })
-	if (line.CouponConsumablePlayerMappingId != null) return fail(RESULT.CouponNotApplicable, 'Coupons are not supported')
-	const count = line.DuplicateItemCount ?? 1
+	// a 0 is what the game's number fields hold when unset: no coupon, and one copy
+	if (line.CouponConsumablePlayerMappingId != null && line.CouponConsumablePlayerMappingId !== 0) return fail(RESULT.CouponNotApplicable, 'Coupons are not supported')
+	const count = line.DuplicateItemCount === 0 ? 1 : line.DuplicateItemCount ?? 1
 	if (!Number.isInteger(count) || count < 1) return fail(RESULT.RequestedAmountNotAllowed, 'DuplicateItemCount must be a positive integer')
 	const gift = typeof line.Gift === 'object' && line.Gift !== null ? line.Gift : null
 	if (method.Type === BY_GUID) {

@@ -60,3 +60,29 @@ test('subscribing to Coach, or to anyone the panel gave extra subscribers, still
 	assert.ok((await get(someone, '/svc/clubs/subscription/mine/member')).some((s) => s.AccountId === 1 && s.SubscriberCount === 501))
 	assert.equal((await get(someone, `/svc/api/api/playerReputation/v1/${someone.id}`)).SubscribedCount, 1)
 })
+
+test("unsubscribing works by the creator's id or by the club id subscribing answered, and a miss isn't a fake success", async () => {
+	const fan2 = await player('76561190000000614')
+	const star = await player('76561190000000615')
+	const sub = await (await fan2.call('POST', `/svc/clubs/subscription/${star.id}`)).json()
+	const details = await get(fan2, `/svc/clubs/subscription/details/${star.id}`)
+	assert.equal(sub.value, details.clubId) // the club's id, as the real service answers
+	assert.deepEqual(await get(fan2, '/svc/clubs/subscription/my/subscriptions'), [star.id])
+	assert.deepEqual(await get(star, '/svc/clubs/subscription/my/subscribers'), [fan2.id])
+	assert.ok((await get(fan2, '/svc/clubs/subscription/top/creators')).some((c) => c.accountId === star.id && c.subscriberCount === 1))
+	// by the club id
+	assert.equal((await (await fan2.call('DELETE', `/svc/clubs/subscription/${sub.value}`)).json()).success, true)
+	assert.deepEqual(await get(fan2, '/svc/clubs/subscription/my/subscriptions'), [])
+	assert.equal(await get(fan2, `/svc/clubs/subscription/subscriberCount/${star.id}`), 0)
+	// asked again: already done; an id that's nobody's isn't
+	assert.equal((await (await fan2.call('DELETE', `/svc/clubs/subscription/${star.id}`)).json()).success, true)
+	assert.equal((await (await fan2.call('DELETE', '/svc/clubs/subscription/987654')).json()).success, false)
+	// and by the creator's own id
+	await fan2.call('POST', `/svc/clubs/subscription/${star.id}`)
+	assert.equal((await (await fan2.call('DELETE', `/svc/clubs/subscription/${star.id}`)).json()).success, true)
+	assert.equal(await get(fan2, `/svc/clubs/subscription/subscriberCount/${star.id}`), 0)
+	// Coach too
+	await fan2.call('POST', '/svc/clubs/subscription/1')
+	assert.equal((await (await fan2.call('DELETE', '/svc/clubs/subscription/1')).json()).success, true)
+	assert.ok(!(await get(fan2, '/svc/clubs/subscription/my/subscriptions')).includes(1))
+})

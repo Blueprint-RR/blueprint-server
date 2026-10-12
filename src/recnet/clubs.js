@@ -8,6 +8,7 @@
 import { Router } from 'express'
 import { accountData, getAccount, mergeAccountData } from '../accounts.js'
 import { db, now } from '../db.js'
+import { say } from '../log.js'
 import { field, optionalAccount, requireAccount } from './common.js'
 
 export const clubs = Router()
@@ -286,25 +287,59 @@ clubs.post('/subscription/:accountId(\\d+)', requireAccount, (req, res) => {
 		setMembership(club.ClubId, req.accountId, MEMBERSHIP.Member)
 		recount(club.ClubId)
 	}
-	const membershipId = db.prepare('SELECT id FROM club_members WHERE club_id = ? AND account_id = ?').get(club.ClubId, req.accountId)?.id ?? 0
-	res.json({ value: membershipId, success: true, errorId: null, error: null })
+	say('subscribe', `account ${req.accountId} subscribed to account ${club.CreatorAccountId} (club ${club.ClubId})`)
+	// the real service answers the subscription club's id (a captured reply: value 5396821, the clubId its
+	// details report); this answered a membership row id, which the game then unsubscribed with
+	res.json({ value: club.ClubId, success: true, errorId: null, error: null })
 })
 
-// Unsubscribing: DELETE subscription/{creator}, or subscription/v1/cancel naming the creator.
-function unsubscribe(req, res, creatorId) {
-	const club = Number.isSafeInteger(creatorId) ? subscriptionClubOf(creatorId) : null
-	if (club) {
-		db.prepare('DELETE FROM club_members WHERE club_id = ? AND account_id = ? AND membership_type <> ?').run(club.ClubId, req.accountId, MEMBERSHIP.Banned)
-		recount(club.ClubId)
+/** The subscription club the caller is in that an id names: the creator's account id, or the club's own id. */
+function subscribedClubFor(accountId, id) {
+	const mine = db.prepare(`SELECT c.* FROM club_members m JOIN clubs c ON c.id = m.club_id
+		WHERE m.account_id = ? AND m.membership_type >= ? AND c.club_type = ? AND c.creator_id != ?`).all(accountId, MEMBERSHIP.Member, SUBSCRIPTION_CLUB, accountId).map(toClub)
+	return mine.find((c) => c.CreatorAccountId === id) ?? mine.find((c) => c.ClubId === id) ?? null
+}
+
+// Unsubscribing: DELETE subscription/{id}, or subscription/v1/cancel naming it. The id is the creator's account id
+// or their subscription club's id (what subscribing answers). Saying "unsubscribed" while nothing changed made the
+// game show it and keep the subscription, so an id that matches none of the caller's subscriptions is refused.
+function unsubscribe(req, res, id) {
+	const club = Number.isSafeInteger(id) ? subscribedClubFor(req.accountId, id) : null
+	if (!club) {
+		// already not subscribed to a creator that exists (the game may ask twice): that's still done
+		const known = Number.isSafeInteger(id) && (!!subscriptionClubOf(id) || !!db.prepare('SELECT 1 FROM clubs WHERE id = ? AND club_type = ?').get(id, SUBSCRIPTION_CLUB))
+		say('subscribe', `account ${req.accountId} asked to unsubscribe from ${id}, which matches none of their subscriptions (${req.method} ${req.originalUrl} ${JSON.stringify(req.body ?? {})})`)
+		return res.json(known ? { value: null, success: true, errorId: null, error: null } : { value: null, success: false, errorId: null, error: "You aren't subscribed to that creator." })
 	}
+	db.prepare('DELETE FROM club_members WHERE club_id = ? AND account_id = ? AND membership_type <> ?').run(club.ClubId, req.accountId, MEMBERSHIP.Banned)
+	recount(club.ClubId)
+	say('subscribe', `account ${req.accountId} unsubscribed from account ${club.CreatorAccountId} (club ${club.ClubId})`)
 	res.json({ value: null, success: true, errorId: null, error: null })
 }
+
+// Who the caller follows (creators' account ids), and who follows the caller: bare id lists, as the real service.
+clubs.get('/subscription/my/subscriptions', requireAccount, (req, res) => {
+	res.json(db.prepare(`SELECT c.creator_id FROM club_members m JOIN clubs c ON c.id = m.club_id
+		WHERE m.account_id = ? AND m.membership_type >= ? AND c.club_type = ? AND c.creator_id != ? ORDER BY m.created_at`)
+		.all(req.accountId, MEMBERSHIP.Member, SUBSCRIPTION_CLUB, req.accountId).map((r) => r.creator_id))
+})
+clubs.get('/subscription/my/subscribers', requireAccount, (req, res) => {
+	const club = subscriptionClubOf(req.accountId)
+	res.json(club ? db.prepare('SELECT account_id FROM club_members WHERE club_id = ? AND membership_type >= ? AND account_id != ? ORDER BY created_at')
+		.all(club.ClubId, MEMBERSHIP.Member, req.accountId).map((r) => r.account_id) : [])
+})
 clubs.delete('/subscription/:accountId(\\d+)', requireAccount, (req, res) => unsubscribe(req, res, Number(req.params.accountId)))
 clubs.all('/subscription/v1/cancel', requireAccount, (req, res) =>
 	unsubscribe(req, res, int(formField(req, 'accountId') || formField(req, 'AccountId') || formField(req, 'creatorAccountId') || String(req.query.accountId ?? ''))))
 
 // The creators gaining the most subscribers today. Nothing tracks that per day here.
 clubs.get('/subscription/top/creators/today', (_req, res) => res.json([]))
+// The most-subscribed creators, as { clubId, accountId, subscriberCount }, and how many there are.
+const topCreators = () => db.prepare('SELECT * FROM clubs WHERE club_type = ?').all(SUBSCRIPTION_CLUB).map(toClub)
+	.map((club) => ({ clubId: club.ClubId, accountId: club.CreatorAccountId, subscriberCount: subscriberCount(club) }))
+	.filter((c) => c.subscriberCount > 0).sort((a, b) => b.subscriberCount - a.subscriberCount)
+clubs.get('/subscription/top/creators', (_req, res) => res.json(topCreators().slice(0, 50)))
+clubs.get('/subscription/top/creators/count', (_req, res) => res.json(Math.min(topCreators().length, 50)))
 
 clubs.get('/subscription/subscriberCount/:accountId(\\d+)', (req, res) => {
 	res.json(subscriberCounts(Number(req.params.accountId)).shown)
