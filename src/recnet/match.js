@@ -218,7 +218,7 @@ export function pushPresence(accountId) {
 		roomInstance: presence?.roomInstance && !hiddenInstance(presence.roomInstance) ? publicInstance(presence.roomInstance, false) : null,
 		isOnline: !!presence,
 		appVersion: presence?.appVersion || GAME_VERSION,
-	}, { except: accountId })
+	})
 }
 
 function matchmakeResult(req, res, errorCode, instance) {

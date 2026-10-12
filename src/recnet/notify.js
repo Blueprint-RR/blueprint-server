@@ -33,44 +33,37 @@ function payload(type, data) {
 	return JSON.stringify({ Id: String(type), Msg: msg })
 }
 
-/** Connections that should hear about this player: their own, and anyone subscribed to them. */
-function socketsFor(accountId) {
-	return [...sockets].filter((s) => s.ready && (s.accountId === accountId || s.subscriptions.has(accountId)))
-}
+/**
+ * A player's own connections. Every notification is addressed to the player it is for, and only their own
+ * game hears it. The game does call SubscribeToPlayers for its friends, so delivering to subscribers too
+ * (as RecFlare does, whose client never subscribes) handed every friend a copy of the player's gift boxes,
+ * purchases, messages and kicks: a friend being kicked kicked everyone following them.
+ */
+const socketsOf = (accountId) => [...sockets].filter((s) => s.ready && s.accountId === accountId)
 
-function deliver(accountId, text, except = null, ownOnly = false) {
+function deliver(accountId, text) {
 	let delivered = 0
-	for (const s of socketsFor(accountId)) {
-		if (except !== null && s.accountId === except) continue
-		if (ownOnly && s.accountId !== accountId) continue
+	for (const s of socketsOf(accountId)) {
 		s.ws.send(invocation('Notification', [text]))
 		delivered++
 	}
 	return delivered
 }
 
-/**
- * Tell one player something. Kept for later if they are not connected. Only their own game hears it:
- * friends subscribed to them must not get their friend requests, invites, gifts and the like.
- */
+/** Tell one player something. Kept for later if they are not connected. */
 export function notifyPlayer(accountId, type, data) {
 	const text = payload(type, data)
-	if (deliver(accountId, text, null, true) > 0) return
+	if (deliver(accountId, text) > 0) return
 	const list = queued.get(accountId) ?? []
 	list.push(text)
 	if (list.length > MAX_QUEUED) list.splice(0, list.length - MAX_QUEUED)
 	queued.set(accountId, list)
 }
 
-/**
- * Tell several players something, only if they are connected right now (presence and the like).
- * except: an account whose own connections must not get it, even through a subscription. A player's
- * presence as their friends see it hides a private room; their own game, subscribed to those friends,
- * would read that as "in no room" and fall back to the dorm.
- */
-export function notifyPlayers(accountIds, type, data, { except = null } = {}) {
+/** Tell several players something, only if they are connected right now (presence and the like). */
+export function notifyPlayers(accountIds, type, data) {
 	const text = payload(type, data)
-	for (const id of accountIds) deliver(id, text, except)
+	for (const id of new Set(accountIds)) deliver(id, text)
 }
 
 /** Tell everyone who is connected. */

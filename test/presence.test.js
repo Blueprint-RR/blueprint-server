@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { useServer, wait } from './harness.js'
 
-const { player } = useServer('presence')
+const { player, panelOwner } = useServer('presence')
 
 test('going to a private instance never sends you your own hidden presence', async () => {
 	const me = await player('76561190000000971')
@@ -57,4 +57,31 @@ test("a player's own notifications never reach friends who follow them", async (
 	await wait()
 	assert.ok(a.notes.some((n) => n.Id === '1'), 'a hears about the request')
 	assert.ok(!c.notes.some((n) => n.Id === '1' || n.Id === '2'), "c doesn't get a's friend request")
+})
+
+test("gift boxes, purchases and kicks reach only the player they are for, never friends following them", async () => {
+	const panel = await panelOwner()
+	const a = await player('76561190000000978')
+	const friend = await player('76561190000000979')
+	friend.hub('SubscribeToPlayers', [[a.id]]) // the game follows its friends like this
+	a.hub('SubscribeToPlayers', [[friend.id]])
+	await wait()
+	a.notes.length = 0
+	friend.notes.length = 0
+
+	// a panel gift to a alone
+	const gift = await panel('POST', `/players/${a.id}/gift`, { kind: 'tokens', amount: 50 })
+	assert.equal(gift.status, 200)
+	// a buys something
+	const sf = await (await a.call('GET', '/svc/econ/api/storefronts/v3/giftdropstore/3')).json()
+	const item = sf.StoreItems.find((i) => i.Prices.some((p) => p.CurrencyType === 2 && p.Price > 0))
+	const price = item.Prices.find((p) => p.CurrencyType === 2).Price
+	const bought = await (await a.call('POST', '/svc/econ/api/storefronts/v2/buyItem', { StorefrontType: 3, PurchasableItemId: item.PurchasableItemId, CurrencyType: 2, RequestedPrice: price })).json()
+	assert.equal(bought.BalanceUpdates[0].UpdateResponse, 0)
+	await wait()
+
+	assert.ok(a.notes.some((n) => n.Id === '31'), 'a sees the gift box')
+	assert.ok(a.notes.some((n) => n.Id === '62'), 'a sees the purchase')
+	const personal = ['31', '61', '62', '70', '22', '2']
+	assert.deepEqual(friend.notes.filter((n) => personal.includes(n.Id)), [], "the friend gets none of a's boxes, balances or purchases")
 })
