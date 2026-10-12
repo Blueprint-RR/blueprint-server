@@ -383,6 +383,14 @@ adminApi.put('/settings', (req, res) => {
 		setSetting('whitelistOn', body.whitelistOn)
 		audit('admin', 'turned the whitelist ' + (body.whitelistOn ? 'on' : 'off'), { actor: req.login.username })
 	}
+	for (const key of ['blackAvatarSkinColor', 'blackAvatarHairColor']) {
+		if (typeof body[key] !== 'string') continue
+		if (!req.login.can.includes('settings')) return fail(res, 403, 'Your login is not allowed to do that.')
+		const value = body[key].trim()
+		if (value && !/^[\w-]{8,64}$/.test(value)) return fail(res, 400, "That isn't a colour id.")
+		setSetting(key, value)
+		audit('admin', `set the black avatar's ${key === 'blackAvatarSkinColor' ? 'skin' : 'hair'} colour to ${value || 'the default'}`, { actor: req.login.username })
+	}
 	if (body.requireSteamTicket !== undefined || body.ownerSteamId !== undefined) {
 		if (!req.login.can.includes('settings')) return fail(res, 403, 'Only the owner can change server settings.')
 		if (typeof body.requireSteamTicket === 'boolean') {
@@ -455,6 +463,7 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		isJunior: accountData(account).isJunior === true,
 		makerPenEverywhere: accountData(account).makerPenEverywhere === true,
 		hideAvatar: accountData(account).hideAvatar === true, // without this the switch always showed off after a reload
+		blackAvatar: accountData(account).blackAvatar === true,
 		subscribers: { ...subscriberCounts(account.id), fake: Number.isSafeInteger(accountData(account).fakeSubscribers) ? accountData(account).fakeSubscribers : null },
 		ips: ipsOf(account.id),
 		cheers: cheerCounts(account.id),
@@ -536,7 +545,7 @@ adminApi.patch('/players/:id', need('playerAdmin'), (req, res) => {
 	// Per-player flags kept in the account data: Rec Room Plus, influencer (video partner), junior, and a
 	// subscriber count to show instead of the real one (null goes back to the real count).
 	const flags = {}
-	for (const [key, label] of [['hasPlus', 'Rec Room Plus'], ['isInfluencer', 'influencer'], ['isJunior', 'junior'], ['makerPenEverywhere', 'Maker Pen everywhere'], ['hideAvatar', 'avatar hidden']]) {
+	for (const [key, label] of [['hasPlus', 'Rec Room Plus'], ['isInfluencer', 'influencer'], ['isJunior', 'junior'], ['makerPenEverywhere', 'Maker Pen everywhere'], ['hideAvatar', 'avatar hidden'], ['blackAvatar', 'black avatar']]) {
 		if (typeof body[key] === 'boolean' && body[key] !== (accountData(account)[key] === true)) {
 			if (builtIn && key === 'isJunior') return fail(res, 400, "The built-in account can't be a junior.")
 			flags[key] = body[key]

@@ -329,3 +329,20 @@ test('roles: Admin runs everything but maintenance and the server; Community Tea
 		assert.equal((await community(method, path, body)).status, 403, `Community Team can't: ${method} ${path}`)
 	}
 })
+
+test('a hidden avatar shows others the default one, and a black avatar shows them a black one; the player still sees their own', async () => {
+	const p = await player('76561190000000994')
+	const other = await player('76561190000000995')
+	const own = await (await p.call('GET', '/svc/econ/api/avatar/v2')).json()
+	const seen = async () => (await other.call('GET', `/svc/econ/api/avatar/v2/${p.id}`)).json()
+	await panel('PATCH', `/players/${p.id}`, { hideAvatar: true })
+	const hidden = await seen()
+	assert.ok(hidden.OutfitSelections && hidden.FaceFeatures && hidden.SkinColor, 'every field is there')
+	assert.notEqual(hidden.SkinColor === own.SkinColor && hidden.OutfitSelections === own.OutfitSelections, true)
+	await panel('PUT', '/settings', { blackAvatarSkinColor: 'BlackSkinColour1', blackAvatarHairColor: 'BlackHairColour1' })
+	await panel('PATCH', `/players/${p.id}`, { blackAvatar: true })
+	const black = await seen()
+	assert.deepEqual([black.SkinColor, black.HairColor], ['BlackSkinColour1', 'BlackHairColour1'])
+	assert.equal((await (await p.call('GET', `/svc/econ/api/avatar/v2/${p.id}`)).json()).SkinColor, own.SkinColor)
+	assert.equal((await panel('GET', `/players/${p.id}`)).body.blackAvatar, true)
+})

@@ -832,6 +832,9 @@ const DEFAULTS = {
 	weeklyChallenge: { reward: null, required: 3, challenges: null },
 	// The loading screen's tips, as the panel's Loading screen page sets them (null: the default set).
 	loadingTips: null,
+	// The colour ids a black avatar (panel switch) is drawn in; empty: the last skin / hair colour in the game's lists.
+	blackAvatarSkinColor: '',
+	blackAvatarHairColor: '',
 }
 
 export function getSetting(key) {

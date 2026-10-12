@@ -918,7 +918,8 @@ const PLAYER_FLAGS = [
   ["hasPlus", "Rec Room Plus", "Their game reports a Rec Room Plus subscription. Shows once their game next checks (a room change or restart). Store discounts for Plus aren't in yet."],
   ["isInfluencer", "Influencer / video partner", "The influencer role in game, and listed among the store's influencers. Applies at their next login."],
   ["isJunior", "Junior account", "Plays as a junior: voice and room chat are off. Applies at their next login."],
-  ["hideAvatar", "Hide avatar on profile", "Everyone else sees the starting avatar on their profile instead of theirs."],
+  ["hideAvatar", "Hide avatar on profile", "Everyone else sees the default avatar on their profile instead of theirs."],
+  ["blackAvatar", "Black avatar", "Everyone else sees them all in black (skin and hair; the colours are set on the Server page). Separate from hiding: this wins if both are on."],
   ["makerPenEverywhere", "Maker Pen everywhere", "The Maker Pen in every room, theirs or not (saving still needs the room's creator or a co-owner). Applies when they next enter a room."],
 ];
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -1738,6 +1739,15 @@ function serverPage() {
             ${owner ? '<button class="btn btn-quiet" type="submit">Save</button>' : ""}
           </span>
         </form>
+        <form class="setting" data-form="black-avatar" novalidate>
+          <div><strong>Black avatar colours</strong>
+            <p>The skin and hair colour ids a player with the Black avatar switch is drawn in. The game's colours have no names, so empty boxes use the last skin and hair colours in its lists (normally the darkest). If that isn't black in game, try another id from <code>static/starting-avatar.json</code>.</p></div>
+          <span class="setting-field">
+            <input class="input" name="skin" autocomplete="off" spellcheck="false" placeholder="Skin colour id" aria-label="Black avatar skin colour id" value="${esc(state.settings.blackAvatarSkinColor ?? "")}" ${owner ? "" : "disabled"}>
+            <input class="input" name="hair" autocomplete="off" spellcheck="false" placeholder="Hair colour id" aria-label="Black avatar hair colour id" value="${esc(state.settings.blackAvatarHairColor ?? "")}" ${owner ? "" : "disabled"}>
+            ${owner ? '<button class="btn btn-quiet" type="submit">Save</button>' : ""}
+          </span>
+        </form>
         <div class="setting">
           <div><strong>Photon apps</strong>
             <p>${photonReady
@@ -2414,6 +2424,13 @@ document.addEventListener("submit", async (event) => {
     ui.busy = true;
     return call("PATCH", "/rooms/" + id, body)
       .then(async (r) => { ui.room = null; await loadRoute(); render(); toast(r.changed.length ? "Room saved" : "Nothing was changed"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "black-avatar") {
+    ui.busy = true;
+    return call("PUT", "/settings", { blackAvatarSkinColor: form.skin.value, blackAvatarHairColor: form.hair.value })
+      .then(async () => { await refresh(); render(); toast("Black avatar colours saved"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
