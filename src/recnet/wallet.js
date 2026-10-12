@@ -13,6 +13,7 @@ import { db, getSetting, now } from '../db.js'
 import { field, requireAccount } from './common.js'
 import { connectedAccountIds, notifyPlayer, notifyPlayers } from './notify.js'
 import { catalog, hasDevLocker } from './catalog.js'
+import { toCustomItem } from './customitems.js'
 
 export const wallet = Router()
 
@@ -196,7 +197,7 @@ wallet.get('/api/avatar/v4/items', requireAccount, (req, res) => {
 wallet.get('/econ/customAvatarItems/v1/owned', requireAccount, (req, res) => {
 	const items = db.prepare(`SELECT i.data FROM custom_avatar_items i LEFT JOIN owned_custom_items o ON o.custom_avatar_item_id = i.id AND o.account_id = ?
 		WHERE o.account_id IS NOT NULL OR i.creator_id = ? ORDER BY COALESCE(o.acquired_at, i.created_at), i.id`).all(req.accountId, req.accountId)
-		.map((r) => ({ CurrentSaves: [], Tags: [], CustomBadgeMetadata: null, ...JSON.parse(r.data), RankingContext: null, PurchaseInfo: null }))
+		.map(toCustomItem)
 	res.json({ Results: items, TotalResults: items.length })
 })
 

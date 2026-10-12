@@ -167,3 +167,28 @@ test('purchases and gifts land in the audit log, searchable by item and by playe
 	assert.match(change.text, /level 1 → 7/)
 	assert.deepEqual([change.data.panelLogin, change.data.panelIp], ['owner', '127.0.0.1'])
 })
+
+test('a custom shirt put on sale shows how to buy it, and anyone (Plus too) can buy it', async () => {
+	const panel = await panelOwner()
+	const maker = await player('76561190000000959')
+	const fan = await player('76561190000000960')
+	const form = new FormData()
+	form.append('metadata', JSON.stringify({ Name: 'Sale Shirt', BaseAvatarItemId: 1, BaseAvatarItemColor: 'red' }))
+	form.append('thumbnailImage', new Blob([Buffer.from('png')]), 'thumb.png')
+	form.append('design', new Blob([Buffer.from('png')]), 'design.png')
+	const id = (await (await maker.call('POST', '/svc/api/api/customAvatarItems/v1', form, null)).json()).Value.CustomAvatarItemId
+	// private: no way to buy it
+	assert.equal((await get(maker, `/svc/api/api/customAvatarItems/v2/fromCreator/${maker.id}`)).Results[0].PurchaseInfo, null)
+	await maker.call('PUT', `/svc/api/api/customAvatarItems/v1/${id}`, { Name: null, Description: null, Price: 200, Accessibility: 1 })
+	const [listed] = await get(fan, '/svc/api/api/customAvatarItems/v1/search?searchQuery=sale%20shirt&includePurchaseInfos=true')
+	assert.deepEqual([listed.PurchaseInfo.PurchaseMethodId.Guid, listed.PurchaseInfo.Prices[0].Price], [id, 200])
+
+	await panel('PATCH', `/players/${fan.id}`, { hasPlus: true })
+	const before = { fan: await balance(fan), maker: await balance(maker) }
+	const line = { ItemPurchaseMethodId: { Type: 1, NumberId: null, Guid: id }, RequestedPrice: 180, DuplicateItemCount: 1 }
+	const bought = await (await bag(fan, { CurrencyType: 2, PurchaseItemRequests: [line] })).json() // no storefront: it's not in one
+	assert.equal(bought.Success, true)
+	assert.equal(await balance(fan), before.fan - 180)
+	assert.equal(await balance(maker), before.maker + 180) // the maker gets what was paid
+	assert.ok((await get(fan, '/svc/econ/econ/customAvatarItems/v1/owned')).Results.some((i) => i.CustomAvatarItemId === id))
+})

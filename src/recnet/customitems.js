@@ -18,7 +18,28 @@ const MAX_UPLOAD = 20 * 1024 * 1024
 const SEARCH_MAX_TAKE = 200
 const BULK_CAP = 100
 
-const parse = (r) => ({ CurrentSaves: [], Tags: [], CustomBadgeMetadata: null, ...JSON.parse(r.data), RankingContext: null, PurchaseInfo: null })
+/**
+ * How a custom item is bought, as /api/items/purchaseInfos answers it: by its guid, in tokens. Ported from RecFlare's
+ * toItemPurchaseInfo (MIT, djdevin).
+ */
+export const purchaseInfoOf = (item) => ({
+	ItemId: { itemType: 3, itemId: item.CustomAvatarItemId },
+	PurchaseMethodId: { Type: 1, NumberId: null, Guid: item.CustomAvatarItemId },
+	Prices: [{ CurrencyType: 2, Price: item.Price, StorefrontSaleData: { SalePercent: 0, SaleStartDate: null, SaleEndDate: null } }],
+	NewUntil: null, AvailableAt: item.CreatedAt, AvailableUntil: null, CanBeGifted: true, CanApplySubscriberDiscount: false, SubscribersOnly: false,
+	IsFeatured: item.IsFeatured === true,
+})
+
+/**
+ * A stored item as the game reads it. A published one carries its PurchaseInfo: the store's search asks for it
+ * (includePurchaseInfos) and buys from it, and with it null (as RecFlare leaves it) a shirt on sale couldn't be bought.
+ */
+export function toCustomItem(r) {
+	const item = { CurrentSaves: [], Tags: [], CustomBadgeMetadata: null, ...JSON.parse(r.data), RankingContext: null }
+	item.PurchaseInfo = item.Accessibility !== 0 ? purchaseInfoOf(item) : null
+	return item
+}
+const parse = toCustomItem
 
 export function getCustomItem(id) {
 	const r = db.prepare('SELECT data FROM custom_avatar_items WHERE id = ?').get(id)

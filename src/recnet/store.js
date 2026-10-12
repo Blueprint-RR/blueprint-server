@@ -14,7 +14,7 @@ import { storefront, storefrontTypes, storefrontVersion } from '../storefronts.j
 import { requireAccount } from './common.js'
 import { catalog, hasDevLocker } from './catalog.js'
 import { accountIdFromRequest } from '../jwt.js'
-import { getCustomItem } from './customitems.js'
+import { getCustomItem, purchaseInfoOf } from './customitems.js'
 import { getInvention, grantInvention } from './inventions.js'
 import {
 	ALL_PLATFORMS, CURRENCY, balanceOf, consumableCount, createGift, credit, grantConsumable, grantCustomItem, grantEquipment, grantItem,
@@ -263,8 +263,10 @@ function resolveLine(line, sf, currencyType, buyerId, subscriber) {
 		if (ownsCustomItem(receiverId, item.CustomAvatarItemId)) return fail(RESULT.AlreadyOwned, 'Already owned')
 		if (currencyType !== CURRENCY.RecCenterTokens) return fail(RESULT.NoItemAvailable, 'Currency type not available for this item')
 		if (count !== 1) return fail(RESULT.RequestedAmountNotAllowed, 'This item can only be bought once per line')
-		if (line.RequestedPrice !== item.Price) return fail(RESULT.RequestedPriceDoesNotMatch, Number.isInteger(line.RequestedPrice) ? 'Price has changed' : 'RequestedPrice is required')
-		return { kind: 'custom', method, custom: item, price: item.Price, count: 1, gift }
+		// the listed price, or (for Plus) whatever the game discounted it to, down to 10% off, as for store items
+		const checked = priceCheck({ Prices: [{ CurrencyType: CURRENCY.RecCenterTokens, Price: item.Price }] }, currencyType, line.RequestedPrice, subscriber)
+		if (checked === 'mismatch') return fail(RESULT.RequestedPriceDoesNotMatch, Number.isInteger(line.RequestedPrice) ? `Price has changed (asked to pay ${line.RequestedPrice}, it costs ${item.Price})` : 'RequestedPrice is required')
+		return { kind: 'custom', method, custom: item, price: checked.charge, count: 1, gift }
 	}
 	if (method.Type !== BY_NUMBER || method.NumberId === null) return fail(RESULT.NoItemAvailable, 'Only storefront item ids and custom avatar item guids can be bought')
 	if (!sf) return fail(RESULT.NoItemAvailable, 'No such storefront')
@@ -283,13 +285,16 @@ store.post('/api/items/bulkpurchase', requireAccount, (req, res) => {
 	const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null
 	// a refused bag moves nothing; the real balance is pushed so the game doesn't keep the price it took off on screen
 	const refuse = (error, status = 200) => {
+		say('store', `account ${req.accountId}'s bag was refused: ${error} (${JSON.stringify(req.body).slice(0, 600)})`)
 		if (SPENDABLE.includes(b?.CurrencyType)) pushBalance(req.accountId, b.CurrencyType)
 		return res.status(status).json({ Success: false, Error: error, error_id: null, Value: null })
 	}
 	if (!b) return refuse('Invalid request body', 400)
 	const lines = b.PurchaseItemRequests
 	if (!Array.isArray(lines) || lines.length === 0) return refuse('PurchaseItemRequests must be a non-empty array', 400)
-	if (!Number.isInteger(b.StorefrontType) || !Number.isInteger(b.CurrencyType)) return refuse('StorefrontType and CurrencyType are required', 400)
+	// custom items aren't in any storefront, so a bag of only those needs no storefront number
+	const onlyCustom = lines.every((l) => methodOf(l?.ItemPurchaseMethodId).Type === BY_GUID)
+	if ((!Number.isInteger(b.StorefrontType) && !onlyCustom) || !Number.isInteger(b.CurrencyType)) return refuse('StorefrontType and CurrencyType are required', 400)
 	if (!SPENDABLE.includes(b.CurrencyType)) return refuse('Currency type is not spendable', 400)
 	const allowPartial = b.AllowPartialSuccess === true
 	const skipGiftBox = b.BypassGiftPackages === true
@@ -300,6 +305,9 @@ store.post('/api/items/bulkpurchase', requireAccount, (req, res) => {
 	const buyable = resolved.filter((r) => r.kind)
 	if (buyable.reduce((n, l) => n + l.count, 0) > BULK_CAP) return refuse(`A bulk purchase is capped at ${BULK_CAP} items`, 400)
 	const firstFailure = resolved.find((r) => !r.kind)
+	for (const r of resolved.filter((x) => !x.kind)) {
+		say('store', `account ${req.accountId} couldn't buy ${r.method.Type === BY_GUID ? 'custom item ' + r.method.Guid : 'item ' + r.method.NumberId} from storefront ${b.StorefrontType}: ${r.error} (bag line ${JSON.stringify(lines[resolved.indexOf(r)])})`)
+	}
 	if (!allowPartial && firstFailure) return refuse(firstFailure.error)
 	for (const line of buyable) {
 		const to = line.gift?.ToPlayerId
@@ -370,12 +378,7 @@ const customIdsOf = (body) => (Array.isArray(body?.Ids) ? body.Ids : []).flatMap
 
 store.post('/api/items/purchaseInfos', requireAccount, (req, res) => {
 	if (!Array.isArray(req.body?.Ids)) return res.status(400).json({ error: 'Ids is required' })
-	res.json(customIdsOf(req.body).map(getCustomItem).filter(Boolean).map((item) => ({
-		ItemId: { itemType: CUSTOM_ITEM, itemId: item.CustomAvatarItemId },
-		PurchaseMethodId: { Type: BY_GUID, NumberId: null, Guid: item.CustomAvatarItemId },
-		Prices: [{ CurrencyType: CURRENCY.RecCenterTokens, Price: item.Price, StorefrontSaleData: { SalePercent: 0, SaleStartDate: null, SaleEndDate: null } }],
-		NewUntil: null, AvailableAt: item.CreatedAt, AvailableUntil: null, CanBeGifted: true, CanApplySubscriberDiscount: false, SubscribersOnly: false, IsFeatured: item.IsFeatured,
-	})))
+	res.json(customIdsOf(req.body).map(getCustomItem).filter(Boolean).map(purchaseInfoOf))
 })
 
 // A room's shop listings for these custom items.
