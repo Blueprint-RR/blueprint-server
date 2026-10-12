@@ -156,6 +156,21 @@ try {
 	check(watcher.frames > 0 && watcher.frameFloats > 100, 'the watcher is sent the pig', 'frames ' + watcher.frames + ', ' + watcher.frameFloats + ' floats each, a tick is ' + watcher.tickBytes + ' bytes')
 	check(watcher.frames <= 17, 'entity frames come at half rate at most', watcher.frames + ' in 1.5 s')
 
+	// a Rec Room enemy egg: everyone in the room is told, so whichever game is the room's master can hatch it
+	steve.events.length = 0; watcher.events.length = 0
+	await steve.rpc('creative 0 reccraft:goblin_basic_ground_melee_spawn_egg 1')
+	await steve.rpc('select 0')
+	const used = await steve.rpc('use 12 64 8 1 12.5 65 8.5')
+	await wait(400)
+	check(watcher.events.some((e) => e.startsWith('R 0 ')) && steve.events.some((e) => e.startsWith('R 0 ')), 'a Rec Room enemy egg is announced to everyone in the room, not just its user', used + ' / ' + (watcher.events.find((e) => e.startsWith('R ')) ?? 'nothing for the watcher'))
+
+	// TNT: the watcher hears the explosion and is told every block it took
+	watcher.events.length = 0
+	await steve.rpc('chat /summon minecraft:tnt 8.5 65 6.5 {Fuse:10}')
+	await wait(2000)
+	const gone = watcher.events.filter((e) => /^B -?\d+ -?\d+ -?\d+ 0$/.test(e)).length
+	check(watcher.events.some((e) => e.startsWith('X ')) && gone > 0, 'TNT: the watcher gets the explosion and the blocks it destroyed', gone + ' blocks gone')
+
 	// leaving: Steve's game closes, the watcher stops seeing him
 	steve.ws.close()
 	await wait(800)
