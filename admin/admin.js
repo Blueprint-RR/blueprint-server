@@ -2586,7 +2586,7 @@ document.addEventListener("click", (event) => {
     if (!["tokens", "xp"].includes(kind) && !body.key) return toast("Pick the item from the list");
     if (!confirm(body.to === "online" ? "Send this to everyone online?" : "Send this to every player?")) return;
     ui.busy = true;
-    return call("POST", "/gift/mass", body).then((r) => toast(`Sent to ${r.sent}`)).catch((err) => toast(err.message)).finally(() => { ui.busy = false; });
+    return call("POST", "/gift/mass", body).then((r) => toast(`Sent to ${r.sent}` + (r.skipped ? ` (${r.skipped} already had it)` : ""))).catch((err) => toast(err.message)).finally(() => { ui.busy = false; });
   }
   if (action === "player-gift") {
     const box = el.closest("fieldset");

@@ -28,7 +28,7 @@ import { censorSlurs } from '../slurs.js'
 import { sendDirectChat } from '../recnet/chat.js'
 import { acceptLatestInvite, joinPlayerInstance } from '../recnet/match.js'
 import { balanceOf, credit, pushGift, setBalance } from '../recnet/wallet.js'
-import { grantGiftDrop } from '../recnet/store.js'
+import { grantGiftDrop, receiverOwns } from '../recnet/store.js'
 import { catalog, searchCatalog } from '../recnet/catalog.js'
 import * as tcm from '../testcases.js'
 import { STOREFRONT_NAMES, isEdited, resetStorefront, saveStorefront, storefront, storefrontTypes } from '../storefronts.js'
@@ -1119,6 +1119,9 @@ function giftHandler(req, res) {
 			FriendlyName: item.FriendlyName, Tooltip: item.Tooltip, Rarity: item.Rarity ?? 0, Context: 0,
 		}
 		what = item.FriendlyName || 'an item'
+		if (receiverOwns(account.id, drop)) {
+			return fail(res, 409, `${account.username} already has ${what}${accountData(account).devLocker === true ? ' (they have the dev locker, which gives them everything)' : ''}.`)
+		}
 	}
 	const count = Math.min(Math.max(Number(body.count) || 1, 1), 999)
 	// The box the game draws. A plain context-0 box can show "cannot display", so a store gift box by default.
@@ -1147,16 +1150,18 @@ adminApi.post('/gift/mass', need('players'), (req, res) => {
 	const online = new Set(connectedAccountIds())
 	const ids = listAccounts().filter((a) => a.id !== COACH_ID && !stressAccounts.has(a.id) && (req.body?.to !== 'online' || online.has(a.id))).map((a) => a.id)
 	let sent = 0
+	let skipped = 0
 	let error = null
 	for (const id of ids) {
 		let code = 200
 		let out = null
 		giftHandler({ params: { id }, body: req.body, login: req.login }, { status(c) { code = c; return this }, json(v) { out = v } })
 		if (code === 200) sent++
+		else if (code === 409) skipped++ // they already have it
 		else { error = out?.error; break }
 	}
 	if (error) return fail(res, 400, error)
-	res.json({ sent })
+	res.json({ sent, skipped })
 })
 
 // ---- testing: made-up players the panel acts for, to try friends, blocking and the like from a real game ----

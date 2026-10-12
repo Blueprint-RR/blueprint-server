@@ -757,6 +757,11 @@ const MIGRATIONS = [
 	ALTER TABLE test_cases ADD COLUMN reporter_id INTEGER;
 	ALTER TABLE test_cases ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]';
 	`,
+	`
+	-- No balance is ever below zero: spending checks first, so a negative one is left over from an older build.
+	UPDATE balances SET amount = 0 WHERE amount < 0;
+	UPDATE room_balances SET amount = 0 WHERE amount < 0;
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')

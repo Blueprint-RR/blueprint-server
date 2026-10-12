@@ -6,11 +6,12 @@
 // "query" drop that rolls a random item of a rarity the player doesn't own yet from the main store.
 // Everything bought arrives as a gift box in the receiver's inbox.
 import { Router } from 'express'
-import { getAccount } from '../accounts.js'
+import { say } from '../log.js'
+import { accountData, getAccount } from '../accounts.js'
 import { db } from '../db.js'
 import { storefront, storefrontTypes, storefrontVersion } from '../storefronts.js'
 import { requireAccount } from './common.js'
-import { hasDevLocker } from './catalog.js'
+import { catalog, hasDevLocker } from './catalog.js'
 import { accountIdFromRequest } from '../jwt.js'
 import { getCustomItem } from './customitems.js'
 import { getInvention, grantInvention } from './inventions.js'
@@ -119,11 +120,38 @@ const giftPackage = (id, playerId, content) => ({
 
 // ---- prices and gifts ----
 
-/** { charge } if the requested price is the listed one in that currency; 'no-currency' or 'mismatch' otherwise. */
-function priceCheck(item, currencyType, requested) {
+/** Rec Room Plus (set per player in the panel). The game applies the discount itself and posts what it shows. */
+const isSubscriber = (accountId) => accountData(getAccount(accountId) ?? {}).hasPlus === true
+const SUBSCRIBER_DISCOUNT_PERCENT = 10
+
+/**
+ * { charge } if the requested price is one the buyer could have been shown; 'no-currency' or 'mismatch' otherwise.
+ * Anyone may pay the listed price. A Plus subscriber's game discounts some items itself and posts the result,
+ * so for them anything from the listed price down to the subscriber price (or 10% off, whichever is lower)
+ * is charged as asked. Refusing that answered every Plus player's purchase with "An error occurred".
+ * Ported from RecFlare's priceCheck.
+ */
+function priceCheck(item, currencyType, requested, subscriber = false) {
 	const listed = item.Prices.find((p) => p.CurrencyType === currencyType)
 	if (!listed) return 'no-currency'
-	return Number.isInteger(requested) && requested === listed.Price ? { charge: requested } : 'mismatch'
+	if (!Number.isInteger(requested)) return 'mismatch'
+	if (requested === listed.Price) return { charge: requested }
+	if (!subscriber) return 'mismatch'
+	const sub = item.SubscriberPrices?.find((p) => p.CurrencyType === currencyType)
+	const floor = Math.min(Math.floor((listed.Price * (100 - SUBSCRIBER_DISCOUNT_PERCENT)) / 100), sub?.Price ?? listed.Price)
+	return requested >= floor && requested < listed.Price ? { charge: requested } : 'mismatch'
+}
+
+/**
+ * Whether a gift's receiver already has what this drop holds: clothing or an equipment skin they own, or
+ * everything when they have the dev locker. Consumables and random boxes can always be given again.
+ */
+export function receiverOwns(receiverId, drop) {
+	if (drop.IsQuery === true || drop.ConsumableItemDesc) return false
+	if (!drop.AvatarItemDesc && !drop.EquipmentModificationGuid) return false
+	if (hasDevLocker(receiverId)) return true
+	if (drop.AvatarItemDesc) return ownedAvatarItems(receiverId).some((i) => i.AvatarItemDesc === drop.AvatarItemDesc)
+	return ownedEquipment(receiverId).some((e) => e.ModificationGuid === drop.EquipmentModificationGuid)
 }
 
 function giftMessage(gift) {
@@ -149,20 +177,35 @@ store.post('/api/storefronts/v2/buyItem', requireAccount, (req, res) => {
 		return res.status(400).json({ error: 'StorefrontType, PurchasableItemId, CurrencyType and RequestedPrice are required' })
 	}
 	const item = storefront(b.StorefrontType)?.StoreItems.find((i) => i.PurchasableItemId === b.PurchasableItemId) ?? null
-	if (!item) return res.status(404).json({ error: 'Item not found' })
-	const checked = priceCheck(item, b.CurrencyType, b.RequestedPrice)
-	if (checked === 'no-currency') return res.status(400).json({ error: 'Currency type not available for this item' })
-	if (checked === 'mismatch') return res.status(409).json({ error: 'Price has changed' })
-	if (!SPENDABLE.includes(b.CurrencyType)) return res.status(400).json({ error: 'Currency type is not spendable' })
+	if (!item) {
+		say('store', `account ${req.accountId} tried to buy item ${b.PurchasableItemId} from storefront ${b.StorefrontType}, which ${storefront(b.StorefrontType) ? "doesn't sell it" : "doesn't exist here"}`)
+		if (SPENDABLE.includes(b.CurrencyType)) pushBalance(req.accountId, b.CurrencyType)
+		return res.status(404).json({ error: 'Item not found' })
+	}
+	// Every refusal below leaves the balance alone and tells the game the real one: the client takes the
+	// price off on screen before it hears back, and a refused buy left players looking at a wrong (even
+	// negative) balance until they relogged.
+	const refuse = (status, error) => {
+		if (SPENDABLE.includes(b.CurrencyType)) pushBalance(req.accountId, b.CurrencyType)
+		return res.status(status).json({ error })
+	}
+	const refuseAs = (code) => {
+		pushBalance(req.accountId, b.CurrencyType)
+		return res.json({ BalanceUpdates: [{ UpdateResponse: code, Data: [] }], Balance: 0, CurrencyType: b.CurrencyType, BalanceType: ALL_PLATFORMS })
+	}
+	const checked = priceCheck(item, b.CurrencyType, b.RequestedPrice, isSubscriber(req.accountId))
+	if (checked === 'no-currency') return refuse(400, 'Currency type not available for this item')
+	if (checked === 'mismatch') {
+		say('store', `account ${req.accountId} asked to pay ${b.RequestedPrice} for item ${b.PurchasableItemId} in storefront ${b.StorefrontType}; it costs ${item.Prices.map((p) => p.Price + ' (currency ' + p.CurrencyType + ')').join(', ')}`)
+		return refuse(409, 'Price has changed')
+	}
+	if (!SPENDABLE.includes(b.CurrencyType)) return refuse(400, 'Currency type is not spendable')
 	const gift = giftOf(b)
 	const receiverId = receiverOf(gift, req.accountId)
-	if (receiverId !== req.accountId && !getAccount(receiverId)) return res.status(404).json({ error: 'No such player to gift to' })
-	if (checked.charge > 0 && !spend(req.accountId, checked.charge, b.CurrencyType)) {
-		// Refused as the store's own "not enough credit" with no change, never an HTTP error: the client
-		// subtracts the price on a failed buy and showed players a negative balance. The real one is pushed too.
-		pushBalance(req.accountId, b.CurrencyType)
-		return res.json({ BalanceUpdates: [{ UpdateResponse: RESULT.NotEnoughCredit, Data: [] }], Balance: 0, CurrencyType: b.CurrencyType, BalanceType: ALL_PLATFORMS })
-	}
+	if (receiverId !== req.accountId && !getAccount(receiverId)) return refuse(404, 'No such player to gift to')
+	if (receiverId !== req.accountId && receiverOwns(receiverId, item.GiftDrop)) return refuseAs(RESULT.AlreadyOwned)
+	// Refused as the store's own "not enough credit", never an HTTP error, so the game says why.
+	if (checked.charge > 0 && !spend(req.accountId, checked.charge, b.CurrencyType)) return refuseAs(RESULT.NotEnoughCredit)
 	const message = giftMessage(gift)
 	const granted = grantGiftDrop(receiverId, item.GiftDrop, message, { fromPlayerId: senderOf(gift, req.accountId), giftContext: contextOf(gift) })
 	if (receiverId !== req.accountId) pushGift(receiverId, granted.id, granted.content)
@@ -190,7 +233,7 @@ const methodOf = (raw) => {
 }
 
 /** One bag line resolved to what it buys, or { method, code, error } for why it can't be bought. */
-function resolveLine(line, sf, currencyType, buyerId) {
+function resolveLine(line, sf, currencyType, buyerId, subscriber) {
 	const method = methodOf(line.ItemPurchaseMethodId)
 	const fail = (code, error) => ({ method, code, error })
 	if (line.CouponConsumablePlayerMappingId != null) return fail(RESULT.CouponNotApplicable, 'Coupons are not supported')
@@ -213,15 +256,21 @@ function resolveLine(line, sf, currencyType, buyerId) {
 	const item = sf.StoreItems.find((i) => i.PurchasableItemId === method.NumberId)
 	if (!item) return fail(RESULT.NoItemAvailable, 'Item not found')
 	if (count > 1 && !item.GiftDrop.ConsumableItemDesc) return fail(RESULT.RequestedAmountNotAllowed, 'This item can only be bought once per line')
-	const checked = priceCheck(item, currencyType, line.RequestedPrice)
+	const checked = priceCheck(item, currencyType, line.RequestedPrice, subscriber)
 	if (checked === 'no-currency') return fail(RESULT.NoItemAvailable, 'Currency type not available for this item')
 	if (checked === 'mismatch') return fail(RESULT.RequestedPriceDoesNotMatch, Number.isInteger(line.RequestedPrice) ? 'Price has changed' : 'RequestedPrice is required')
+	const receiverId = receiverOf(gift, buyerId)
+	if (receiverId !== buyerId && receiverOwns(receiverId, item.GiftDrop)) return fail(RESULT.AlreadyOwned, 'They already own it')
 	return { kind: 'catalog', method, item, price: checked.charge, count, gift }
 }
 
 store.post('/api/items/bulkpurchase', requireAccount, (req, res) => {
-	const refuse = (error, status = 200) => res.status(status).json({ Success: false, Error: error, error_id: null, Value: null })
 	const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null
+	// a refused bag moves nothing; the real balance is pushed so the game doesn't keep the price it took off on screen
+	const refuse = (error, status = 200) => {
+		if (SPENDABLE.includes(b?.CurrencyType)) pushBalance(req.accountId, b.CurrencyType)
+		return res.status(status).json({ Success: false, Error: error, error_id: null, Value: null })
+	}
 	if (!b) return refuse('Invalid request body', 400)
 	const lines = b.PurchaseItemRequests
 	if (!Array.isArray(lines) || lines.length === 0) return refuse('PurchaseItemRequests must be a non-empty array', 400)
@@ -230,7 +279,9 @@ store.post('/api/items/bulkpurchase', requireAccount, (req, res) => {
 	const allowPartial = b.AllowPartialSuccess === true
 	const skipGiftBox = b.BypassGiftPackages === true
 	const sf = storefront(b.StorefrontType)
-	const resolved = lines.map((line) => resolveLine(line, sf, b.CurrencyType, req.accountId))
+	if (!sf) say('store', `account ${req.accountId} checked out a bag from storefront ${b.StorefrontType}, which doesn't exist here`)
+	const subscriber = isSubscriber(req.accountId)
+	const resolved = lines.map((line) => resolveLine(line, sf, b.CurrencyType, req.accountId, subscriber))
 	const buyable = resolved.filter((r) => r.kind)
 	if (buyable.reduce((n, l) => n + l.count, 0) > BULK_CAP) return refuse(`A bulk purchase is capped at ${BULK_CAP} items`, 400)
 	const firstFailure = resolved.find((r) => !r.kind)
@@ -340,7 +391,10 @@ function buyInvention(req, res, inventionId, requestedPrice) {
 	if (invention.CreatorPlayerId === req.accountId) return res.status(400).json({ error: 'Cannot buy your own invention' })
 	if (db.prepare('SELECT 1 FROM owned_inventions WHERE account_id = ? AND invention_id = ?').get(req.accountId, inventionId)) return res.status(409).json({ error: 'Already owned' })
 	if (invention.Price !== requestedPrice) return res.status(409).json({ error: 'Price has changed' })
-	if (invention.Price > 0 && !spend(req.accountId, invention.Price)) return res.status(400).json({ error: 'Insufficient balance' })
+	if (invention.Price > 0 && !spend(req.accountId, invention.Price)) {
+		pushBalance(req.accountId)
+		return res.status(400).json({ error: 'Insufficient balance' })
+	}
 	grantInvention(req.accountId, inventionId)
 	if (invention.Price > 0) {
 		credit(invention.CreatorPlayerId, invention.Price)

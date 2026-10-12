@@ -5,6 +5,7 @@ import { Router } from 'express'
 import { staticJson } from '../config.js'
 import { storefront } from '../storefronts.js'
 import { requireAccount } from './common.js'
+import { say } from '../log.js'
 
 // ---- the store ----
 
@@ -13,7 +14,10 @@ export const storefronts = Router()
 // A storefront's catalog by id (3 is the general store, the rest are gift-drop stores and the like).
 storefronts.get('/api/storefronts/v3/giftdropstore/:id', (req, res) => {
 	const sf = /^\d+$/.test(req.params.id) ? storefront(Number(req.params.id)) : null
-	if (!sf) return res.status(404).end()
+	if (!sf) {
+		say('store', `the game asked for storefront ${req.params.id}, which doesn't exist here`)
+		return res.status(404).end()
+	}
 	res.json(sf)
 })
 storefronts.get('/api/items/purchaseInfos', (_req, res) => res.json([]))

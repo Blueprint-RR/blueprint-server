@@ -236,8 +236,9 @@ test('BlueNet lists the photos players take, newest first, with who took them', 
 
 test('a gift box from the panel can say it is from any player', async () => {
 	const to = await player('76561190000000997')
-	const shirt = (await panel('GET', '/catalog?kind=avatar&q=shirt')).body[0]
-	const send = (from) => panel('POST', `/players/${to.id}/gift`, { kind: 'avatar', key: shirt.key, from })
+	const shirts = (await panel('GET', '/catalog?kind=avatar&q=shirt')).body
+	let next = 0 // a different shirt each time: one they already own is refused
+	const send = (from) => panel('POST', `/players/${to.id}/gift`, { kind: 'avatar', key: shirts[next++].key, from })
 	const gifts = async () => (await (await to.call('GET', '/svc/api/api/avatar/v2/gifts')).json())
 	assert.equal((await send('')).status, 200)
 	assert.equal((await gifts()).at(-1).FromPlayerId, 1) // Coach by default
@@ -249,6 +250,8 @@ test('a gift box from the panel can say it is from any player', async () => {
 	await send(`${me2.displayName} (@${me2.username}) #${me.id}`)
 	assert.equal((await gifts()).at(-1).FromPlayerId, me.id)
 	assert.equal((await send('nobody_by_this_name')).status, 400)
+	next = 0
+	assert.equal((await send('')).status, 409) // they have the first shirt already
 })
 
 test('the panel grants and takes away cheer badges; taking one away unpins it', async () => {

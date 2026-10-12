@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { useServer, wait } from './harness.js'
 
-const { game: GAME, player } = useServer('store')
+const { game: GAME, player, panelOwner } = useServer('store')
 
 const get = async (p, path) => (await p.call('GET', path)).json()
 const balance = async (p) => (await get(p, '/svc/econ/api/storefronts/v4/balance/2'))[0].Balance
@@ -13,7 +13,7 @@ const bag = (p, body) => p.call('POST', '/svc/econ/api/items/bulkpurchase', body
 
 const HELMET = { StorefrontType: 2, PurchasableItemId: 2197, CurrencyType: 2, RequestedPrice: 4500 } // Gladiator Helmet, an avatar item
 const HELMET_DESC = '594a69fb-9f76-4f83-b2aa-94f0e72e996c,,,'
-const CONSUMABLE = { sf: 3, id: 2168, price: 20, desc: 'frOMH6WxDEG1fBqC4_83vg' }
+const CONSUMABLE = { sf: 3, id: 568, price: 20, desc: 'frOMH6WxDEG1fBqC4_83vg' } // Film (Black & White)
 const QUERY = { StorefrontType: 2, PurchasableItemId: 539, CurrencyType: 2, RequestedPrice: 800 } // rolls a rarity-30 item
 
 let a, b
@@ -113,4 +113,38 @@ test('a query drop rolls a real item of its rarity', async () => {
 	const drop = rolled.BalanceUpdates[0].Data[0]
 	assert.equal(drop.GiftRarity, 30)
 	assert.ok(drop.AvatarItemDesc || drop.EquipmentModificationGuid)
+})
+
+test('a Rec Room Plus player may pay the discounted price their game shows; nobody else may', async () => {
+	const panel = await panelOwner()
+	const plus = await player('76561190000000953')
+	const regular = await player('76561190000000954')
+	assert.equal((await panel('PATCH', `/players/${plus.id}`, { hasPlus: true })).status, 200)
+	const pizza = { StorefrontType: 3, PurchasableItemId: 574, CurrencyType: 2 } // Supreme Pizza: 95, or 85 with Plus
+	assert.equal((await buy(regular, { ...pizza, RequestedPrice: 85 })).status, 409)
+	const before = await balance(plus)
+	const paid = await (await buy(plus, { ...pizza, RequestedPrice: 85 })).json()
+	assert.equal(paid.BalanceUpdates[0].UpdateResponse, 0)
+	assert.equal(await balance(plus), before - 85)
+	assert.equal((await buy(plus, { ...pizza, RequestedPrice: 50 })).status, 409) // more than any Plus discount
+})
+
+test("a gift someone already owns (or has with the dev locker) is refused before anyone pays", async () => {
+	const panel = await panelOwner()
+	const giver = await player('76561190000000955')
+	const locker = await player('76561190000000956')
+	await panel('PATCH', `/players/${locker.id}`, { devLocker: true })
+	const before = await balance(giver)
+	const refused = await (await buy(giver, { ...HELMET, Gift: { ToPlayerId: locker.id } })).json()
+	assert.equal(refused.BalanceUpdates[0].UpdateResponse, 3) // AlreadyOwned
+	assert.equal(await balance(giver), before)
+	assert.equal((await get(locker, '/svc/econ/api/avatar/v2/gifts')).length, 0)
+	// b got the helmet as a gift earlier: giving it again is refused too, in the bag as well
+	const line = { ItemPurchaseMethodId: { Type: 0, NumberId: HELMET.PurchasableItemId }, RequestedPrice: HELMET.RequestedPrice, Gift: { ToPlayerId: b.id } }
+	const bagged = await (await bag(giver, { StorefrontType: 2, CurrencyType: 2, AllowPartialSuccess: true, PurchaseItemRequests: [line] })).json()
+	assert.equal(bagged.Success, false)
+	assert.equal(await balance(giver), before)
+	// consumables can always be given again
+	const food = await (await buy(giver, { StorefrontType: CONSUMABLE.sf, PurchasableItemId: CONSUMABLE.id, CurrencyType: 2, RequestedPrice: CONSUMABLE.price, Gift: { ToPlayerId: locker.id } })).json()
+	assert.equal(food.BalanceUpdates[0].UpdateResponse, 0)
 })
