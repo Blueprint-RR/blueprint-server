@@ -34,11 +34,17 @@ try {
 	if (-not $url) { Write-Host "The tunnel didn't give an address. Its log is at $log"; Read-Host 'Press Enter to close'; exit 1 }
 	Write-Host 'Telling the fixed address where the server is now...'
 	Push-Location (Join-Path $root 'worker')
-	$ErrorActionPreference = 'Continue'
-	& wrangler kv key put origin $url --namespace-id=$kvId --remote *> $null
-	$ok = $LASTEXITCODE -eq 0
-	$ErrorActionPreference = 'Stop'
+	# through cmd so wrangler's own output can't trip PowerShell; tried a few times because the first
+	# call right after the tunnel comes up sometimes fails
+	$wranglerLog = Join-Path $env:TEMP 'blueprint-wrangler.log'
+	$ok = $false
+	for ($try = 0; $try -lt 3 -and -not $ok; $try++) {
+		if ($try -gt 0) { Start-Sleep -Seconds 3 }
+		cmd /c "wrangler kv key put origin $url --namespace-id=$kvId --remote > `"$wranglerLog`" 2>&1"
+		$ok = $LASTEXITCODE -eq 0
+	}
 	Pop-Location
+	if (-not $ok) { Write-Host "  wrangler said (full log: $wranglerLog):"; Get-Content $wranglerLog -Tail 5 | ForEach-Object { Write-Host "    $_" } }
 	if ($ok) { $address = $fixed } else {
 		$address = $url
 		Write-Host "  Couldn't update the fixed address (is wrangler logged in?). Using the tunnel link directly." -ForegroundColor Yellow
