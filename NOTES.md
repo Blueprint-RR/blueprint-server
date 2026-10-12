@@ -379,3 +379,12 @@ become [REDACTED] the same way. Watch settings tab for Minecraft waits until the
     (lastDrawn) was keyed by entity only. It answers "same mesh as last time" for a mob drawn recently, and with two
     games in a room the second was told that about mobs it had never been sent. Now keyed by game + entity.
     tools\mc-check.mjs covers it (the watcher must be sent the pig while a Steve is in the room): 27 checks pass.
+- Frame rate (lunar: "frame lag is kind of an issue"), 2026-10-12 late:
+  - On a shared world the game no longer runs a Minecraft SERVER in its own process. It waits up to 6 s for the
+    shared world; if it is there, the JVM is started with dev.lunar.reccraft.Lookup (Bootstrap only: models, item
+    models, block names, Steve's mesh; proven standalone: java @lookup.args --selftest) instead of
+    net.minecraft.server.Main. No shared world after 6 s: the full in-process server as before.
+  - "[RecCraft] cost per frame, avg/worst ms over N frames: world .., entities .., other Steves .., lights ..,
+    sounds+particles .., Steve .., gui .., ALL .." is logged every 10 s (RrHooks.cs CostReport). READ IT before
+    optimising anything else: nothing in the C# has been profiled yet, this is the first measurement.
+- Options > Max Framerate (Ui.cs FpsTick): 10..250 fps or Unlimited, saved as maxFps in BepInEx\Blueprint\craft\options.txt. Sets Application.targetFrameRate with vsync off, restores Rec Room's own values on Unlimited. Untested in game.
