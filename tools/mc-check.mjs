@@ -13,7 +13,7 @@ import WebSocket from 'ws'
 
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
 const embed = process.argv[2] ?? 'C:\\Users\\lunar\\Documents\\steveworks\\mcp-reborn-1.20\\build\\reccraft-embed.json'
-const OP = { RPC: 3, SPAWN: 4, INPUT: 5, SECTION: 6, SETBLOCK: 7, VIEW: 9, MESH: 10, BLOCKNAME: 11, SAY: 12, GROUP: 13, DESPAWN: 14, REPLY: 101, TICK: 102, WELCOME: 110 }
+const OP = { RPC: 3, SPAWN: 4, INPUT: 5, SECTION: 6, SETBLOCK: 7, VIEW: 9, MESH: 10, BLOCKNAME: 11, SAY: 12, GROUP: 13, DESPAWN: 14, REPLY: 101, TICK: 102, FRAME: 104, EVENTS: 105, WELCOME: 110 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const freePort = () => Number(execFileSync(process.execPath, ['-e',
 	"const s = require('net').createServer().listen(0, '127.0.0.1', () => { process.stdout.write(String(s.address().port)); s.close() })"]))
@@ -63,11 +63,9 @@ async function player(steamId) {
 				floats() // armor
 				p.others.push({ id: oid, name: oname, x: body.readFloatLE(opose.start), y: body.readFloatLE(opose.start + 4), z: body.readFloatLE(opose.start + 8), main: str(), off: str() })
 			}
-			p.frameFloats = floats().n
 			p.tickBytes = body.length
-			const ev = body.toString('utf8', at)
-			if (ev) p.events.push(...ev.split('\n'))
-		}
+		} else if (op === OP.FRAME) { p.frames = (p.frames ?? 0) + 1; p.frameFloats = body.readInt32LE(0); p.frameBytes = (p.frameBytes ?? 0) + body.length; (p.frameKinds ??= new Set()).add(body.toString('base64').slice(0, 4000)) }
+		else if (op === OP.EVENTS) p.events.push(...body.toString('utf8').split('\n'))
 	})
 	await new Promise((resolve, reject) => { ws.on('open', resolve); ws.on('error', reject) })
 	p.ask = (op, payload = Buffer.alloc(0)) => new Promise((resolve) => {
@@ -149,11 +147,23 @@ try {
 	check(steve.events.includes('C <' + watcher.name + '> hello from rec room'), 'Rec Room chat reaches Minecraft')
 	check(watcher.events.includes('C <' + steve.name + '> you [REDACTED]'), 'slurs in Minecraft chat are redacted', watcher.events.filter((e) => e.startsWith('C ')).length + ' chat lines')
 
-	console.log('  tick size for the watcher: ' + watcher.tickBytes + ' bytes, frame floats ' + watcher.frameFloats)
+	// a mob near the watcher: its frames only go out when it moves, at half the tick rate at most
+	// (on a floor of its own: on the one-block row Steve walked along it can step off into the void)
+	await steve.rpc('chat /fill 6 64 4 14 64 12 minecraft:stone')
+	await steve.rpc('chat /summon minecraft:pig 10.5 65 8.5')
+	watcher.frames = 0
+	await wait(1500)
+	check(watcher.frames > 0 && watcher.frameFloats > 100, 'the watcher is sent the pig', 'frames ' + watcher.frames + ', ' + watcher.frameFloats + ' floats each, a tick is ' + watcher.tickBytes + ' bytes')
+	check(watcher.frames <= 17, 'entity frames come at half rate at most', watcher.frames + ' in 1.5 s')
 
 	// leaving: Steve's game closes, the watcher stops seeing him
 	steve.ws.close()
 	await wait(800)
+	// nobody is Steve now: Minecraft must keep the mobs alive for someone who is only watching
+	watcher.frames = 0
+	watcher.frameKinds = new Set()
+	await wait(10000) // long enough for a pig to look around or wander
+	check(watcher.frameKinds.size >= 2, 'with no Steve left, the pig still moves for the watcher (mobs are not frozen)', watcher.frameKinds.size + ' different frames in 10 s')
 	check(!watcher.others.some((o) => o.id === steve.id), 'Steve disappears for the watcher when his game leaves')
 } catch (err) {
 	console.error(err)

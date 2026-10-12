@@ -356,3 +356,26 @@ become [REDACTED] the same way. Watch settings tab for Minecraft waits until the
   (or "Publish this PC's build"), friends press Update.
 - ops.json / usercache.json / whitelist.json / banned-*.json in the game folder come from the Minecraft inside the
   game (relative paths = the process's folder). Harmless; the shared world's are in server\data\minecraft.
+- 2026-10-12 night, FIRST SHARED SESSION (lunar + JDGS11): it connects (hub-id sign-in works), friend saw lunar's Steve
+  and @lunar tag. Then: "blocks don't work, server unbelievably slow, mobs frozen". Causes and fixes:
+  - Each TICK carried the whole entity frame (a pig is ~5 KB, villagers more) 20x a second to every game through the
+    tunnel; Node dropped whole TICKs once 4 MB was queued, and the block-change events rode in those TICKs, so
+    blocks never showed. Now three messages: TICK (poses, small, droppable), FRAME 104 (entities; only when changed,
+    rationed to ~150 KB/s per game by size: every 2..10 ticks; droppable), EVENTS 105 (never dropped).
+    OLD PATCH DLLs DON'T UNDERSTAND THIS: everyone needs the new BlueprintPatch.dll.
+  - Mobs froze when nobody was Steve: Minecraft only ticks entities near a player. A watching game now holds a
+    POST_TELEPORT region ticket around its view, renewed every tick (Link.tick).
+  - lunar's own game went out through workers.dev and back: the plugin now tries wss://localhost:2306 first (only
+    the real server accepts its hub id) and the server marks such a game "fast" (no rationing).
+  - Spawn egg clicked at nothing put the mob at 0,-1000,0 (the miss marker went to useItemOn): "use" now skips the
+    block part when y <= -1000.
+  - Villagers bare: VillagerProfessionLayer.getHatData NPE'd on the null resource manager; patched in the MCP source
+    (backup in reccraft\mcp-src-backup-20261012). Friend saw allays but no villagers: NOT explained yet, recheck.
+  - Rec Room name tag still showed over a hidden avatar: Others.cs hides Player.AACGJOFLABJ (get_PlayerNameTag) too.
+  - JDGS11 couldn't be Steve: his account has no "Owns Minecraft" switch on (log: "connected (watching)").
+- Still slow by design: Steve's own movement is simulated on the server (ping + up to a tick each way). The real fix
+  is predicting it in the game with the JVM that is already there. Link calls wait for the next tick (<= 50 ms).
+  - "Friend saw allays but not villagers / mobs take forever to pop up": Rend.frame's level-of-detail throttle
+    (lastDrawn) was keyed by entity only. It answers "same mesh as last time" for a mob drawn recently, and with two
+    games in a room the second was told that about mobs it had never been sent. Now keyed by game + entity.
+    tools\mc-check.mjs covers it (the watcher must be sent the pig while a Steve is in the room): 27 checks pass.

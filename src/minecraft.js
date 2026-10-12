@@ -33,7 +33,7 @@ export const OP = {
 	BLOCKNAME: 11, SAY: 12, GROUP: 13, DESPAWN: 14,
 	/** game -> this server only: the room's key and shared floor height (JSON back) */
 	ROOM: 20,
-	READY: 100, REPLY: 101, TICK: 102, CHAT: 103,
+	READY: 100, REPLY: 101, TICK: 102, CHAT: 103, FRAME: 104, EVENTS: 105,
 	/** to a game when it connects: JSON { name, canPlay, op, running } */
 	WELCOME: 110,
 }
@@ -143,8 +143,10 @@ function fromLink(op, who, req, payload) {
 	}
 	const game = games.get(who)
 	if (!game || game.ws.readyState !== 1) return
-	// a game that can't keep up skips ticks instead of piling them up
-	if (op === OP.TICK && game.ws.bufferedAmount > 4_000_000) return
+	// A game on a slow connection skips poses and entity frames instead of piling them up (each one replaces the
+	// last anyway). Replies and EVENTS (block changes, chat) always go: skipping those loses things for good.
+	if (op === OP.TICK && game.ws.bufferedAmount > (game.local ? 4_000_000 : 200_000)) return
+	if (op === OP.FRAME && game.ws.bufferedAmount > (game.local ? 4_000_000 : 60_000)) return
 	const head = Buffer.alloc(5)
 	head.writeUInt8(op, 0)
 	head.writeInt32LE(req, 1)
@@ -196,7 +198,7 @@ function roomInfo(accountId, proposedFloor) {
 }
 
 function openGame(game) {
-	const flags = Buffer.from([(game.canPlay ? 1 : 0) | (game.op ? 2 : 0)])
+	const flags = Buffer.from([(game.canPlay ? 1 : 0) | (game.op ? 2 : 0) | (game.local ? 4 : 0)])
 	const group = Buffer.alloc(4)
 	group.writeInt32LE(roomOf(game.account.id) | 0, 0)
 	toLink(OP.OPEN, game.account.id, 0, Buffer.concat([text(game.account.username), flags, group]))
@@ -281,7 +283,10 @@ export function attachMinecraft(server) {
 		wss.handleUpgrade(req, socket, head, (ws) => {
 			const old = games.get(account.id)
 			if (old) old.ws.close() // one game per account
-			const game = { ws, account, canPlay: canPlayMinecraft(account), op: account.role === 'Developer' }
+			// straight from this PC (not through the tunnel, which also arrives from localhost but says who it's for)
+			const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+				&& !req.headers['x-forwarded-for'] && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-host']
+			const game = { ws, account, canPlay: canPlayMinecraft(account), op: account.role === 'Developer', local }
 			games.set(account.id, game)
 			ws.on('message', (data) => fromGame(game, Buffer.isBuffer(data) ? data : Buffer.concat(data)))
 			ws.on('close', () => dropGame(game))
