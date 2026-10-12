@@ -6,6 +6,8 @@
 //     change off a changing roomInstanceId and hangs otherwise
 //   - an empty `location` (the scene id) makes the client reject the session
 import { Router } from 'express'
+import { audit } from '../audit.js'
+import { say } from '../log.js'
 import { COACH_ID, getAccount, steamIdsOf } from '../accounts.js'
 import { GAME_VERSION, config } from '../config.js'
 import { db, now } from '../db.js'
@@ -245,6 +247,14 @@ function matchmakeResult(req, res, errorCode, instance) {
 match.post('/player/login', optionalAccount, (req, res) => {
 	if (req.accountId !== null) {
 		const lock = field(req, 'LoginLock')
+		// A second game logging in to an account that's already playing (a shared one, like Coach) takes over;
+		// the first game is pushed out, losing anything unsaved. Said in the log, since it looks like a random kick.
+		const already = presenceOf(req.accountId)
+		if (already?.loginLock && lock && already.loginLock !== lock) {
+			const account = getAccount(req.accountId)
+			say('login', `account ${req.accountId} (${account?.username ?? '?'}) logged in from another game while already playing${already.roomInstance ? ' in ' + already.roomInstance.name : ''}; the earlier game is pushed out`)
+			audit('login', 'logged in from a second game while already playing; the first one was pushed out', { actor: account?.username ?? String(req.accountId), accountId: req.accountId })
+		}
 		touchPresence(req.accountId, { loginLock: lock || undefined, appVersion: tokenVersion(req) ?? GAME_VERSION })
 	}
 	res.status(200).end()

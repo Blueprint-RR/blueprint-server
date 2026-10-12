@@ -51,6 +51,20 @@ test('a vote to kick asks the room, and a majority of the players there sends th
 	assert.equal((await vote(a, { PlayerId: b.id, Response: 'True' })).status, 429)
 })
 
+test("one player can't vote someone out alone, and a room's staff can't be voted out", async () => {
+	const d = await player('76561190000000305')
+	const e = await player('76561190000000306')
+	const here = await instanceOf(d, '/goto/room/Paddleball')
+	assert.equal((await instanceOf(e, '/goto/room/Paddleball')).roomInstanceId, here.roomInstanceId)
+	const vote = (p, fields) => p.call('POST', '/svc/api/api/PlayerReporting/v3/voteToKick', new URLSearchParams({ GameSessionId: here.roomInstanceId, ...fields }).toString(), FORM)
+	assert.equal((await vote(d, { PlayerId: e.id, Response: 'True' })).status, 200)
+	await wait()
+	assert.ok(!e.notes.some((n) => n.Id === '22'), 'a single yes never kicks, even with just the two of them there')
+	assert.equal((await vote(e, { PlayerId: e.id, Response: 'True' })).status, 400) // not yourself
+	await instanceOf(staff, '/goto/room/Paddleball')
+	assert.equal((await vote(e, { PlayerId: staff.id, Response: 'True' })).status, 403) // staff can't be voted out
+})
+
 test('an invite reaches the friend over the hub and takes them into the inviter\'s dorm; nobody else can use it', async () => {
 	const dorm = await instanceOf(a, '/matchmake/dorm')
 	b.notes.length = 0

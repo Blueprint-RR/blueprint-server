@@ -235,6 +235,10 @@ rooms.post('/rooms/:roomId/subrooms/:subRoomId/data', requireAccount, (req, res)
 	const body = req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body) ? req.body : {}
 	const result = saveSubRoom(Number(req.params.roomId), Number(req.params.subRoomId), req.accountId, body)
 	if (!result) return res.json({ success: false, error: 'This subroom does not exist!', value: null })
+	// A staged save isn't what the room loads until it's published: rejoining shows the published one, which
+	// looks like the build was lost. It's in the save history (the restore screen, or the panel's Rooms page).
+	const live = result.room.SubRooms.find((s) => s.SubRoomId === Number(req.params.subRoomId))?.CurrentSave?.SubRoomDataSaveId === result.save.SubRoomDataSaveId
+	say('rooms', `account ${req.accountId} saved ${result.room.Name} (subroom ${req.params.subRoomId}) as save ${result.save.SubRoomDataSaveId}: ${live ? 'published, the room loads it now' : 'staged, not published yet (AutoPublish ' + JSON.stringify(body.AutoPublish ?? null) + ')'}`)
 	res.json({ success: true, error: null, value: { room: result.room, subRoomDataSave: result.save } })
 })
 

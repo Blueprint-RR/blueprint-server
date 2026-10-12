@@ -36,7 +36,7 @@ test('nobody but Coach owns the built-in rooms, so nobody else can save over the
 	const rec = await (await me.call('GET', '/svc/rooms/rooms/2')).json()
 	assert.deepEqual(rec.Roles.map((r) => [r.AccountId, r.Role]), [[1, 255]])
 	const save = await me.call('POST', `/svc/rooms/rooms/2/subrooms/${rec.SubRooms[0].SubRoomId}/data`, { SubRoomDataSaveId: 1 })
-	assert.equal(save.status, 403)
+	assert.equal((await save.json()).success, false)
 })
 
 test('the community board shows what the panel puts on it', async () => {

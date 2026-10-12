@@ -5,6 +5,7 @@
 // makes their game leave. A game session id is a room instance id.
 import { Router } from 'express'
 import { getAccount } from '../accounts.js'
+import { say } from '../log.js'
 import { db, now } from '../db.js'
 import { GAME_ROLES } from '../jwt.js'
 import { getInstance, playersIn, presenceOf } from '../presence.js'
@@ -128,8 +129,22 @@ function yesVotes(gameSessionId, playerId, sinceId) {
 	) AND response = 1`).get(gameSessionId, playerId, sinceId).yes
 }
 
+/**
+ * Who gets a say: everyone standing in the session now, and anyone who has voted in this vote and is still
+ * counted, but never the player being voted on. A player whose presence lapsed mid-game would otherwise shrink
+ * the room until one caller's own yes was a majority, and the vote carried the moment it was called.
+ */
+function electorate(gameSessionId, playerId, sinceId) {
+	const voters = db.prepare('SELECT DISTINCT voter_id FROM room_votes WHERE game_session_id = ? AND player_id = ? AND id >= ?').all(gameSessionId, playerId, sinceId).map((r) => r.voter_id)
+	return new Set([...playersIn(gameSessionId), ...voters].filter((id) => id !== playerId)).size
+}
+
+/** A vote carries with at least two yes votes that are more than half of those with a say. Never on one ballot. */
+const MIN_YES = 2
+const carries = (yes, gameSessionId, playerId, sinceId) => yes >= MIN_YES && yes > electorate(gameSessionId, playerId, sinceId) / 2
+
 // Calling a vote, or answering one: the first ballot on a player in a session calls it, and the rest of
-// the room is asked. A majority of the players standing there right now carries it.
+// the room is asked. At least two yes votes, more than half of the room (the accused not counted), carry it.
 moderation.post('/api/PlayerReporting/v3/voteToKick', requireAccount, (req, res) => {
 	const playerId = int(field(req, 'PlayerId'))
 	if (playerId === null) return res.status(400).json({ success: false, error: 'PlayerId is required' })
@@ -138,6 +153,9 @@ moderation.post('/api/PlayerReporting/v3/voteToKick', requireAccount, (req, res)
 	const reason = field(req, 'Reason')
 	if (!isIn(req.accountId, gameSessionId)) return res.status(403).json({ success: false, error: 'You are not in that game session!' })
 	if (!isIn(playerId, gameSessionId)) return res.status(403).json({ success: false, error: 'That player is not in that game session!' })
+	if (playerId === req.accountId) return res.status(400).json({ success: false, error: 'You cannot vote to kick yourself!' })
+	const room = roomOfSession(gameSessionId)
+	if ((room && canModerateRoom(room, playerId)) || isStaff(playerId)) return res.status(403).json({ success: false, error: "That player runs this room and can't be voted out." })
 
 	const response = isYes(field(req, 'Response'))
 	const open = openVote(gameSessionId, playerId)
@@ -152,8 +170,8 @@ moderation.post('/api/PlayerReporting/v3/voteToKick', requireAccount, (req, res)
 	const calledFor = calling ? reason : open.reason
 
 	const yes = yesVotes(gameSessionId, playerId, open?.id ?? ballotId)
-	const present = playersIn(gameSessionId).length
-	if (present > 0 && yes > present / 2) {
+	if (carries(yes, gameSessionId, playerId, open?.id ?? ballotId)) {
+		say('votekick', `account ${playerId} was voted out of instance ${gameSessionId} (${yes} yes of ${electorate(gameSessionId, playerId, open?.id ?? ballotId)})`)
 		sendToDorm(playerId)
 		notifyPlayers([playerId], MODERATION_KICK, kickFrame({
 			category: CATEGORY.VoteKick, gameSessionId, isHostKick: false, reporterId: req.accountId, voteKickReason: calledFor,
