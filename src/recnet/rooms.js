@@ -105,9 +105,16 @@ rooms.get('/showcase/:playerId', (_req, res) => res.json([]))
 rooms.get('/rooms/cheeredby/me', requireAccount, (req, res) => res.json(cheeredRooms(req.accountId, Number(req.query.skip) || 0, Number(req.query.take) || 100)))
 rooms.get('/rooms/favoritedby/me', requireAccount, (req, res) => res.json(favoritedRooms(req.accountId, Number(req.query.skip) || 0, Number(req.query.take) || 100)))
 rooms.get('/rooms/visitedby/me', requireAccount, (req, res) => res.json(visitedRooms(req.accountId, Number(req.query.skip) || 0, Number(req.query.take) || 100)))
-rooms.get('/rooms/visitedby/:playerId', requireAccount, (req, res) =>
-	res.json(visitedRooms(Number(req.params.playerId), Number(req.query.skip) || 0, Number(req.query.take) || 100).filter((r) => r.Accessibility === ACCESSIBILITY.Public))
-)
+// Another player's recent rooms (their profile's Recent Rooms tab): only public ones, unless it's your own.
+// Logged with what was sent, since the game may leave some out itself (an empty tab with visits on record).
+rooms.get('/rooms/visitedby/:playerId', requireAccount, (req, res) => {
+	const playerId = Number(req.params.playerId)
+	const all = visitedRooms(playerId, Number(req.query.skip) || 0, Number(req.query.take) || 100)
+	const shown = playerId === req.accountId ? all : all.filter((r) => r.Accessibility === ACCESSIBILITY.Public)
+	say('rooms', `account ${req.accountId} looked at account ${playerId}'s recent rooms: ${shown.length} sent (${shown.map((r) => r.Name + (r.IsRRO ? ' [official]' : '')).slice(0, 8).join(', ') || 'none'})` +
+		(all.length > shown.length ? `, ${all.length - shown.length} not public left out` : ''))
+	res.json(shown)
+})
 
 rooms.get('/dormroom/me', requireAccount, (req, res) => {
 	const account = getAccount(req.accountId)
