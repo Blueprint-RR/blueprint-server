@@ -309,3 +309,6 @@ become [REDACTED] the same way. Watch settings tab for Minecraft waits until the
   Steve. Mobs for watchers without Minecraft (no textures). Movement is simulated on the server (friends will feel
   their ping; prediction with the in-game JVM is the fix). Entities arrive at 20 Hz without smoothing. Boss bars are
   shared by all Steves. Barriers are never cleared on a shared world. The Minecraft watch tab (waits for the UI RE).
+- Sounds: Bridge "pcm" decodes into C:/Users/lunar/Documents/steveworks/reccraft/pcm (fixed path in the Java) from the
+  path the game sends. Works on lunar's PC (plugin reads that folder when it exists). Friends get NO Minecraft sounds
+  until decoding happens on their own PC (needs an ogg decoder in the plugin, e.g. NVorbis).
