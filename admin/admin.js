@@ -103,6 +103,8 @@ function avatar(name, online, image) {
 }
 /** A panel login's picture: the game account with the same username, if there is one. */
 const pictureOf = (username) => state?.players?.find((pl) => pl.username.toLowerCase() === String(username).toLowerCase())?.profileImage;
+// the room page's photo picker stays open across redraws once it's opened
+document.addEventListener("toggle", (event) => { if (event.target.matches?.('[data-action-toggle="room-photos"]')) ui.roomPhotosOpen = event.target.open; }, true);
 // a picture that won't load leaves the initials showing
 document.addEventListener("error", (event) => { if (event.target.matches?.(".avatar img")) { event.target.parentElement?.classList.remove("has-picture"); event.target.remove(); } }, true);
 const rolePill = (role) => `<span class="pill ${role === "Owner" || role === "CoOwner" ? "owner" : role === "Admin" ? "admin" : ""}">${esc(ROLE_NAMES[role] ?? role)}</span>`;
@@ -321,6 +323,7 @@ async function loadRoute() {
     try {
       ui.rooms = (await call("GET", "/rooms")).rooms;
       ui.room = /^\d+$/.test(sub ?? "") ? await call("GET", "/rooms/" + sub) : null;
+      ui.roomPhotos = ui.room ? await call("GET", "/rooms/" + sub + "/photos").catch(() => ({ photos: [] })) : null;
     } catch (err) { ui.room = null; toast(err.message); }
   } else ui.room = null;
   if (key === "testing" && can("playerAdmin")) {
@@ -1506,45 +1509,109 @@ function roomsPage() {
     </section>`;
 }
 
+// The room's on/off settings the panel edits, as the game names them.
+const ROOM_SWITCHES = [
+  ["CloningAllowed", "Others can clone it"], ["SupportsScreens", "Screens"], ["SupportsWalkVR", "Walk VR"], ["SupportsTeleportVR", "Teleport VR"],
+  ["SupportsVRLow", "Low-end VR"], ["SupportsQuest2", "Quest 2"], ["SupportsMobile", "Mobile"], ["SupportsJuniors", "Juniors allowed"],
+  ["SupportsLevelVoting", "Level voting"], ["ExcludeFromLists", "Hidden from room lists"], ["ExcludeFromSearch", "Hidden from search"],
+  ["IsRRO", "Rec Room Original"], ["IsRecRoomApproved", "Rec Room approved"],
+];
+const ROOM_ROLES = [[30, "Co-owner"], [20, "Moderator"], [10, "Host"]];
+const nameOf = (id) => { const pl = state.players.find((x) => x.account === id); return pl ? `${pl.name} (@${pl.username})` : id === 1 ? "Coach" : "account " + id; };
+
 function roomPage(detail) {
   const r = detail.room, official = r.CreatorAccountId === 1;
+  const roles = (r.Roles ?? []).filter((x) => x.AccountId !== r.CreatorAccountId && x.Role > 0);
+  const photos = ui.roomPhotos?.photos ?? null;
   return `
     <header class="band">
       ${markPattern}
       ${bandArt}
       <a class="link back" href="#/rooms">All rooms</a>
       <h1>${esc(r.Name)}</h1>
-      <p class="lede">Room ${r.RoomId}${official ? (r.IsDorm ? ", the template every player's dorm is made from" : ", an official room") : r.IsDorm ? ", a dorm" : ""}. ${VISIBILITY[r.Accessibility] ?? ""}.</p>
+      <p class="lede">Room ${r.RoomId}${official ? (r.IsDorm ? ", the template every player's dorm is made from" : ", an official room") : r.IsDorm ? ", a dorm" : ""}. ${VISIBILITY[r.Accessibility] ?? ""}. Made by ${esc(nameOf(r.CreatorAccountId))}. Changes reach players in the room straight away.</p>
     </header>
     <form class="section" data-form="room" data-id="${r.RoomId}" novalidate>
       <div class="edit-grid">
         <fieldset class="panel edit">
           <legend>Details</legend>
           <div class="field"><label for="r-name">Name</label>
-            <input class="input" id="r-name" name="name" maxlength="50" value="${esc(r.Name)}" ${official ? "disabled" : ""}>
+            <input class="input" id="r-name" name="name" maxlength="32" value="${esc(r.Name)}" ${official ? "disabled" : ""}>
             ${official ? '<span class="hint">The game finds official rooms by name, so it stays as it is.</span>' : ""}</div>
           <div class="field"><label for="r-desc">Description</label>
-            <textarea class="input area" id="r-desc" name="description" rows="3" maxlength="500">${esc(r.Description ?? "")}</textarea></div>
-          <div class="field"><label for="r-vis">Visibility</label>
-            <select class="select select-tall" id="r-vis" name="accessibility">${Object.entries(VISIBILITY).map(([k, v]) => `<option value="${k}" ${Number(k) === r.Accessibility ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+            <textarea class="input area" id="r-desc" name="description" rows="3" maxlength="1000">${esc(r.Description ?? "")}</textarea></div>
+          <div class="pair">
+            <div class="field"><label for="r-vis">Visibility</label>
+              <select class="select select-tall" id="r-vis" name="accessibility">${Object.entries(VISIBILITY).map(([k, v]) => `<option value="${k}" ${Number(k) === r.Accessibility ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+            <div class="field"><label for="r-max">Max players${(r.SubRooms ?? []).length > 1 ? " (first subroom)" : ""}</label>
+              <input class="input" id="r-max" name="maxPlayers" type="text" inputmode="numeric" data-number min="1" max="100" value="${r.SubRooms?.[0]?.MaxPlayers ?? ""}"></div>
+          </div>
+          <div class="pair">
+            <div class="field"><label for="r-warn">Content warnings (number)</label>
+              <input class="input" id="r-warn" name="warningMask" type="text" inputmode="numeric" data-number min="0" value="${r.WarningMask ?? 0}">
+              <span class="hint">The game's warning flags added up; 0 for none.</span></div>
+            <div class="field"><label for="r-cwarn">Custom warning</label>
+              <input class="input" id="r-cwarn" name="customWarning" maxlength="100" value="${esc(r.CustomWarning ?? "")}"></div>
+          </div>
+          <div class="field"><label>Settings</label>
+            <span class="room-switches">${ROOM_SWITCHES.map(([key, label]) => `<label class="check"><input type="checkbox" name="sw-${key}" ${r[key] === true ? "checked" : ""}> ${label}</label>`).join("")}</span></div>
         </fieldset>
         <fieldset class="panel edit">
-          <legend>Inside</legend>
-          ${(r.SubRooms ?? []).map((s) => {
-            const saves = detail.saves[s.SubRoomId] ?? [];
-            const current = s.CurrentSave?.SubRoomDataSaveId;
-            return `<div class="subroom">
-              <strong>${esc(s.Name || "Main")}</strong> <span class="secondary">subroom ${s.SubRoomId}</span>
-              <p class="hint">${s.CurrentSave?.DataBlob ? "Built in and saved " + ago(t(s.CurrentSave.CreatedAt)) + "." : "Nothing saved: it loads as the empty room."}</p>
-              ${saves.length ? `<ul class="log saves">${saves.slice(0, 8).map((v) => `<li><span>${v.SubRoomDataSaveId === current ? '<span class="pill ok">Live</span> ' : ""}Save ${v.SubRoomDataSaveId}${v.Description ? ": " + esc(v.Description) : ""}</span><time>${ago(t(v.CreatedAt))}</time>
-                ${v.SubRoomDataSaveId === current ? "<span></span>" : `<button class="btn btn-quiet" type="button" data-action="room-restore" data-id="${r.RoomId}" data-sub="${s.SubRoomId}" data-save="${v.SubRoomDataSaveId}">Make live</button>`}</li>`).join("")}</ul>` : ""}
-              ${s.CurrentSave ? `<button class="btn btn-danger" type="button" data-action="room-clear" data-id="${r.RoomId}" data-sub="${s.SubRoomId}">Clear what's built</button>` : ""}
-            </div>`;
-          }).join("")}
+          <legend>Picture</legend>
+          <div class="room-picture">
+            ${r.ImageName ? `<img src="../svc/img/${encodeURIComponent(r.ImageName)}" alt="The room's picture">` : `<span class="secondary">No picture</span>`}
+          </div>
+          <span class="hint">What the room shows in lists, on its page and while it loads.</span>
+          <label class="btn btn-quiet file-btn">Upload a picture<input type="file" accept="image/*" data-action-file="room-picture" data-id="${r.RoomId}" hidden></label>
+          <details class="room-photos" ${ui.roomPhotosOpen ? "open" : ""} data-action-toggle="room-photos">
+            <summary>Pick from photos</summary>
+            ${photos === null ? `<p class="hint">Loading photos…</p>` : photos.length ? `<div class="photo-pick">${photos.map((ph) => `
+              <button type="button" class="photo-pick-item${ph.name === r.ImageName ? " is-on" : ""}" data-action="room-pick-photo" data-id="${r.RoomId}" data-name="${esc(ph.name)}" title="${ph.takenHere ? "Taken in this room" : "Taken elsewhere"} by ${esc(nameOf(ph.by))}">
+                <img src="../svc/img/${encodeURIComponent(ph.name)}" alt="" loading="lazy"></button>`).join("")}</div>` : `<p class="hint">No photos yet. Photos taken in this room come first.</p>`}
+          </details>
         </fieldset>
       </div>
       <div class="edit-actions"><button class="btn btn-primary" type="submit">Save changes</button></div>
-    </form>`;
+    </form>
+
+    <section class="section">
+      <div class="section-head"><div><h2>People who run it</h2><p>Co-owners can build, save, restore saves and change its settings. Moderators and hosts help in the room. Players added here get the role at once, with no invite to accept.</p></div></div>
+      <div class="panel">
+        <ul class="steam-links">
+          <li><span><strong>${esc(nameOf(r.CreatorAccountId))}</strong> <span class="pill owner">Creator</span></span><span></span></li>
+          ${roles.map((x) => `<li><span>${esc(nameOf(x.AccountId))} <span class="pill">${ROOM_ROLES.find(([v]) => v === x.Role)?.[1] ?? "Role " + x.Role}</span></span>
+            <button class="btn btn-quiet" type="button" data-action="room-role-remove" data-id="${r.RoomId}" data-account="${x.AccountId}">Remove</button></li>`).join("")}
+        </ul>
+      </div>
+      <form class="add-form" data-form="room-role" data-id="${r.RoomId}" novalidate>
+        <div class="field"><label for="rr-player">Player</label><input class="input" id="rr-player" name="player" list="rr-players" autocomplete="off" spellcheck="false" placeholder="Username or account id"></div>
+        <datalist id="rr-players">${state.players.map((pl) => `<option value="${esc(pl.username)}">${esc(pl.name)}</option>`).join("")}</datalist>
+        <div class="field"><label for="rr-role">Role</label><select class="select" id="rr-role" name="role">${ROOM_ROLES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
+        <button class="btn btn-primary" type="submit">Add</button>
+      </form>
+      ${r.IsDorm ? "" : `<form class="add-form" data-form="room-creator" data-id="${r.RoomId}" novalidate>
+        <div class="field"><label for="rc-player">Hand the room to</label><input class="input" id="rc-player" name="player" list="rr-players" autocomplete="off" spellcheck="false" placeholder="Username or account id">
+          <span class="hint">They become its creator; ${esc(nameOf(r.CreatorAccountId))} stays on as co-owner.</span></div>
+        <button class="btn btn-primary" type="submit">Hand over</button>
+      </form>`}
+    </section>
+
+    <section class="section">
+      <div class="section-head"><div><h2>What's built in it</h2><p>Every save, newest first. The live one is what the room loads. A save made in game outside a dorm is only staged until it's made live, so after a restart the room still loads the live one: make the staged save live here if a build seems to have gone missing.</p></div></div>
+      <div class="edit-grid">
+        ${(r.SubRooms ?? []).map((s) => {
+          const saves = detail.saves[s.SubRoomId] ?? [];
+          const current = s.CurrentSave?.SubRoomDataSaveId;
+          return `<div class="panel subroom">
+            <strong>${esc(s.Name || "Main")}</strong> <span class="secondary">subroom ${s.SubRoomId}, ${s.MaxPlayers ?? "?"} players</span>
+            <p class="hint">${s.CurrentSave?.DataBlob ? "Live save from " + ago(t(s.CurrentSave.CreatedAt)) + "." : "Nothing live: it loads as the empty room."}</p>
+            ${saves.length ? `<ul class="log saves">${saves.slice(0, 15).map((v) => `<li><span>${v.SubRoomDataSaveId === current ? '<span class="pill ok">Live</span> ' : v.SubRoomDataSaveId === s.StagedSubRoomDataSaveId ? '<span class="pill">Staged</span> ' : ""}Save ${v.SubRoomDataSaveId}${v.SavedByAccountId ? " by " + esc(nameOf(v.SavedByAccountId)) : ""}${v.Description ? ": " + esc(v.Description) : ""}</span><time>${ago(t(v.CreatedAt))}</time>
+              ${v.SubRoomDataSaveId === current ? "<span></span>" : `<button class="btn btn-quiet" type="button" data-action="room-restore" data-id="${r.RoomId}" data-sub="${s.SubRoomId}" data-save="${v.SubRoomDataSaveId}">Make live</button>`}</li>`).join("")}</ul>` : ""}
+            ${s.CurrentSave ? `<button class="btn btn-danger" type="button" data-action="room-clear" data-id="${r.RoomId}" data-sub="${s.SubRoomId}">Clear what's built</button>` : ""}
+          </div>`;
+        }).join("")}
+      </div>
+    </section>`;
 }
 
 function loginsPage() {
@@ -1792,17 +1859,39 @@ function serverPage() {
     </section>`;
 }
 
+const AUDIT_KINDS = [["all", "Everything"], ["login", "Logins"], ["denied", "Turned away"], ["account", "Accounts"], ["economy", "Purchases and gifts"], ["moderation", "Moderation"], ["room", "Rooms"], ["admin", "Panel changes"]];
+const AUDIT_DOTS = { login: "on", denied: "denied", economy: "economy", moderation: "denied", room: "room" };
+// The details an entry keeps, as label: value lines. Player and room ids link to their pages.
+function auditDetails(a) {
+  const lines = [];
+  const link = (id) => `<a class="person-link" href="#/players/${id}">${esc(state.players.find((p) => p.account === id)?.name ?? "account " + id)}</a>`;
+  if (a.accountId) lines.push(["Player", link(a.accountId)]);
+  if (a.steamId) lines.push(["Steam", `<span class="steamid">${esc(a.steamId)}</span>`]);
+  for (const [key, value] of Object.entries(a.data ?? {})) {
+    if (value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length)) continue;
+    if (key === "changes" || key === "changed") continue; // already spelled out in the entry's own text
+    const shown = key === "roomId" && can("rooms") ? `<a class="person-link" href="#/rooms/${value}">room ${esc(value)}</a>`
+      : (key === "to" || key === "by") && Number.isInteger(value) ? link(value)
+      : typeof value === "object" ? `<code>${esc(JSON.stringify(value))}</code>` : esc(String(value));
+    lines.push([key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase(), shown]);
+  }
+  return lines;
+}
 function auditRow(a, when, withAction) {
   const who = a.who ? `<strong>${esc(a.who)}</strong>` : a.steamId ? `<span class="steamid">${a.steamId}</span>` : "";
-  const dot = a.kind === "login" ? "on" : a.kind === "denied" ? "denied" : "admin";
+  const dot = AUDIT_DOTS[a.kind] ?? "admin";
   const canAllow = withAction && a.kind === "denied" && a.steamId && can("whitelist") && !state.whitelist.some((w) => w.id === a.steamId);
-  return `<li><span><span class="dot ${dot}"></span>${who} ${esc(a.text)}</span><time>${when}</time>
+  const details = withAction ? auditDetails(a) : [];
+  const line = `<span><span class="dot ${dot}"></span>${who} ${esc(a.text)}</span><time>${when}</time>`;
+  return `<li class="${details.length ? "has-details" : ""}">${details.length ? `<details><summary>${line}</summary>
+      <dl class="audit-details">${details.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join("")}</dl></details>` : line}
     ${canAllow ? `<button class="btn btn-quiet" type="button" data-action="allow-denied" data-id="${a.steamId}">Add to whitelist</button>` : "<span></span>"}</li>`;
 }
 
 function auditPage() {
-  const filters = [["all", "Everything"], ["login", "Logins"], ["denied", "Turned away"], ["account", "Accounts"], ["admin", "Admin changes"]];
-  const rows = state.audit.filter((a) => ui.filter === "all" || a.kind === ui.filter);
+  const searching = ui.auditRows !== null && ui.auditRows !== undefined;
+  const source = searching ? ui.auditRows : state.audit;
+  const rows = source.filter((a) => ui.filter === "all" || a.kind === ui.filter);
   let lastDay = "", list = "";
   for (const a of rows) {
     const day = dayLabel(t(a.at));
@@ -1815,14 +1904,34 @@ function auditPage() {
       ${markPattern}
       ${bandArt}
       <h1>Audit log</h1>
-      <p class="lede">Every login, everyone who was turned away, every account made or password set in the game, and every change made from this panel.</p>
+      <p class="lede">Every login (with where it came from), everyone turned away, wrong passwords, every account change, every purchase and gift, kicks, votes to kick and room bans, what's saved and changed in rooms, and every change made from this panel (with who made it and from where). Click an entry for its details.</p>
     </header>
     <section class="section">
+      <form class="add-form audit-search" data-form="audit-search" novalidate>
+        <div class="field"><label for="au-q">Search</label><input class="input" id="au-q" name="q" data-input="audit-q" value="${esc(ui.auditQuery ?? "")}" placeholder="A name, item, room, Steam id, address…" autocomplete="off"></div>
+        <div class="field"><label for="au-who">Player</label><input class="input" id="au-who" name="who" data-input="audit-who" list="au-players" value="${esc(ui.auditWho ?? "")}" placeholder="Anyone" autocomplete="off"></div>
+        <datalist id="au-players">${state.players.map((p) => `<option value="${esc(p.username)}">${esc(p.name)}</option>`).join("")}</datalist>
+        <button class="btn btn-primary" type="submit">Search</button>
+        ${searching ? `<button class="btn btn-quiet" type="button" data-action="audit-clear">Show the latest</button>` : ""}
+      </form>
       <div class="chips" role="group" aria-label="Show">
-        ${filters.map(([key, label]) => `<button class="chip" type="button" aria-pressed="${ui.filter === key}" data-action="filter" data-id="${key}">${label}</button>`).join("")}
+        ${AUDIT_KINDS.map(([key, label]) => `<button class="chip" type="button" aria-pressed="${ui.filter === key}" data-action="filter" data-id="${key}">${label}</button>`).join("")}
       </div>
-      ${rows.length ? list : `<div class="empty" style="margin-top:18px"><strong>Nothing here yet</strong>${state.audit.length ? "Try a different filter." : "Logins and changes will be listed here."}</div>`}
+      ${rows.length ? list : `<div class="empty" style="margin-top:18px"><strong>Nothing here</strong>${source.length ? "Try a different filter." : searching ? "Nothing matches that search." : "Logins and changes will be listed here."}</div>`}
+      ${source.length >= 200 ? `<p><button class="btn btn-quiet" type="button" data-action="audit-older">Load older entries</button></p>` : ""}
     </section>`;
+}
+
+// Runs the audit search (or pages further back with older: true).
+async function auditSearch({ older = false } = {}) {
+  const who = (ui.auditWho ?? "").trim().replace(/^@/, "");
+  const account = /^\d+$/.test(who) ? who : state.players.find((p) => p.username.toLowerCase() === who.toLowerCase())?.account ?? "";
+  if (who && account === "") throw new Error(`Nobody called "${who}".`);
+  const shown = ui.auditRows ?? state.audit;
+  const params = new URLSearchParams({ q: ui.auditQuery ?? "", account: String(account), kind: ui.filter ?? "all", limit: "200" });
+  if (older && shown.length) params.set("before", String(shown.at(-1).id));
+  const found = await call("GET", "/audit?" + params);
+  ui.auditRows = older ? [...shown, ...found] : found;
 }
 
 // ---------------------------------------------------------------- render and events
@@ -2419,13 +2528,31 @@ document.addEventListener("submit", async (event) => {
   }
   if (kind === "room") {
     const id = form.dataset.id;
-    const body = { description: form.description.value, accessibility: Number(form.accessibility.value) };
+    const body = { description: form.description.value, accessibility: Number(form.accessibility.value), customWarning: form.customWarning.value, warningMask: Number(form.warningMask.value || 0) };
     if (!form.name.disabled) body.name = form.name.value;
+    if (form.maxPlayers.value.trim()) body.maxPlayers = Number(form.maxPlayers.value);
+    for (const [key] of ROOM_SWITCHES) body[key] = form["sw-" + key].checked;
     ui.busy = true;
     return call("PATCH", "/rooms/" + id, body)
       .then(async (r) => { ui.room = null; await loadRoute(); render(); toast(r.changed.length ? "Room saved" : "Nothing was changed"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
+  }
+  if (kind === "room-role" || kind === "room-creator") {
+    const id = form.dataset.id, who = form.player.value.trim();
+    if (!who) return toast("Type a username or account id");
+    if (kind === "room-creator" && !await ask(`Hand this room to ${who}? They become its creator.`, { yes: "Hand it over" })) return;
+    ui.busy = true;
+    return call("POST", "/rooms/" + id + (kind === "room-role" ? "/roles" : "/creator"), kind === "room-role" ? { player: who, role: Number(form.role.value) } : { player: who })
+      .then(async () => { ui.room = null; await loadRoute(); render(); toast(kind === "room-role" ? "Done: they have the role now" : "Handed over"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
+  if (kind === "audit-search") {
+    ui.auditQuery = form.q.value.trim();
+    ui.auditWho = form.who.value.trim();
+    if (!ui.auditQuery && !ui.auditWho) { ui.auditRows = null; return render(); }
+    return auditSearch().then(() => render()).catch((err) => toast(err.message));
   }
   if (kind === "black-avatar") {
     ui.busy = true;
@@ -2507,6 +2634,15 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "ban-open") return openBanDialog(id, el.dataset.name);
   if (action === "room-filter") { ui.roomFilter = id; return render(`[data-action="room-filter"][data-id="${id}"]`); }
+  if (action === "audit-clear") { ui.auditRows = null; ui.auditQuery = ""; ui.auditWho = ""; return render(); }
+  if (action === "audit-older") return auditSearch({ older: true }).then(() => render()).catch((err) => toast(err.message));
+  if (action === "room-role-remove") {
+    if (!await ask("Take their role in this room away?")) return;
+    return act(async () => { await call("DELETE", `/rooms/${id}/roles/${el.dataset.account}`); ui.room = null; await loadRoute(); }, { done: "Removed" });
+  }
+  if (action === "room-pick-photo") {
+    return act(async () => { await call("PATCH", "/rooms/" + id, { imageName: el.dataset.name }); ui.room = null; await loadRoute(); }, { done: "That's the room's picture now" });
+  }
   if (action === "room-restore" || action === "room-clear") {
     const sub = el.dataset.sub;
     const path = "/rooms/" + id + "/subrooms/" + sub + (action === "room-restore" ? "/restore" : "/clear");
@@ -2799,6 +2935,8 @@ document.addEventListener("input", (event) => {
   }
   if (el.dataset.gift === "search") return giftSearch(el.closest("fieldset"));
   if (el.dataset.input === "search") { ui.search = el.value; render('[data-input="search"]'); }
+  if (el.dataset.input === "audit-q") ui.auditQuery = el.value;      // kept for redraws; searched on submit
+  if (el.dataset.input === "audit-who") ui.auditWho = el.value;
   if (el.dataset.input === "player-search") { ui.playerSearch = el.value; render('[data-input="player-search"]'); }
   if (el.dataset.input === "room-search") { ui.roomSearch = el.value; render('[data-input="room-search"]'); }
   if (el.dataset.input === "store-search") { ui.storeSearch = el.value; render('[data-input="store-search"]'); }
@@ -2828,6 +2966,16 @@ document.addEventListener("change", (event) => {
     gameImage(el.files[0], { max: 1920 })
       .then((blob) => panelUpload("api/tips/image", blob))
       .then(({ name }) => { ui.tips.tips[i].image = name; ui.tipsDirty = true; render(); toast("Photo added. Save the tips to put it up."); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+    return;
+  }
+  if (el.dataset.actionFile === "room-picture" && el.files?.[0]) {
+    const file = el.files[0];
+    ui.busy = true;
+    gameImage(file, { max: 2048 })
+      .then((blob) => panelUpload("api/rooms/" + el.dataset.id + "/image", blob))
+      .then(async () => { ui.room = null; await loadRoute(); render(); toast("Room picture changed"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
     return;

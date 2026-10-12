@@ -148,3 +148,22 @@ test("a gift someone already owns (or has with the dev locker) is refused before
 	const food = await (await buy(giver, { StorefrontType: CONSUMABLE.sf, PurchasableItemId: CONSUMABLE.id, CurrencyType: 2, RequestedPrice: CONSUMABLE.price, Gift: { ToPlayerId: locker.id } })).json()
 	assert.equal(food.BalanceUpdates[0].UpdateResponse, 0)
 })
+
+test('purchases and gifts land in the audit log, searchable by item and by player', async () => {
+	const panel = await panelOwner()
+	const buyer = await player('76561190000000957')
+	const friend = await player('76561190000000958')
+	await buy(buyer, { StorefrontType: CONSUMABLE.sf, PurchasableItemId: CONSUMABLE.id, CurrencyType: 2, RequestedPrice: CONSUMABLE.price, Gift: { ToPlayerId: friend.id } })
+	const found = (await panel('GET', '/audit?q=' + encodeURIComponent('Film (Black'))).body
+	const entry = found.find((a) => a.kind === 'economy' && a.accountId === buyer.id)
+	assert.ok(entry, 'the purchase is in the log')
+	assert.match(entry.text, /bought Film \(Black & White\) for 20 tokens as a gift for @/)
+	assert.equal(entry.data.to, friend.id)
+	// the receiver's own entries include gifts bought for them
+	assert.ok((await panel('GET', `/audit?account=${friend.id}`)).body.some((a) => a.id === entry.id))
+	// a panel change says which panel login made it, and from where
+	await panel('PATCH', `/players/${buyer.id}`, { level: 7 })
+	const change = (await panel('GET', `/audit?kind=admin&account=${buyer.id}`)).body[0]
+	assert.match(change.text, /level 1 → 7/)
+	assert.deepEqual([change.data.panelLogin, change.data.panelIp], ['owner', '127.0.0.1'])
+})

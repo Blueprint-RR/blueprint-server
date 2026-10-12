@@ -72,7 +72,9 @@ accounts.put('/account/me/displayname', requireAccount, (req, res) => {
 	const displayName = field(req, 'displayName').trim().slice(0, 50)
 	if (!displayName) return res.status(400).end()
 	if (hasSlur(displayName)) return res.json({ success: false, error: "That name isn't allowed." })
+	const before = getAccount(req.accountId)
 	updateAccount(req.accountId, { displayName })
+	if (before && before.display_name !== displayName) audit('account', `changed their display name from "${before.display_name}" to "${displayName}"`, { actor: before.username, accountId: req.accountId })
 	res.json({ success: true })
 })
 

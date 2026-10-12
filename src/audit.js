@@ -1,4 +1,5 @@
 // The audit log: every game login, everyone turned away, and every change made from the admin panel.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { db, now } from './db.js'
 import { say } from './log.js'
 
@@ -6,13 +7,26 @@ const insert = db.prepare(
 	'INSERT INTO audit (at, kind, actor, steam_id, account_id, text, data) VALUES (?, ?, ?, ?, ?, ?, ?)'
 )
 
-/** @param {'login'|'denied'|'admin'|'account'} kind  (account = something a player did to their own account) */
+/**
+ * @param {'login'|'denied'|'admin'|'account'|'economy'|'moderation'|'room'} kind
+ *   account: something a player did to their own account; economy: purchases and gifts between players;
+ *   moderation: kicks, votes to kick and room bans; room: what players build and change in rooms.
+ */
+/** Set by the admin panel's API around each request, so a change made there records where it came from. */
+export const panelRequest = new AsyncLocalStorage()
+
 export function audit(kind, text, { actor = null, steamId = null, accountId = null, data = {} } = {}) {
-	insert.run(now(), kind, actor, steamId, accountId, text, JSON.stringify(data))
+	const panel = panelRequest.getStore()
+	const details = panel ? { ...data, panelLogin: panel.login ?? undefined, panelIp: panel.ip ?? undefined } : data
+	insert.run(now(), kind, actor, steamId, accountId, text, JSON.stringify(details))
 	say('audit', (kind + ': ' + (actor ?? steamId ?? '') + ' ' + text).trim())
 }
 
-export function readAudit({ kind, limit = 200, before } = {}) {
+/**
+ * The log, newest first. kind narrows to one kind; accountId to one player (as actor or subject); q to entries
+ * whose text, actor, Steam id or details mention it; before pages back past an id.
+ */
+export function readAudit({ kind, limit = 200, before, accountId, q } = {}) {
 	const where = []
 	const args = []
 	if (kind && kind !== 'all') {
@@ -22,6 +36,16 @@ export function readAudit({ kind, limit = 200, before } = {}) {
 	if (before) {
 		where.push('id < ?')
 		args.push(Number(before))
+	}
+	if (Number.isSafeInteger(Number(accountId)) && String(accountId ?? '').trim() !== '') {
+		where.push("(account_id = ? OR json_extract(data, '$.accountId') = ? OR json_extract(data, '$.to') = ?)")
+		args.push(Number(accountId), Number(accountId), Number(accountId))
+	}
+	const needle = String(q ?? '').trim().toLowerCase()
+	if (needle) {
+		const like = '%' + needle.replace(/[\\%_]/g, (c) => '\\' + c) + '%'
+		where.push("(lower(text) LIKE ? ESCAPE '\\' OR lower(COALESCE(actor, '')) LIKE ? ESCAPE '\\' OR COALESCE(steam_id, '') LIKE ? ESCAPE '\\' OR lower(data) LIKE ? ESCAPE '\\')")
+		args.push(like, like, like, like)
 	}
 	const rows = db
 		.prepare('SELECT * FROM audit ' + (where.length ? 'WHERE ' + where.join(' AND ') : '') + ' ORDER BY id DESC LIMIT ?')

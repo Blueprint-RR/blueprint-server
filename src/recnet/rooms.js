@@ -7,6 +7,7 @@
 //   - a room save answers { success, error: null, value: { room, subRoomDataSave } }
 import { Router } from 'express'
 import { say } from '../log.js'
+import { audit } from '../audit.js'
 import { accountData, getAccount } from '../accounts.js'
 import { GAME_ROLES } from '../jwt.js'
 import { presenceOf } from '../presence.js'
@@ -25,6 +26,12 @@ import { notifyPlayers } from './notify.js'
 import { sendMessage } from './social.js'
 
 export const rooms = Router()
+
+const who = (id) => getAccount(id)?.username ?? 'account ' + id
+const ROLE_LABEL = { 0: 'nothing', 10: 'host', 20: 'moderator', 30: 'co-owner', 255: 'creator' }
+/** Something a player did in or to a room, in the audit log. */
+const auditRoom = (accountId, room, text, data = {}) =>
+	audit('room', text, { actor: who(accountId), accountId, data: { roomId: room.RoomId, room: room.Name, ...data } })
 
 const page = (req, list, defaultTake = 100) => {
 	const skip = Math.max(0, Number(req.query.skip) || 0)
@@ -178,6 +185,9 @@ rooms.post('/rooms/:roomId/bans', requireAccount, (req, res) => {
 	const durationMinutes = raw === '' ? 0 : Number(raw)
 	if (!Number.isInteger(durationMinutes) || durationMinutes < 0) return envelope(res, null, 'You must provide a valid ban duration!')
 	const ban = banFromRoom(room.RoomId, playerId, req.accountId, { reason: field(req, 'reason'), durationMinutes, banMask: intOf(field(req, 'banMask')) || 0 })
+	audit('moderation', `banned @${who(playerId)} from ${room.Name} ${durationMinutes ? 'for ' + durationMinutes + ' minutes' : 'for good'}${ban.Reason ? ': ' + ban.Reason : ''}`, {
+		actor: who(req.accountId), accountId: playerId, data: { roomId: room.RoomId, by: req.accountId, durationMinutes, reason: ban.Reason ?? '' },
+	})
 	const instance = presenceOf(playerId)?.roomInstance
 	if (instance?.roomId === room.RoomId) {
 		sendToDorm(playerId)
@@ -211,6 +221,7 @@ rooms.delete('/rooms/:roomId/bans/:playerId', requireAccount, (req, res) => {
 	if (!mayModerateRoom(room, req.accountId)) return res.status(403).end()
 	const removed = unbanFromRoom(room.RoomId, Number(req.params.playerId), req.accountId)
 	if (!removed) return envelope(res, null, 'This player is not banned from this room!')
+	audit('moderation', `lifted the ban on @${who(Number(req.params.playerId))} in ${room.Name}`, { actor: who(req.accountId), accountId: Number(req.params.playerId), data: { roomId: room.RoomId } })
 	envelope(res, removed)
 })
 
@@ -239,6 +250,7 @@ rooms.post('/rooms/:roomId/subrooms/:subRoomId/data', requireAccount, (req, res)
 	// looks like the build was lost. It's in the save history (the restore screen, or the panel's Rooms page).
 	const live = result.room.SubRooms.find((s) => s.SubRoomId === Number(req.params.subRoomId))?.CurrentSave?.SubRoomDataSaveId === result.save.SubRoomDataSaveId
 	say('rooms', `account ${req.accountId} saved ${result.room.Name} (subroom ${req.params.subRoomId}) as save ${result.save.SubRoomDataSaveId}: ${live ? 'published, the room loads it now' : 'staged, not published yet (AutoPublish ' + JSON.stringify(body.AutoPublish ?? null) + ')'}`)
+	auditRoom(req.accountId, result.room, `saved ${result.room.Name} (save ${result.save.SubRoomDataSaveId}, ${live ? 'live' : 'staged, not live yet'})`, { subRoomId: Number(req.params.subRoomId), saveId: result.save.SubRoomDataSaveId, live })
 	res.json({ success: true, error: null, value: { room: result.room, subRoomDataSave: result.save } })
 })
 
@@ -246,6 +258,7 @@ rooms.post('/rooms/:roomId/subrooms/:subRoomId/publish_save', requireAccount, (r
 	if (!managed(req, res)) return
 	const room = publishSave(Number(req.params.roomId), Number(req.params.subRoomId), Number(field(req, 'subRoomDataSaveId')))
 	if (!room) return res.json({ success: false, error: 'That save does not exist.', value: null })
+	auditRoom(req.accountId, room, `made save ${field(req, 'subRoomDataSaveId')} of ${room.Name} live`, { subRoomId: Number(req.params.subRoomId), saveId: Number(field(req, 'subRoomDataSaveId')) })
 	res.json({ success: true, error: '', value: room })
 })
 
@@ -322,6 +335,7 @@ rooms.post('/rooms/:roomId/clone', requireAccount, (req, res) => {
 	if (countRoomsByCreator(req.accountId) >= MAX_ROOMS_PER_ACCOUNT) return envelope(res, null, `You can only have ${MAX_ROOMS_PER_ACCOUNT} rooms.`)
 	const room = cloneRoom(Number(req.params.roomId), name, req.accountId)
 	if (!room) return envelope(res, null, "You can't clone this room!")
+	auditRoom(req.accountId, room, `made the room ${room.Name} (a copy of room ${req.params.roomId})`)
 	envelope(res, room)
 })
 
@@ -338,6 +352,7 @@ function creatorEdit(path, read) {
 		const patch = read(req, room, res)
 		if (!patch) return
 		pushRoom(editRoom(room.RoomId, (r) => Object.assign(r, patch)), req.accountId)
+		auditRoom(req.accountId, room, `changed the ${path} of ${room.Name}` + (path === 'image' ? '' : `: ${JSON.stringify(Object.values(patch)[0])}`), { changes: patch })
 		result(res, { Success: true })
 	})
 }
@@ -369,6 +384,7 @@ function ownerEdit(path, read) {
 		const patch = read(req, res)
 		if (!patch) return
 		const updated = editRoom(room.RoomId, (r) => Object.assign(r, patch))
+		auditRoom(req.accountId, room, `changed the ${path} of ${room.Name}: ${Object.entries(patch).map(([k, v]) => `${k} ${JSON.stringify(room[k] ?? null)} → ${JSON.stringify(v)}`).join(', ')}`, { changes: patch })
 		pushRoom(updated, req.accountId)
 		envelope(res, updated)
 	})
@@ -452,6 +468,7 @@ rooms.delete('/rooms/:roomId', requireAccount, (req, res) => {
 	if (!room) return result(res, NO_ROOM)
 	if (room.CreatorAccountId !== req.accountId || room.IsDorm) return result(res, NOT_OWNER)
 	deleteRoom(room.RoomId)
+	auditRoom(req.accountId, room, `deleted their room ${room.Name}`)
 	result(res, { Success: true })
 })
 
@@ -474,6 +491,7 @@ rooms.put('/rooms/:roomId/roles/:accountId', requireAccount, (req, res) => {
 		if (raw === '') return envelope(res, null, 'You must provide a valid role!')
 		const answered = answerRoomRoleInvite(room.RoomId, req.accountId, role)
 		if (!answered) return envelope(res, null, 'You have no such invite to this room!')
+		auditRoom(req.accountId, room, role === ROLE.None ? `turned down a role in ${room.Name}` : `accepted becoming ${ROLE_LABEL[role] ?? 'role ' + role} of ${room.Name}`)
 		pushRoomToRoom(answered)
 		return envelope(res, answered)
 	}
@@ -481,11 +499,13 @@ rooms.put('/rooms/:roomId/roles/:accountId', requireAccount, (req, res) => {
 	if (role === ROLE.None) {
 		const removed = removeRoomRole(room.RoomId, target, req.accountId)
 		if (!removed) return envelope(res, null, 'You cannot remove that role!')
+		auditRoom(req.accountId, room, `took @${who(target)}'s role in ${room.Name} away`, { accountId: target })
 		pushRoomToRoom(removed, target)
 		return envelope(res, removed)
 	}
 	const updated = setRoomRole(room.RoomId, target, role, req.accountId)
 	if (!updated) return envelope(res, null, 'Co-ownership must be invited, not granted!')
+	auditRoom(req.accountId, room, `made @${who(target)} ${ROLE_LABEL[role] ?? 'role ' + role} of ${room.Name}`, { accountId: target, role })
 	pushRoomToRoom(updated, target)
 	envelope(res, updated)
 })
@@ -500,6 +520,7 @@ rooms.put('/rooms/:roomId/roles/:accountId/invite', requireAccount, (req, res) =
 	if (!getAccount(target)) return res.status(400).end()
 	inviteRoomRole(room.RoomId, target, role, req.accountId)
 	sendMessage(req.accountId, target, ROOM_CO_OWNER_INVITED, String(role), room.RoomId)
+	auditRoom(req.accountId, room, `invited @${who(target)} to be ${ROLE_LABEL[role] ?? 'role ' + role} of ${room.Name}`, { accountId: target, role })
 	res.json({ success: true })
 })
 
@@ -513,6 +534,7 @@ rooms.put('/rooms/:roomId/creator', requireAccount, (req, res) => {
 	if (!getAccount(to)) return envelope(res, null, 'That player does not exist!')
 	const updated = transferRoomOwnership(room.RoomId, req.accountId, to)
 	if (!updated) return envelope(res, null, 'A dorm cannot be given away!')
+	auditRoom(req.accountId, room, `gave the room ${room.Name} to @${who(to)}`, { accountId: to })
 	pushRoomToRoom(updated, req.accountId, to)
 	envelope(res, updated)
 })

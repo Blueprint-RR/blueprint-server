@@ -211,3 +211,34 @@ test('a co-owner restores an older save, reads a save as the restore screen does
 	assert.equal(restored.value.SubRooms[0].CurrentSave.DataBlob, 'one.room')
 	assert.equal((await call(helper, 'PUT', `/rooms/${made.RoomId}/description`, { description: 'run by a co-owner' })).Success, true)
 })
+
+test('the panel edits anything about a room, changes its picture, and hands it over', async () => {
+	const panel = await panelOwner()
+	const maker = await player('76561190000000985')
+	const heir = await player('76561190000000986')
+	const made = (await call(maker, 'POST', '/rooms/25/clone', { name: 'PanelEdits' })).value
+	const edited = await panel('PATCH', `/rooms/${made.RoomId}`, { description: 'set by staff', accessibility: 1, CloningAllowed: true, SupportsJuniors: false, warningMask: 2, customWarning: 'loud', maxPlayers: 8 })
+	assert.equal(edited.status, 200)
+	const room = await call(maker, 'GET', `/rooms/${made.RoomId}`)
+	assert.deepEqual([room.Description, room.Accessibility, room.CloningAllowed, room.WarningMask, room.CustomWarning, room.SubRooms[0].MaxPlayers], ['set by staff', 1, true, 2, 'loud', 8])
+	assert.equal((await panel('PATCH', '/rooms/2', { name: 'NotRecCenter' })).status, 400) // official rooms keep their names
+
+	const jpeg = (await import('node:fs')).readFileSync(new URL('../static/room-images/Park.jpg', import.meta.url))
+	const uploaded = await panel.upload(`/rooms/${made.RoomId}/image`, jpeg, 'image/jpeg')
+	assert.equal(uploaded.status, 200)
+	assert.equal((await call(maker, 'GET', `/rooms/${made.RoomId}`)).ImageName, uploaded.body.imageName)
+	const photos = (await panel('GET', `/rooms/${made.RoomId}/photos`)).body
+	assert.ok(photos.photos.some((p) => p.name === uploaded.body.imageName && p.takenHere))
+	assert.equal((await panel('PATCH', `/rooms/${made.RoomId}`, { imageName: 'RecCenter.jpg' })).status, 200)
+	assert.equal((await call(maker, 'GET', `/rooms/${made.RoomId}`)).ImageName, 'RecCenter.jpg')
+
+	assert.equal((await panel('POST', `/rooms/${made.RoomId}/roles`, { player: '@nobody_here', role: 30 })).status, 404)
+	assert.equal((await panel('POST', `/rooms/${made.RoomId}/creator`, { player: String(heir.id) })).status, 200)
+	const after = await call(maker, 'GET', `/rooms/${made.RoomId}`)
+	assert.equal(after.CreatorAccountId, heir.id)
+	assert.ok(after.Roles.some((r) => r.AccountId === maker.id && r.Role === 30), 'the old creator stays on as co-owner')
+	assert.equal((await panel('DELETE', `/rooms/${made.RoomId}/roles/${maker.id}`)).status, 200)
+	assert.ok(!(await call(maker, 'GET', `/rooms/${made.RoomId}`)).Roles.some((r) => r.AccountId === maker.id))
+	const log = JSON.stringify((await panel('GET', '/state')).body.audit)
+	assert.ok(log.includes('edited the room PanelEdits') && log.includes('handed the room PanelEdits'))
+})

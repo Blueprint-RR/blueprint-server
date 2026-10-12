@@ -6,6 +6,7 @@
 import { Router } from 'express'
 import { getAccount } from '../accounts.js'
 import { say } from '../log.js'
+import { audit } from '../audit.js'
 import { db, now } from '../db.js'
 import { GAME_ROLES } from '../jwt.js'
 import { getInstance, playersIn, presenceOf } from '../presence.js'
@@ -15,6 +16,9 @@ import { sendToDorm } from './match.js'
 import { notifyPlayers } from './notify.js'
 
 export const moderation = Router()
+
+const nameOf = (id) => getAccount(id)?.username ?? 'account ' + id
+const auditKick = (byId, text, data) => audit('moderation', text, { actor: byId === null ? null : nameOf(byId), accountId: data.playerId ?? null, data })
 
 const MODERATION_KICK = 22
 const MESSAGE_RECEIVED = 2
@@ -77,6 +81,7 @@ moderation.post('/api/PlayerReporting/v1/instantKick', requireAccount, (req, res
 	if (!canModerateRoom(room, req.accountId)) return res.status(403).json({ success: false, error: 'Forbidden' })
 	const kicked = playerIds.filter((id) => id !== req.accountId && !canModerateRoom(room, id) && isIn(id, gameSessionId))
 	for (const id of kicked) sendToDorm(id)
+	for (const id of kicked) auditKick(req.accountId, `kicked @${nameOf(id)} out of ${roomName(room)}`, { playerId: id, roomId: room.RoomId, gameSessionId })
 	if (kicked.length) {
 		notifyPlayers(kicked, MODERATION_KICK, kickFrame({
 			category: CATEGORY.Moderator, gameSessionId, isHostKick: true,
@@ -102,6 +107,7 @@ moderation.post('/api/PlayerReporting/v1/roomModKick', requireAccount, (req, res
 	if (canManageRoom(room, playerId)) return res.json({ success: false, error: 'You cannot kick an owner of this room!' })
 	if (!isIn(playerId, gameSessionId)) return res.json({ success: false, error: 'That player is not in this game session!' })
 	sendToDorm(playerId)
+	auditKick(req.accountId, `kicked @${nameOf(playerId)} out of ${roomName(room)}${reason ? ': ' + reason : ''}`, { playerId, roomId: room.RoomId, gameSessionId, reason })
 	notifyPlayers([playerId], MODERATION_KICK, kickFrame({
 		category: CATEGORY.Moderator, gameSessionId, isHostKick: runsRoom, reporterId: req.accountId,
 		message: reason ? `You have been kicked from ${roomName(room)}. Reason: ${reason}` : `You have been kicked from ${roomName(room)}.`,
@@ -172,6 +178,9 @@ moderation.post('/api/PlayerReporting/v3/voteToKick', requireAccount, (req, res)
 	const yes = yesVotes(gameSessionId, playerId, open?.id ?? ballotId)
 	if (carries(yes, gameSessionId, playerId, open?.id ?? ballotId)) {
 		say('votekick', `account ${playerId} was voted out of instance ${gameSessionId} (${yes} yes of ${electorate(gameSessionId, playerId, open?.id ?? ballotId)})`)
+		auditKick(null, `@${nameOf(playerId)} was voted out of ${roomName(roomOfSession(gameSessionId))} (${yes} of ${electorate(gameSessionId, playerId, open?.id ?? ballotId)} voted yes; called for "${calledFor}")`, {
+			playerId, gameSessionId, yes, voters: db.prepare('SELECT DISTINCT voter_id FROM room_votes WHERE game_session_id = ? AND player_id = ? AND id >= ? AND response = 1').all(gameSessionId, playerId, open?.id ?? ballotId).map((r) => r.voter_id),
+		})
 		sendToDorm(playerId)
 		notifyPlayers([playerId], MODERATION_KICK, kickFrame({
 			category: CATEGORY.VoteKick, gameSessionId, isHostKick: false, reporterId: req.accountId, voteKickReason: calledFor,
@@ -180,6 +189,7 @@ moderation.post('/api/PlayerReporting/v3/voteToKick', requireAccount, (req, res)
 		return res.json({ success: true, error: '' })
 	}
 	if (!calling) return res.json({ success: true, error: '' })
+	auditKick(req.accountId, `called a vote to kick @${nameOf(playerId)}${reason ? ': ' + reason : ''}`, { playerId, gameSessionId, reason })
 
 	// Everyone in the session is asked, the accused included; the caller has already voted. The
 	// message's FromPlayerId is the player being voted on, and Data is the reason as plain text.

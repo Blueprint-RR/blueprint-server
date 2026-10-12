@@ -7,6 +7,7 @@
 // Everything bought arrives as a gift box in the receiver's inbox.
 import { Router } from 'express'
 import { say } from '../log.js'
+import { audit } from '../audit.js'
 import { accountData, getAccount } from '../accounts.js'
 import { db } from '../db.js'
 import { storefront, storefrontTypes, storefrontVersion } from '../storefronts.js'
@@ -21,6 +22,17 @@ import {
 } from './wallet.js'
 
 export const store = Router()
+
+const nameOf = (id) => getAccount(id)?.username ?? 'account ' + id
+const CURRENCY_NAMES = { 2: 'tokens', 0: 'tickets', 3: 'gold', 4: 'silver', 5: 'season tokens' }
+const priced = (amount, currencyType) => `${amount} ${CURRENCY_NAMES[currencyType] ?? 'of currency ' + currencyType}`
+const dropName = (d) => d.FriendlyName || d.AvatarItemDesc || d.EquipmentModificationGuid || d.ConsumableItemDesc || 'an item'
+/** One purchase in the audit log: what, for how much, and who it went to. */
+function auditPurchase(buyerId, receiverId, what, price, currencyType, details = {}) {
+	audit('economy', `bought ${what} for ${priced(price, currencyType)}` + (receiverId !== buyerId ? ` as a gift for @${nameOf(receiverId)}` : ''), {
+		actor: nameOf(buyerId), accountId: buyerId, data: { to: receiverId, price, currencyType, ...details },
+	})
+}
 
 const COACH = 1
 const ROLL_STOREFRONT = 3
@@ -210,6 +222,9 @@ store.post('/api/storefronts/v2/buyItem', requireAccount, (req, res) => {
 	const granted = grantGiftDrop(receiverId, item.GiftDrop, message, { fromPlayerId: senderOf(gift, req.accountId), giftContext: contextOf(gift) })
 	if (receiverId !== req.accountId) pushGift(receiverId, granted.id, granted.content)
 	if (checked.charge > 0) pushPurchase(req.accountId, -checked.charge, b.CurrencyType)
+	auditPurchase(req.accountId, receiverId, dropName(granted.drop), checked.charge, b.CurrencyType, {
+		storefront: b.StorefrontType, item: b.PurchasableItemId, balanceAfter: balanceOf(req.accountId, b.CurrencyType),
+	})
 	res.json({
 		BalanceUpdates: [{ UpdateResponse: RESULT.OK, Data: [{ Id: granted.id, ...stripPackage(granted.content) }] }],
 		Balance: -checked.charge, CurrencyType: b.CurrencyType, BalanceType: ALL_PLATFORMS,
@@ -341,6 +356,10 @@ store.post('/api/items/bulkpurchase', requireAccount, (req, res) => {
 		}
 	})
 	if (total > 0) pushPurchase(req.accountId, -total, b.CurrencyType)
+	for (const line of affordable) {
+		const what = line.kind === 'custom' ? `custom item "${line.custom.Name}" (made by @${nameOf(line.custom.CreatorAccountId)})` : dropName(line.item.GiftDrop) + (line.count > 1 ? ' x' + line.count : '')
+		auditPurchase(req.accountId, receiverOf(line.gift, req.accountId), what, line.price * line.count, b.CurrencyType, { storefront: b.StorefrontType, bag: true })
+	}
 	res.json({ Success: true, Error: null, error_id: null, Value: { Balance: balanceOf(req.accountId, b.CurrencyType), CurrencyType: b.CurrencyType, Platform: ALL_PLATFORMS, BalanceUpdates: updates } })
 })
 
@@ -396,6 +415,7 @@ function buyInvention(req, res, inventionId, requestedPrice) {
 		return res.status(400).json({ error: 'Insufficient balance' })
 	}
 	grantInvention(req.accountId, inventionId)
+	auditPurchase(req.accountId, req.accountId, `the invention "${invention.Name}" (made by @${nameOf(invention.CreatorPlayerId)})`, invention.Price, CURRENCY.RecCenterTokens, { inventionId })
 	if (invention.Price > 0) {
 		credit(invention.CreatorPlayerId, invention.Price)
 		pushPurchase(req.accountId, -invention.Price)

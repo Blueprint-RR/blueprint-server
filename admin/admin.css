@@ -853,3 +853,28 @@ button.brand { background: none; border: 0; margin: 0; color: inherit; font: inh
 /* a profile (or room) picture in the square, the initials underneath in case it doesn't load */
 .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .avatar.has-picture { color: transparent; }
+
+/* the room page: its switches, its picture and the photos to pick one from */
+.room-switches { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.room-switches .check { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.room-picture { margin: 4px 0 8px; }
+.room-picture img { display: block; width: 100%; max-width: 360px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); }
+.room-photos { margin-top: 12px; }
+.room-photos summary { cursor: pointer; font-weight: 600; }
+.photo-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 10px; max-height: 360px; overflow-y: auto; }
+.photo-pick-item { padding: 0; border: 2px solid transparent; border-radius: 10px; background: none; cursor: pointer; overflow: hidden; }
+.photo-pick-item img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.photo-pick-item:hover, .photo-pick-item:focus-visible { border-color: var(--line); }
+.photo-pick-item.is-on { border-color: var(--cyan); }
+
+/* the audit log: search, kinds, and an entry's details */
+.audit-search { margin-bottom: 14px; }
+.dot.economy { background: var(--azure, #3aa0ff); }
+.dot.room { background: var(--cyan); }
+.log li.has-details details { flex: 1; min-width: 0; }
+.log li.has-details summary { display: flex; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; }
+.log li.has-details summary::-webkit-details-marker { display: none; }
+.audit-details { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 18px; margin: 8px 0 4px 18px; font-size: 13px; }
+.audit-details div { display: flex; gap: 6px; min-width: 0; }
+.audit-details dt { color: var(--muted, #8a9bb8); flex: none; }
+.audit-details dd { margin: 0; overflow-wrap: anywhere; }

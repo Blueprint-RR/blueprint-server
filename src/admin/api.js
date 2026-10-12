@@ -11,7 +11,7 @@
 // (PANEL_ROLES below has the exact list.)
 import { createHash, randomBytes } from 'node:crypto'
 import { Router } from 'express'
-import { audit, readAudit, turnedAway } from '../audit.js'
+import { audit, panelRequest, readAudit, turnedAway } from '../audit.js'
 import {
 	COACH_ID, accountData, accountsForSteam, clearPassword, createAccount, deleteAccount, getAccount, getAccountByUsername, getWhitelistEntry, linkSteam, steamIdsOf, unlinkSteam,
 	hasPassword, listAccounts, mergeAccountData, setAccountData, setPassword, updateAccount,
@@ -142,7 +142,8 @@ const fail = (res, status, error) => res.status(status).json({ error })
 adminApi.use((req, res, next) => {
 	if (req.method !== 'GET' && req.headers['x-blueprint-panel'] !== '1') return fail(res, 400, 'Missing panel header.')
 	res.setHeader('Cache-Control', 'no-store')
-	next()
+	// every audit entry made while answering this request says which panel login, from which address
+	panelRequest.run({ ip: String(req.socket?.remoteAddress ?? '').replace(/^::ffff:/, ''), login: currentLogin(req)?.username ?? null }, next)
 })
 
 // ---- first run: nobody can sign in until the owner's login exists ----
@@ -313,6 +314,11 @@ function state(login) {
 
 adminApi.get('/state', (req, res) => res.json(state(req.login)))
 
+// The audit log, searched: ?kind=, ?q= (any text, name, Steam id or detail), ?account= (one player), ?before= (older than an id).
+adminApi.get('/audit', need('audit'), (req, res) => {
+	res.json(readAudit({ kind: req.query.kind, q: req.query.q, accountId: req.query.account, before: req.query.before, limit: req.query.limit ?? 200 }))
+})
+
 // ---- whitelist ----
 
 adminApi.post('/whitelist', need('whitelist'), (req, res) => {
@@ -479,12 +485,14 @@ adminApi.patch('/players/:id', need('playerAdmin'), (req, res) => {
 	const builtIn = account.id === COACH_ID
 	const fields = {}
 	const changed = []
+	const detail = [] // the same changes with their old and new values, for the audit log
 
 	if (typeof body.displayName === 'string' && body.displayName.trim() !== account.display_name) {
 		const displayName = body.displayName.trim()
 		if (!displayName || displayName.length > 50) return fail(res, 400, 'A display name is 1 to 50 characters.')
 		fields.displayName = displayName
 		changed.push('display name')
+		detail.push(`display name "${account.display_name}" → "${displayName}"`)
 	}
 	if (typeof body.username === 'string' && body.username.trim() !== account.username) {
 		const username = body.username.trim()
@@ -494,6 +502,7 @@ adminApi.patch('/players/:id', need('playerAdmin'), (req, res) => {
 		if (taken && taken.id !== account.id) return fail(res, 409, 'Another player already has that username.')
 		fields.username = username
 		changed.push('username')
+		detail.push(`username @${account.username} → @${username}`)
 	}
 	if (typeof body.bio === 'string' && body.bio !== account.bio) {
 		if (body.bio.length > 1000) return fail(res, 400, 'A bio is at most 1000 characters.')
@@ -504,6 +513,7 @@ adminApi.patch('/players/:id', need('playerAdmin'), (req, res) => {
 		if (!body.profileImage.trim()) return fail(res, 400, 'The profile image needs a name.')
 		fields.profileImage = body.profileImage.trim()
 		changed.push('profile image')
+		detail.push(`profile image ${account.profile_image} → ${fields.profileImage}`)
 	}
 	for (const [key, label, max, min] of [['level', 'level', 9999, -MAX_INT], ['xp', 'XP', MAX_INT, 0]]) {
 		if (body[key] === undefined || panelNumber(body[key]) === account[key]) continue
@@ -511,18 +521,21 @@ adminApi.patch('/players/:id', need('playerAdmin'), (req, res) => {
 		if (!Number.isInteger(value) || value < min || value > max) return fail(res, 400, 'The ' + label + ' has to be from ' + min.toLocaleString('en-US') + ' to ' + max.toLocaleString('en-US') + '.')
 		fields[key] = value
 		changed.push(label)
+		detail.push(`${label} ${account[key]} → ${value}`)
 	}
 	let tokens
 	if (body.tokens !== undefined && panelNumber(body.tokens) !== balanceOf(account.id)) {
 		tokens = panelNumber(body.tokens)
 		if (!Number.isInteger(tokens) || tokens < 0 || tokens > MAX_INT) return fail(res, 400, 'Tokens have to be from 0 to 2,147,483,647.')
 		changed.push('tokens (' + tokens + ')')
+		detail.push(`tokens ${balanceOf(account.id)} → ${tokens}`)
 	}
 	if (typeof body.role === 'string' && body.role !== account.role) {
 		if (builtIn) return fail(res, 400, "The built-in account's role can't change.")
 		if (!(body.role in GAME_ROLES)) return fail(res, 400, 'Unknown role.')
 		fields.role = body.role
 		changed.push('role (' + body.role + ')')
+		detail.push(`role ${account.role} → ${body.role}`)
 	}
 	if (typeof body.banned === 'boolean' && body.banned !== !!account.banned) {
 		if (builtIn) return fail(res, 400, "The built-in account can't be banned.")
@@ -609,7 +622,10 @@ adminApi.patch('/players/:id', need('playerAdmin'), (req, res) => {
 		db.prepare('DELETE FROM refresh_tokens WHERE account_id = ?').run(account.id)
 		clearPresence(account.id)
 	}
-	audit('admin', 'edited ' + account.username + ': ' + changed.join(', '), { actor: req.login.username, accountId: account.id, data: { changed } })
+	// the audit entry names old and new values where there are simple ones, and the rest by name
+	const said = new Set(detail.map((d) => d.split(' ')[0]))
+	const summary = [...detail, ...changed.filter((c) => !said.has(c.split(' ')[0]))]
+	audit('admin', 'edited ' + account.username + ': ' + summary.join(', '), { actor: req.login.username, accountId: account.id, data: { changed: summary } })
 	res.json({ ok: true, changed })
 })
 

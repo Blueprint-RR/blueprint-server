@@ -6,6 +6,8 @@
 // coins would spend in every other room. Room balances are keyed by the currency's own id instead.
 import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
+import { audit } from '../audit.js'
+import { getAccount } from '../accounts.js'
 import { db, now } from '../db.js'
 import { canManageRoom, getRoomById } from '../rooms.js'
 import { allInstances } from '../presence.js'
@@ -242,6 +244,9 @@ roomEcon.post('/api/roomCurrencies/v2/purchase', requireAccount, (req, res) => {
 	const charged = offer.Price > 0 && !owner
 	if (charged && !spend(req.accountId, offer.Price)) return refuse('Not enough tokens')
 	const { Balance } = awardRoomCurrency(offer.CurrencyId, req.accountId, offer.CurrencyAmount)
+	audit('economy', `bought ${offer.CurrencyAmount} ${row.name} in ${room.Name} for ${charged ? offer.Price + ' tokens' : 'nothing (they run the room)'}`, {
+		actor: getAccount(req.accountId)?.username ?? null, accountId: req.accountId, data: { roomId: room.RoomId, currencyId: offer.CurrencyId, price: charged ? offer.Price : 0 },
+	})
 	if (charged) {
 		credit(room.CreatorAccountId, offer.Price)
 		pushPurchase(req.accountId, -offer.Price)
@@ -437,6 +442,9 @@ roomEcon.get('/api/storefronts/v1/buyRoomKey', requireAccount, (req, res) => {
 		credit(room.CreatorAccountId, key.Price)
 		pushPurchase(req.accountId, -key.Price)
 	}
+	audit('economy', `bought the room key "${key.Name}" in ${room.Name} for ${room.CreatorAccountId === req.accountId ? 'nothing (their room)' : key.Price + ' tokens'}`, {
+		actor: getAccount(req.accountId)?.username ?? null, accountId: req.accountId, data: { roomId: room.RoomId, roomKeyId: key.RoomKeyId },
+	})
 	answer(RESULT.OK)
 })
 
