@@ -8,12 +8,14 @@ import { Router } from 'express'
 import { audit } from '../audit.js'
 import {
 	accountAllowed, accountData, accountsForSteam, banMessage, checkAccess, getAccount, getAccountByUsername, hasBannedAccount, hasPassword, isLinked,
-	mergeAccountData, newAccountForSteam, steamIdsOf,
+	USERNAME, mergeAccountData, newAccountForSteam, steamIdsOf, usernameTaken,
 	passwordMatches, setPassword, touchLogin,
 } from '../accounts.js'
 import { db, getSetting } from '../db.js'
 import { GAME_ROLES, TOKEN_SCOPE, TOKEN_TTL_SECONDS, issueAccessToken } from '../jwt.js'
 import { verifySteamTicket } from '../steam.js'
+import { say } from '../log.js'
+import { hasSlur } from '../slurs.js'
 import { clientIp, ipBan, recordIp } from '../ipbans.js'
 import { baseUrl, field, optionalAccount, requireAccount } from './common.js'
 
@@ -231,7 +233,11 @@ auth.post('/connect/token', (req, res) => {
 			deny(steamId, 'banned')
 			return refused(res, banMessage(accountsForSteam(steamId).find((a) => a.banned)))
 		}
-		account = newAccountForSteam(steamId)
+		// the username typed on the create-account screen, under whichever name the game sends it
+		const wanted = ['username', 'Username', 'userName', 'displayName', 'display_name', 'DisplayName'].map((n) => field(req, n).trim().replace(/^@/, '')).find(Boolean) ?? ''
+		const usable = wanted && USERNAME.test(wanted) && !hasSlur(wanted) && !usernameTaken(wanted)
+		if (wanted && !usable) say('account', `create_account asked for the username "${wanted}", which ${!USERNAME.test(wanted) ? "isn't a valid name" : hasSlur(wanted) ? "isn't allowed" : 'is taken'}; a made-up one was used`)
+		account = newAccountForSteam(steamId, { chosen: usable ? wanted : '' })
 		isNew = true
 		placeInOrientation(account.id) // where the game's new-player flow (username, password) runs
 		// The password typed on the game's create-account screen, for the account just made.

@@ -135,17 +135,28 @@ function freeUsername(wanted) {
 	return base + Date.now()
 }
 
-/** A new account linked to a Steam account. A Steam account can make as many as it likes; the first one
- * takes the whitelist name if an admin gave one, the rest get a Rec Room style name like SwiftKoala4821. */
-export function newAccountForSteam(steamId) {
+/** A username a player may pick: Rec Room's letters, digits, dot, dash and underscore. */
+export const USERNAME = /^[A-Za-z0-9._-]{3,25}$/
+export const usernameTaken = (name, exceptId = null) => {
+	const row = db.prepare('SELECT id FROM accounts WHERE lower(username) = lower(?)').get(name)
+	return !!row && row.id !== exceptId
+}
+
+/**
+ * A new account linked to a Steam account. A Steam account can make as many as it likes. Its username is the
+ * one the player picked on the create-account screen when that one is free (chosen); otherwise the first account
+ * takes the whitelist name if an admin gave one, and the rest get a Rec Room style name like SwiftKoala4821.
+ */
+export function newAccountForSteam(steamId, { chosen = '' } = {}) {
 	return transaction(() => {
 		const entry = getWhitelistEntry(steamId)
 		const first = accountsForSteam(steamId).length === 0
 		const id = nextAccountId()
 		const owner = getSetting('ownerSteamId')
 		const isOwner = owner ? owner === steamId : id === OWNER_ID
-		const named = first && entry?.name?.trim()
-		const username = named ? freeUsername(entry.name) : juniorName((name) => !!db.prepare('SELECT 1 FROM accounts WHERE username = ?').get(name))
+		const picked = chosen && USERNAME.test(chosen) && !usernameTaken(chosen) ? chosen : ''
+		const named = !picked && first && entry?.name?.trim()
+		const username = picked || (named ? freeUsername(entry.name) : juniorName((name) => !!db.prepare('SELECT 1 FROM accounts WHERE username = ?').get(name)))
 		db.prepare('INSERT INTO accounts (id, username, display_name, role, created_at) VALUES (?, ?, ?, ?, ?)')
 			.run(id, username, named ? entry.name.trim() : username, isOwner ? 'Developer' : 'Player', now())
 		linkSteam(id, steamId)

@@ -1,8 +1,9 @@
 // The Accounts service: reading profiles and editing your own. Routes and shapes follow RecFlare's
 // accounts worker.
 import { Router } from 'express'
+import { audit } from '../audit.js'
 import {
-	getAccount, mergeAccountData, onAccountChanged, placeholderAccount, searchAccounts, toAccountDto, toSelfAccountDto, updateAccount,
+	USERNAME, getAccount, mergeAccountData, usernameTaken, onAccountChanged, placeholderAccount, searchAccounts, toAccountDto, toSelfAccountDto, updateAccount,
 } from '../accounts.js'
 import { staticJson } from '../config.js'
 import { db } from '../db.js'
@@ -75,14 +76,16 @@ accounts.put('/account/me/displayname', requireAccount, (req, res) => {
 	res.json({ success: true })
 })
 
+// A new @username is the display name too, as in today's Rec Room: nobody has to change both.
 accounts.put('/account/me/username', requireAccount, (req, res) => {
-	const username = field(req, 'username').trim()
+	const username = field(req, 'username').trim().replace(/^@/, '')
 	const fail = (error) => res.json({ success: false, error, value: null })
-	if (!/^[A-Za-z0-9._-]{3,25}$/.test(username)) return fail('Usernames are 3 to 25 letters, numbers, dots, dashes or underscores.')
+	if (!USERNAME.test(username)) return fail('Usernames are 3 to 25 letters, numbers, dots, dashes or underscores.')
 	if (hasSlur(username)) return fail("That username isn't allowed.")
-	const taken = db.prepare('SELECT id FROM accounts WHERE username = ?').get(username)
-	if (taken && taken.id !== req.accountId) return fail('That username is taken.')
-	const account = updateAccount(req.accountId, { username })
+	if (usernameTaken(username, req.accountId)) return fail('That username is taken.')
+	const before = getAccount(req.accountId)
+	const account = updateAccount(req.accountId, { username, displayName: username })
+	if (before && before.username !== username) audit('account', `changed their username from @${before.username} to @${username}`, { actor: username, accountId: req.accountId })
 	res.json({ success: true, error: '', value: toSelfAccountDto(account) })
 })
 

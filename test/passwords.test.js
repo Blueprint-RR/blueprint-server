@@ -38,3 +38,24 @@ test('five wrong passwords lock password logins for that account for a while', a
 	for (let i = 0; i < 5; i++) assert.match((await login('guess ' + i)).error_description, /don't match/)
 	assert.match((await login('good password 1')).error_description, /Too many wrong passwords/)
 })
+
+test('a new player keeps the username they typed when making their account; a taken one gets a made-up name', async () => {
+	const made = await token({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000894', username: 'Starlight_7', password: 'my password 1' })
+	assert.ok(made.access_token)
+	const id = Number(JSON.parse(Buffer.from(made.access_token.split('.')[1], 'base64url')).sub)
+	const me = await (await fetch(GAME + '/svc/accounts/account/me', { headers: { authorization: 'Bearer ' + made.access_token } })).json()
+	assert.deepEqual([me.accountId, me.username, me.displayName], [id, 'Starlight_7', 'Starlight_7'])
+	const again = await token({ grant_type: 'create_account', platform: '0', platform_id: '76561190000000895', username: 'starlight_7' })
+	const other = await (await fetch(GAME + '/svc/accounts/account/me', { headers: { authorization: 'Bearer ' + again.access_token } })).json()
+	assert.notEqual(other.username.toLowerCase(), 'starlight_7')
+})
+
+test('changing your @username in game changes your display name with it', async () => {
+	const p = await player('76561190000000896')
+	const put = (username) => p.call('PUT', '/svc/accounts/account/me/username', new URLSearchParams({ username }).toString(), 'application/x-www-form-urlencoded').then((r) => r.json())
+	assert.equal((await put('NewName_1')).success, true)
+	const me = await (await p.call('GET', '/svc/accounts/account/me')).json()
+	assert.deepEqual([me.username, me.displayName], ['NewName_1', 'NewName_1'])
+	assert.ok(p.notes.some((n) => n.Id === 'SelfAccountUpdate' && n.Msg.displayName === 'NewName_1'))
+	assert.equal((await put('x')).success, false)
+})
