@@ -18,6 +18,10 @@ import {
 } from '../accounts.js'
 import { DATA_DIR, GAME_VERSION, ROOT, config, savePhoton } from '../config.js'
 import { LAUNCHER_FILE, installPath, launcherManifest, publishFile, setLauncherInfo, unpublishFile } from '../launcher.js'
+import { GIFTBOX_SHAPES, GIFTBOX_TEMPLATE_DIR, createGiftBox, deleteGiftBox, deleteGiftBoxWrap, getGiftBox, listGiftBoxes, saveGiftBoxWrap, sendGiftBoxWrap, updateGiftBox } from '../giftboxes.js'
+import { LOOK_COLOURS, LOOK_SLOTS, LOOK_TEMPLATE_DIR, createLook, deleteLook, deleteLookTexture, getLook, listLooks, saveLookTexture, searchLookBases, sendLookTexture, updateLook } from '../looks.js'
+import { addSkinAttachment, deleteSkinAttachment, saveSkinAttachmentTexture, sendSkinAttachmentFile, setSkinObjects, skinObjectNames, updateSkinAttachments } from '../skins.js'
+import { SKIN_MODEL_DIR, SKIN_SLOTS, skinTemplateKey, builtInSkins, createSkin, deleteSkin, deleteSkinModel, deleteSkinTexture, getSkin, listSkins, saveSkinModel, saveSkinTexture, sendSkinModel, sendSkinTexture, skinParts, updateSkin } from '../skins.js'
 import { allSettings, db, getBlob, now, setBlob, setSetting } from '../db.js'
 import { GAME_ROLES } from '../jwt.js'
 import { clearUnanswered, recentRequests, unansweredRequests, uptimeSeconds } from '../log.js'
@@ -40,7 +44,7 @@ import { grantGiftDrop, receiverOwns } from '../recnet/store.js'
 import { catalog, searchCatalog } from '../recnet/catalog.js'
 import * as tcm from '../testcases.js'
 import { STOREFRONT_NAMES, isEdited, resetStorefront, saveStorefront, storefront, storefrontTypes } from '../storefronts.js'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseSteamId } from '../steam.js'
 import { boardSettings, dropBoardMedia, importYouTube, saveBoard, storeBoardMedia } from '../board.js'
@@ -69,7 +73,8 @@ export const adminApi = Router()
 //   server       the server page, announcements   maintenance  scheduled maintenance
 //   stress       stress tests                     settings     Photon apps, Steam checks
 //   logins       panel logins                     launcher     what the launcher installs on players' PCs
-const ALL = ['whitelist', 'players', 'playerAdmin', 'gifts', 'rooms', 'audit', 'cases', 'bluenet', 'content', 'testcases', 'store', 'server', 'maintenance', 'stress', 'settings', 'logins', 'launcher']
+//   skins        custom equipment skins and custom clothing looks
+const ALL = ['whitelist', 'players', 'playerAdmin', 'gifts', 'rooms', 'audit', 'cases', 'bluenet', 'content', 'testcases', 'store', 'server', 'maintenance', 'stress', 'settings', 'logins', 'launcher', 'skins']
 export const PANEL_ROLES = {
 	Owner: ALL,
 	// Everything an owner does, except making anyone an owner (or touching an owner's login).
@@ -286,6 +291,7 @@ function state(login) {
 	out.whitelist = can('whitelist') ? whitelistRows() : []
 	out.turnedAway = can('whitelist') ? turnedAway() : []
 	out.players = playerRows()
+	out.giftBoxes = listGiftBoxes().filter((b) => b.enabled).map((b) => ({ context: b.context, name: b.name })) // for the gift forms' "Gift box" choice
 	out.openCases = can('cases') ? openCaseCount() : 0
 	out.ipBans = can('playerAdmin') ? allIpBans() : []
 	out.audit = can('audit') ? readAudit({ limit: 300 }) : []
@@ -1178,6 +1184,241 @@ const storeType = (req, res) => {
 	return { type, sf: structuredClone(sf) }
 }
 const validPrice = (v) => Number.isSafeInteger(v) && v >= 0 && v <= MAX_INT
+
+// ---- custom equipment skins (src/skins.js) ----
+
+const TEMPLATE_DIR = join(DATA_DIR, 'skin-templates') // the built-in skins' own textures, exported by tools/kb/export_skin_templates.py
+const templatesOf = (prefabName, guid, name) => {
+	const key = skinTemplateKey(prefabName, guid)
+	return { guid, name, key, templates: key ? Object.keys(SKIN_SLOTS).filter((slot) => existsSync(join(TEMPLATE_DIR, key, slot + '.png'))) : [] }
+}
+const skinsView = () => ({
+	// each with its tool's parts: what a model can be uploaded for, and the game's own model of each
+	// (and the tool's own attachment sets, which the skin can switch on or off)
+	skins: listSkins().map((s) => ({ ...s, parts: skinParts(s.prefabName, s.baseGuid), objectNames: skinObjectNames(s.prefabName) })),
+	slots: SKIN_SLOTS,
+	// the game's own skins by tool: what a new skin can be modelled on, and whether its textures were exported to paint over
+	// (each tool's first entry, guid '', is the default item: the tool with no skin on)
+	tools: Object.values(builtInSkins().reduce((tools, e) => {
+		const tool = (tools[e.PrefabName] ??= { prefabName: e.PrefabName, skins: [templatesOf(e.PrefabName, '', 'The default item (no skin)')] })
+		tool.skins.push(templatesOf(e.PrefabName, e.ModificationGuid, e.FriendlyName))
+		return tools
+	}, {})).sort((a, b) => a.prefabName.localeCompare(b.prefabName)),
+})
+
+adminApi.get('/skins', need('skins'), (_req, res) => res.json(skinsView()))
+
+adminApi.post('/skins', need('skins'), (req, res) => {
+	const made = createSkin({ name: req.body?.name, baseGuid: req.body?.baseGuid ?? '', prefabName: req.body?.prefabName, createdBy: req.login.username })
+	if (made.error) return fail(res, 400, made.error)
+	audit('admin', 'made the equipment skin "' + made.skin.name + '" for ' + made.skin.prefabName, { actor: req.login.username })
+	res.json({ ...skinsView(), made: made.skin.guid })
+})
+
+adminApi.patch('/skins/:guid', need('skins'), (req, res) => {
+	const body = req.body ?? {}
+	const changed = updateSkin(req.params.guid, { name: body.name, baseGuid: body.baseGuid, rarity: body.rarity, enabled: body.enabled })
+	if (changed.error) return fail(res, changed.error === 'No such skin.' ? 404 : 400, changed.error)
+	audit('admin', 'changed the equipment skin "' + changed.skin.name + '"', { actor: req.login.username })
+	res.json(skinsView())
+})
+
+adminApi.delete('/skins/:guid', need('skins'), (req, res) => {
+	const skin = getSkin(req.params.guid)
+	if (!skin || !deleteSkin(req.params.guid)) return fail(res, 404, 'No such skin.')
+	audit('admin', 'deleted the equipment skin "' + skin.name + '"', { actor: req.login.username })
+	res.json(skinsView())
+})
+
+// One texture: raw PNG or JPEG bytes.
+adminApi.post('/skins/:guid/textures/:slot', need('skins'), (req, res) => {
+	const error = saveSkinTexture(req.params.guid, req.params.slot, req.body)
+	if (error) return fail(res, error === 'No such skin.' ? 404 : 400, error)
+	audit('admin', 'set the ' + req.params.slot + ' texture of the equipment skin "' + getSkin(req.params.guid).name + '"', { actor: req.login.username })
+	res.json(skinsView())
+})
+
+adminApi.delete('/skins/:guid/textures/:slot', need('skins'), (req, res) => {
+	if (!deleteSkinTexture(req.params.guid, req.params.slot)) return fail(res, 404, 'That skin has no such texture.')
+	res.json(skinsView())
+})
+
+adminApi.get('/skins/:guid/textures/:slot', need('skins'), (req, res) => sendSkinTexture(res, req.params.guid, req.params.slot))
+
+// One model of a skin: a Wavefront OBJ for one part of its tool (?lods=1: for that part's other detail levels too).
+adminApi.post('/skins/:guid/models/:part', need('skins'), (req, res) => {
+	const error = saveSkinModel(req.params.guid, req.params.part, req.body, { allLods: req.query.lods === '1' })
+	if (error) return fail(res, error === 'No such skin.' ? 404 : 400, error)
+	audit('admin', 'set the model of ' + req.params.part + ' on the equipment skin "' + getSkin(req.params.guid).name + '"', { actor: req.login.username })
+	res.json(skinsView())
+})
+
+adminApi.delete('/skins/:guid/models/:part', need('skins'), (req, res) => {
+	if (!deleteSkinModel(req.params.guid, req.params.part)) return fail(res, 404, 'That skin has no model for that part.')
+	res.json(skinsView())
+})
+
+adminApi.get('/skins/:guid/models/:part', need('skins'), (req, res) => sendSkinModel(res, req.params.guid, req.params.part))
+
+// ---- a skin's scene: its own extra models, and the tool's own attachment sets ----
+
+// A new attachment: a Wavefront OBJ (?name= what to call it).
+adminApi.post('/skins/:guid/attachments', need('skins'), (req, res) => {
+	const made = addSkinAttachment(req.params.guid, req.body, req.query.name)
+	if (made.error) return fail(res, made.error === 'No such skin.' ? 404 : 400, made.error)
+	audit('admin', 'added an attachment to the equipment skin "' + getSkin(req.params.guid).name + '"', { actor: req.login.username })
+	res.json({ ...skinsView(), made: made.id })
+})
+
+// The whole scene saved at once: { attachments: [{ id, name, position, rotation, scale, look, color, visible }], objects: { name: 'on'|'off'|'' } }
+adminApi.patch('/skins/:guid/scene', need('skins'), (req, res) => {
+	const body = req.body ?? {}
+	const error = (body.attachments !== undefined ? updateSkinAttachments(req.params.guid, body.attachments) : null) ?? (body.objects !== undefined ? setSkinObjects(req.params.guid, body.objects) : null)
+	if (error) return fail(res, error === 'No such skin.' ? 404 : 400, error)
+	if (!getSkin(req.params.guid)) return fail(res, 404, 'No such skin.')
+	res.json(skinsView())
+})
+
+adminApi.delete('/skins/:guid/attachments/:id', need('skins'), (req, res) => {
+	if (!deleteSkinAttachment(req.params.guid, req.params.id)) return fail(res, 404, 'That skin has no such attachment.')
+	res.json(skinsView())
+})
+
+adminApi.post('/skins/:guid/attachments/:id/texture', need('skins'), (req, res) => {
+	const error = saveSkinAttachmentTexture(req.params.guid, req.params.id, req.body)
+	if (error) return fail(res, error === 'No such skin.' ? 404 : 400, error)
+	res.json(skinsView())
+})
+
+adminApi.get('/skins/:guid/attachments/:id/:kind', need('skins'), (req, res) => sendSkinAttachmentFile(res, req.params.guid, req.params.id, req.params.kind))
+
+// One of the game's own tool models, to edit or to preview (there once tools/kb/export_skin_bases.py has been run on this PC).
+adminApi.get('/skins/game-models/:file', need('skins'), (req, res) => {
+	const file = String(req.params.file)
+	const path = join(SKIN_MODEL_DIR, file)
+	if (!/^[\w.-]+\.obj$/.test(file) || !existsSync(path)) return fail(res, 404, "That model hasn't been exported on the server's PC.")
+	res.type('text/plain').sendFile(path)
+})
+
+// A built-in skin's own texture, to paint over (only there once the export tool has been run on this PC).
+// (:guid is a built-in skin's guid, or a tool's own folder, "tool-MakerPen", for the default item)
+adminApi.get('/skins/templates/:guid/:slot', need('skins'), (req, res) => {
+	const key = String(req.params.guid)
+	if (!/^[\w-]+$/.test(key) || !(req.params.slot in SKIN_SLOTS)) return fail(res, 404, 'No such template.')
+	const path = join(TEMPLATE_DIR, key, req.params.slot + '.png')
+	if (!existsSync(path)) return fail(res, 404, "Those textures haven't been exported on the server's PC.")
+	res.sendFile(path)
+})
+
+// ---- custom clothing looks (src/looks.js): the recolour builder and the custom clothing builder ----
+
+const looksView = () => ({ looks: listLooks(), slots: LOOK_SLOTS, colours: LOOK_COLOURS })
+
+adminApi.get('/looks', need('skins'), (_req, res) => res.json(looksView()))
+
+// What a look can start from: the game's own looks by name (?q=), or every look ("swatch") of one item (?item=).
+adminApi.get('/looks/bases', need('skins'), (req, res) => res.json({ bases: searchLookBases({ text: req.query.q, item: String(req.query.item ?? '') }) }))
+
+// One of the game's own masks or logos, to preview and paint over (there once the export tool has been run on this PC).
+adminApi.get('/looks/templates/:name', need('skins'), (req, res) => {
+	const name = String(req.params.name)
+	const path = join(LOOK_TEMPLATE_DIR, name + '.png')
+	if (!/^[\w .()&+,'-]+$/.test(name) || !existsSync(path)) return fail(res, 404, "That texture hasn't been exported on the server's PC.")
+	res.sendFile(path)
+})
+
+adminApi.post('/looks', need('skins'), (req, res) => {
+	const body = req.body ?? {}
+	const made = createLook({ name: body.name, kind: body.kind, baseDesc: body.baseDesc, colors: body.colors, createdBy: req.login.username })
+	if (made.error) return fail(res, 400, made.error)
+	audit('admin', 'made the clothing look "' + made.look.name + '" (' + made.look.kind + ') from ' + (made.look.base?.name ?? made.look.baseDesc), { actor: req.login.username })
+	res.json({ ...looksView(), made: made.look.guid })
+})
+
+adminApi.patch('/looks/:guid', need('skins'), (req, res) => {
+	const body = req.body ?? {}
+	const changed = updateLook(req.params.guid, { name: body.name, colors: body.colors, decal: body.decal, glow: body.glow, rarity: body.rarity, enabled: body.enabled })
+	if (changed.error) return fail(res, changed.error === 'No such look.' ? 404 : 400, changed.error)
+	audit('admin', 'changed the clothing look "' + changed.look.name + '"', { actor: req.login.username })
+	res.json(looksView())
+})
+
+adminApi.delete('/looks/:guid', need('skins'), (req, res) => {
+	const look = getLook(req.params.guid)
+	if (!look || !deleteLook(req.params.guid)) return fail(res, 404, 'No such look.')
+	audit('admin', 'deleted the clothing look "' + look.name + '"', { actor: req.login.username })
+	res.json(looksView())
+})
+
+// One texture of a custom look: raw PNG or JPEG bytes.
+adminApi.post('/looks/:guid/textures/:slot', need('skins'), (req, res) => {
+	const error = saveLookTexture(req.params.guid, req.params.slot, req.body)
+	if (error) return fail(res, error === 'No such look.' ? 404 : 400, error)
+	audit('admin', 'set the ' + req.params.slot + ' texture of the clothing look "' + getLook(req.params.guid).name + '"', { actor: req.login.username })
+	res.json(looksView())
+})
+
+adminApi.delete('/looks/:guid/textures/:slot', need('skins'), (req, res) => {
+	if (!deleteLookTexture(req.params.guid, req.params.slot)) return fail(res, 404, 'That look has no such texture.')
+	res.json(looksView())
+})
+
+adminApi.get('/looks/:guid/textures/:slot', need('skins'), (req, res) => sendLookTexture(res, req.params.guid, req.params.slot))
+
+// ---- custom gift box types (src/giftboxes.js) ----
+
+const giftBoxesView = () => ({
+	boxes: listGiftBoxes(), shapes: GIFTBOX_SHAPES,
+	// the game's own wraps, to paint over (there once they have been exported on this PC)
+	templates: existsSync(GIFTBOX_TEMPLATE_DIR) ? readdirSync(GIFTBOX_TEMPLATE_DIR).filter((f) => f.endsWith('.png')).map((f) => f.slice(0, -4)).sort() : [],
+})
+
+adminApi.get('/giftboxes', need('skins'), (_req, res) => res.json(giftBoxesView()))
+
+adminApi.get('/giftboxes/templates/:name', need('skins'), (req, res) => {
+	const name = String(req.params.name)
+	const path = join(GIFTBOX_TEMPLATE_DIR, name + '.png')
+	if (!/^[\w.-]+$/.test(name) || !existsSync(path)) return fail(res, 404, 'No such template.')
+	res.sendFile(path)
+})
+
+adminApi.post('/giftboxes', need('skins'), (req, res) => {
+	const body = req.body ?? {}
+	const made = createGiftBox({ name: body.name, label: body.label, shape: body.shape, createdBy: req.login.username })
+	if (made.error) return fail(res, 400, made.error)
+	audit('admin', 'made the gift box type "' + made.box.name + '" (number ' + made.box.context + ')', { actor: req.login.username })
+	res.json({ ...giftBoxesView(), made: made.box.context })
+})
+
+adminApi.patch('/giftboxes/:context', need('skins'), (req, res) => {
+	const body = req.body ?? {}
+	const changed = updateGiftBox(req.params.context, { name: body.name, label: body.label, shape: body.shape, enabled: body.enabled })
+	if (changed.error) return fail(res, changed.error === 'No such gift box.' ? 404 : 400, changed.error)
+	audit('admin', 'changed the gift box type "' + changed.box.name + '"', { actor: req.login.username })
+	res.json(giftBoxesView())
+})
+
+adminApi.delete('/giftboxes/:context', need('skins'), (req, res) => {
+	const box = getGiftBox(req.params.context)
+	if (!box || !deleteGiftBox(req.params.context)) return fail(res, 404, 'No such gift box.')
+	audit('admin', 'deleted the gift box type "' + box.name + '"', { actor: req.login.username })
+	res.json(giftBoxesView())
+})
+
+// A box's wrap: raw PNG or JPEG bytes.
+adminApi.post('/giftboxes/:context/wrap', need('skins'), (req, res) => {
+	const error = saveGiftBoxWrap(req.params.context, req.body)
+	if (error) return fail(res, error === 'No such gift box.' ? 404 : 400, error)
+	audit('admin', 'set the wrap of the gift box type "' + getGiftBox(req.params.context).name + '"', { actor: req.login.username })
+	res.json(giftBoxesView())
+})
+
+adminApi.delete('/giftboxes/:context/wrap', need('skins'), (req, res) => {
+	if (!deleteGiftBoxWrap(req.params.context)) return fail(res, 404, 'That box has no wrap of its own.')
+	res.json(giftBoxesView())
+})
+
+adminApi.get('/giftboxes/:context/wrap', need('skins'), (req, res) => sendGiftBoxWrap(res, req.params.context))
 
 // ---- the launcher's update feed (src/launcher.js): what every player's launcher installs ----
 // Owners and co-owners only: whatever is published here runs on every player's PC.

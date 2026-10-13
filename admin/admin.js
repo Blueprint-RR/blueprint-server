@@ -265,6 +265,10 @@ const ui = {
   createError: "",
   rooms: null, room: null, roomSearch: "", roomFilter: "all",   // the rooms list and the room open for editing
   busy: false,
+  skinView: null,   // which skin's scene is open
+  skinScene: {}, skinRenaming: null, skinPicked: null, skinTool3d: "move", skinSnap: { move: 0.01, rotate: 15, scale: 0.1 },   // unsaved scenes by skin, the picked attachment, the tool, Ctrl-snap steps
+  giftBoxes: null, giftBoxStart: {},   // the gift box types, and which of the game's wraps each card is looking at
+  looks: null, lookKind: "recolor", lookSearch: "", lookBases: null, lookSwatches: null, lookPick: "", lookDraft: {},   // the clothing builders
 };
 
 const pages = {
@@ -278,6 +282,9 @@ const pages = {
   cases: { title: "Cases", render: casesPage, needs: "cases", count: () => state.openCases || null },
   board: { title: "Board", render: boardPage, needs: "content" },
   store: { title: "Store", render: storePage, needs: "store" },
+  skins: { title: "Skins", render: skinsPage, needs: "skins" },
+  clothing: { title: "Clothing", render: clothingPage, needs: "skins" },
+  giftboxes: { title: "Gift boxes", render: giftBoxesPage, needs: "skins" },
   launcher: { title: "Launcher", render: launcherPage, needs: "launcher" },
   testcases: { title: "Test cases", render: testCasesPage, needs: "testcases" },
   challenge: { title: "Weekly challenge", render: challengePage, needs: "content" },
@@ -340,6 +347,15 @@ async function loadRoute() {
   }
   if (key === "testcases" && can("testcases")) {
     try { ui.testcases = await call("GET", "/testcases"); } catch (err) { toast(err.message); }
+  }
+  if (key === "skins" && can("skins")) {
+    try { ui.skins = await call("GET", "/skins"); } catch (err) { toast(err.message); }
+  }
+  if (key === "giftboxes" && can("skins")) {
+    try { ui.giftBoxes = await call("GET", "/giftboxes"); } catch (err) { toast(err.message); }
+  }
+  if (key === "clothing" && can("skins")) {
+    try { ui.looks = await call("GET", "/looks"); } catch (err) { toast(err.message); }
   }
   if (key === "launcher" && can("launcher")) {
     try { ui.launcher = await call("GET", "/launcher"); } catch (err) { toast(err.message); }
@@ -613,7 +629,7 @@ function giftFields(x) {
           </div>
           <div class="pair">
             <div class="field"><label for="${x}-box">Gift box</label>
-              <select class="select" id="${x}-box" data-gift="box">${GIFT_BOXES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></div>
+              <select class="select" id="${x}-box" data-gift="box">${(state.giftBoxes ?? []).map((b) => `<option value="${b.context}">${esc(b.name)} (yours)</option>`).join("")}${GIFT_BOXES.map(([v, l]) => `<option value="${v}"${v === 500 ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
             <div class="field"><label for="${x}-amount">How many (tokens, XP or consumables)</label>
               <input class="input" id="${x}-amount" data-gift="amount" type="text" inputmode="numeric" data-number min="1" step="1" value="1"></div>
           </div>
@@ -1118,6 +1134,1153 @@ async function tcCall(method, path, body, done) {
 
 const STORE_KINDS = { avatar: "Clothing", equipment: "Equipment skin", consumable: "Consumable", random: "Random box", other: "Other" };
 const STORE_SHOWN = 150;
+// ---- Skins: custom equipment skins (GET /skins). The game side is in kb/systems/equipment-skins.md ----
+const SKIN_SLOT_INFO = {
+  base: ["Colour", "What the tool looks like: its paint."],
+  normal: ["Normal map", "Fake surface detail (scratches, seams, weave) that catches the light. Can be made from the colour map."],
+  spec: ["Shine", "Where it is shiny and how sharp the shine is (colour = how reflective, transparency = how glossy)."],
+  emission: ["Glow", "Parts that light up on their own. Leave empty for none."],
+  tint: ["Team colour area", "White where the tool takes on the holder's team colour when it is picked up (the default Maker Pen's orange parts), black where it keeps your colours. All black: no team colour anywhere. Empty keeps the area of what it starts from."],
+};
+const toolLabel = (prefab) => prefab.replace(/^\[|\]$/g, "").replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2");
+const skinTextureUrl = (s, slot) => `api/skins/${s.guid}/textures/${slot}?v=${s.textures[slot]}`;
+// What a skin starts from: one of its tool's entries (the first, guid "", is the default item: the tool with no skin).
+const skinToolOf = (s) => ui.skins.tools.find((t) => t.prefabName === s.prefabName);
+const skinBaseOf = (s) => skinToolOf(s)?.skins.find((b) => b.guid === s.baseGuid);
+const skinTemplateUrl = (base, slot) => (base?.templates.includes(slot) ? `api/skins/templates/${encodeURIComponent(base.key)}/${slot}` : null);
+
+function skinsPage() {
+  const v = ui.skins;
+  const head = `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Skins</h1>
+      <p class="lede">The skin builder: equipment skins that don't exist in Rec Room. Each one starts from one of the game's own skins for the same tool, then gets your textures (paint on them right here) and, if you like, your own models. Players with the Blueprint patch see them; gift one to a player the same way as any other skin.</p>
+    </header>`;
+  if (!v) return head + '<section class="section"><p class="hint">Loading...</p></section>';
+  const tool = v.tools.find((t) => t.prefabName === ui.skinTool) ?? v.tools.find((t) => t.prefabName === "[MakerPen]") ?? v.tools[0];
+  const cards = v.skins.map((s) => {
+    const base = skinBaseOf(s), plain = skinToolOf(s)?.skins[0];
+    const slots = Object.keys(v.slots).map((slot) => {
+      const [label, what] = SKIN_SLOT_INFO[slot];
+      const has = s.textures[slot] !== null;
+      const template = base?.templates.includes(slot);
+      return `
+        <div class="skin-slot">
+          <div class="skin-thumb${has || template ? "" : " is-empty"}">${has ? `<img src="${skinTextureUrl(s, slot)}" alt="${label} texture of ${esc(s.name)}" loading="lazy">` : template ? `<img class="is-base" src="${skinTemplateUrl(base, slot)}" alt="${label} texture of ${esc(base.name)}" loading="lazy">` : "<span>none</span>"}</div>
+          <strong>${label}${has || !template ? "" : " (what it starts from)"}</strong>
+          <span class="hint">${what}</span>
+          <div class="skin-slot-actions">
+            <label class="btn btn-quiet">${has ? "Replace" : "Upload"}<input type="file" accept="image/png,image/jpeg" hidden data-action-file="skin-texture" data-guid="${s.guid}" data-slot="${slot}"></label>
+            ${slot === "normal" && s.textures.base !== null ? `<button class="btn btn-quiet" type="button" data-action="skin-make-normal" data-guid="${s.guid}">Make from colour</button><input class="input skin-amount" type="number" min="0.5" max="20" step="0.5" value="4" data-skin-strength title="How strong: 1 is gentle, 4 is a good start, 10 is deep" aria-label="Normal map strength">` : ""}
+            ${slot === "spec" ? `<button class="btn btn-quiet" type="button" data-action="skin-make-spec" data-guid="${s.guid}">Make plain</button><input class="input skin-amount" type="number" min="0" max="1" step="0.05" value="0.4" data-skin-gloss title="How glossy: 0 is chalk, 0.4 is painted plastic, 0.9 is polished metal" aria-label="Glossiness">` : ""}
+            ${template ? `<a class="btn btn-quiet" href="${skinTemplateUrl(base, slot)}" download="${esc((base?.name ?? "base").replace(/[^\w -]/g, ""))} ${slot}.png">Download what it starts from</a>` : ""}
+            ${plain?.templates.includes(slot) ? `<button class="btn btn-quiet" type="button" data-action="skin-texture-default" data-guid="${s.guid}" data-slot="${slot}" title="Copies the tool's own ${label.toLowerCase()} texture in, ready to edit">Use the default item's</button>` : ""}
+            ${slot === "base" || slot === "emission" || slot === "tint" ? `<button class="btn btn-quiet" type="button" data-action="skin-texture-edit" data-guid="${s.guid}" data-slot="${slot}">Edit</button>` : ""}
+            ${has ? `<button class="btn btn-quiet" type="button" data-action="skin-texture-remove" data-guid="${s.guid}" data-slot="${slot}">Remove</button>` : ""}
+          </div>
+        </div>`;
+    }).join("");
+    const view = (ui.skinView ?? v.skins[0]?.guid) === s.guid
+      ? skinSceneHtml(s)
+      : `<p><button class="btn btn-quiet" type="button" data-action="skin-view" data-guid="${s.guid}">Open its scene (3D view, attachments)</button></p>`;
+    const hasLods = s.parts.some((p) => /LOD\d+$/i.test(p.name));
+    const models = !s.parts.length ? `<p class="hint">This tool's skins can only change its materials, not its shape, so it takes no models.</p>` : `
+      <div class="skin-models">
+        <h3>Models</h3>
+        ${s.parts.map((p) => {
+          const own = !!s.models[p.name], part = encodeURIComponent(p.name);
+          return `
+          <div class="skin-model">
+            <strong>${esc(p.name)}</strong>
+            <span class="hint">${own ? "your model" : "the game's"}${p.skinned ? " · animated: your model gets the game's rig" : ""}${p.materials > 1 ? ` · ${p.materials} materials, one group each` : ""}</span>
+            <span class="skin-slot-actions">
+              <label class="btn btn-quiet">${own ? "Replace" : "Import model"}<input type="file" accept=".obj" hidden data-action-file="skin-model" data-guid="${s.guid}" data-part="${esc(p.name)}"></label>
+              ${p.model ? `<a class="btn btn-quiet" href="api/skins/game-models/${encodeURIComponent(p.model)}" download="${esc(p.name)}.obj">Download the game's</a>` : ""}
+              ${own ? `<a class="btn btn-quiet" href="api/skins/${s.guid}/models/${part}" download="${esc(s.name)} ${esc(p.name)}.obj">Download yours</a><button class="btn btn-quiet" type="button" data-action="skin-model-remove" data-guid="${s.guid}" data-part="${esc(p.name)}">Remove</button>` : ""}
+            </span>
+          </div>`;
+        }).join("")}
+        ${hasLods ? `<label class="check"><input type="checkbox" data-skin-lods checked> An imported model is also used for the part's other detail levels (LOD1, LOD2...), so it doesn't change back from far away</label>` : ""}
+        <p class="hint">A model is a Wavefront .obj file. Download the game's, change it in Blender (or make a new one the same size and place), export it as .obj with its UV map, and import it here. The skin's textures wrap it by that UV map.</p>
+      </div>`;
+    return `
+      <article class="section skin-card" data-skin="${s.guid}">
+        <form class="skin-head" data-form="skin-edit" data-guid="${s.guid}" novalidate>
+          <input class="input" name="name" value="${esc(s.name)}" maxlength="60" aria-label="Skin name">
+          <span class="chip">${esc(toolLabel(s.prefabName))}</span>
+          <label class="skin-base">starts from <select class="select" name="baseGuid" aria-label="What the skin starts from">${(skinToolOf(s)?.skins ?? []).map((b) => `<option value="${esc(b.guid)}"${b.guid === s.baseGuid ? " selected" : ""}>${esc(b.name)}</option>`).join("")}</select></label>
+          <label class="check"><input type="checkbox" name="enabled"${s.enabled ? " checked" : ""}> In the game</label>
+          <button class="btn" type="submit">Save</button>
+          <button class="btn btn-quiet" type="button" data-action="skin-delete" data-guid="${s.guid}">Delete</button>
+        </form>
+        ${view}
+        <div class="skin-slots">${slots}</div>
+        ${models}
+        <p class="hint">Id: <code>${s.guid}</code> · made by ${esc(s.createdBy || "?")} ${when(s.createdAt)}. Textures follow the tool's layout: Edit paints straight on it, or download the base skin's and paint over it. Sizes like 1024 x 1024 work best.</p>
+      </article>`;
+  }).join("");
+  return head + `
+    <form class="section" data-form="skin-new" novalidate>
+      <div class="section-head"><div><h2>New skin</h2><p>Pick the tool, then what to start from: the default item (the tool with no skin on), or one of the game's skins, whose shape and extra parts (a Maker Pen's gears, for one) come with it.</p></div></div>
+      <div class="field"><label for="skin-tool">Tool</label>
+        <select class="select" id="skin-tool" name="tool" data-action-select="skin-tool">${v.tools.map((t) => `<option value="${esc(t.prefabName)}"${t === tool ? " selected" : ""}>${esc(toolLabel(t.prefabName))} (${t.skins.length})</option>`).join("")}</select></div>
+      <div class="field"><label for="skin-base">Start from</label>
+        <select class="select" id="skin-base" name="baseGuid">${tool.skins.map((b) => `<option value="${esc(b.guid)}">${esc(b.name)}${b.templates.length ? "" : " (no template)"}</option>`).join("")}</select></div>
+      <div class="field"><label for="skin-name">Name</label><input class="input" id="skin-name" name="name" maxlength="60" placeholder="Blueprint Maker Pen" autocomplete="off"></div>
+      <button class="btn btn-primary" type="submit">Create</button>
+    </form>
+    ${cards || '<section class="section"><p class="hint">No custom skins yet.</p></section>'}`;
+}
+
+// ---- the skin builder's scene: a tree of what is on the tool, a 3D view to turn around, and Move / Rotate / Scale
+// tools for the skin's own attachments (hold Ctrl to snap). Plain WebGL, no library: the panel works with no internet.
+// One scene is live at a time (ui.skinView). The space is the tool's own model space, the one its OBJ files are in.
+
+// A Wavefront OBJ as flat triangles: positions, texture coordinates and normals per corner, and where each group starts.
+function parseObj(text) {
+  const v = [], vt = [], vn = [], pos = [], uv = [], nor = [], groups = [];
+  const byMaterial = /^usemtl /m.test(text);
+  let group = null;
+  const at = (s, n) => { const i = parseInt(s, 10); return Number.isNaN(i) ? -1 : i < 0 ? n + i : i - 1; };
+  for (const raw of text.split("\n")) {
+    const p = raw.trim().split(/\s+/);
+    if (p[0] === "v") v.push(+p[1], +p[2], +p[3]);
+    else if (p[0] === "vt") vt.push(+p[1], +p[2]);
+    else if (p[0] === "vn") vn.push(+p[1], +p[2], +p[3]);
+    else if ((p[0] === "usemtl") === byMaterial && (p[0] === "usemtl" || p[0] === "g")) {
+      group = groups.find((g) => g.name === (p[1] ?? "")) ?? null;
+      if (!group) groups.push(group = { name: p[1] ?? "", corners: [] });
+    } else if (p[0] === "f" && p.length >= 4) {
+      if (!group) groups.push(group = { name: "", corners: [] });
+      const face = p.slice(1).map((c) => { const [a, b, n] = c.split("/"); return [at(a, v.length / 3), b ? at(b, vt.length / 2) : -1, n ? at(n, vn.length / 3) : -1]; });
+      if (face.some((c) => c[0] < 0 || c[0] >= v.length / 3)) continue;
+      for (let i = 1; i + 1 < face.length; i++) group.corners.push(face[0], face[i], face[i + 1]);
+    }
+  }
+  const out = [];
+  for (const g of groups) {
+    if (!g.corners.length) continue;
+    out.push({ name: g.name, start: pos.length / 3, count: g.corners.length });
+    for (let i = 0; i < g.corners.length; i += 3) {
+      const tri = [g.corners[i], g.corners[i + 1], g.corners[i + 2]];
+      const P = tri.map((c) => [v[c[0] * 3], v[c[0] * 3 + 1], v[c[0] * 3 + 2]]);
+      // a corner without a normal gets its triangle's
+      const e1 = [P[1][0] - P[0][0], P[1][1] - P[0][1], P[1][2] - P[0][2]], e2 = [P[2][0] - P[0][0], P[2][1] - P[0][1], P[2][2] - P[0][2]];
+      const flat = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      tri.forEach((c, k) => {
+        pos.push(...P[k]);
+        uv.push(c[1] >= 0 ? vt[c[1] * 2] : 0, c[1] >= 0 ? vt[c[1] * 2 + 1] : 0);
+        nor.push(...(c[2] >= 0 ? [vn[c[2] * 3], vn[c[2] * 3 + 1], vn[c[2] * 3 + 2]] : flat));
+      });
+    }
+  }
+  return { positions: new Float32Array(pos), uvs: new Float32Array(uv), normals: new Float32Array(nor), groups: out, points: v.length / 3 };
+}
+
+const skinView = { guid: null, gl: null, program: null, lines: null, meshes: [], texture: null, hasTexture: false, yaw: 0.7, pitch: 0.25, zoom: 1, centre: [0, 0, 0], radius: 1, token: 0, mvp: null, rot: null, dist: 1 };
+const VIEW_VS = `attribute vec3 p; attribute vec2 t; attribute vec3 n; uniform mat4 mvp; uniform mat4 model; uniform mat4 rot; varying vec2 vt; varying vec3 vn;
+  void main() { vt = t; vn = mat3(rot) * mat3(model) * n; gl_Position = mvp * model * vec4(p, 1.0); }`;
+// look: 0 the texture, 1 plain (an extra material of the tool), 2 one colour, 3 that colour exactly (no light: for picking). lift: the picked attachment, a little brighter.
+const VIEW_FS = `precision mediump float; varying vec2 vt; varying vec3 vn; uniform sampler2D tex; uniform float look; uniform vec3 tint; uniform float lift;
+  void main() { vec3 n = normalize(vn); float light = 0.42 + 0.58 * max(dot(n, normalize(vec3(0.35, 0.6, 0.72))), 0.0) + 0.12 * max(dot(n, vec3(-0.6, -0.2, 0.3)), 0.0);
+    vec3 c = look < 0.5 ? texture2D(tex, vt).rgb : look < 1.5 ? vec3(0.55, 0.62, 0.72) : tint; gl_FragColor = look > 2.5 ? vec4(tint, 1.0) : vec4(c * light + lift, 1.0); }`;
+const LINE_VS = `attribute vec3 p; uniform mat4 mvp; void main() { gl_Position = mvp * vec4(p, 1.0); }`;
+const LINE_FS = `precision mediump float; uniform vec3 col; void main() { gl_FragColor = vec4(col, 1.0); }`;
+const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+function mat4mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  return o;
+}
+// Where an attachment sits: moved, then turned (z, then x, then y: the order the game uses for its three angles), then sized.
+function attachmentMatrix(a) {
+  const [rx, ry, rz] = a.rotation.map((d) => (d * Math.PI) / 180);
+  const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+  const X = [1, 0, 0, 0, 0, cx, sx, 0, 0, -sx, cx, 0, 0, 0, 0, 1], Y = [cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1], Z = [cz, sz, 0, 0, -sz, cz, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const m = mat4mul(Y, mat4mul(X, Z));
+  for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) m[c * 4 + r] *= a.scale[c];
+  m[12] = a.position[0]; m[13] = a.position[1]; m[14] = a.position[2];
+  return m;
+}
+
+// ---- the scene being edited: the saved skin's, with whatever has been moved and not saved yet ----
+const sceneOf = (s) => (ui.skinScene[s.guid] ??= {
+  attachments: s.attachments.map((a) => ({ ...a, position: [...a.position], rotation: [...a.rotation], scale: [...a.scale] })), objects: { ...s.objects }, dirty: false,
+});
+const viewedSkin = () => ui.skins?.skins.find((x) => x.guid === skinView.guid) ?? null;
+const pickedAttachment = () => { const s = viewedSkin(); return s ? sceneOf(s).attachments.find((a) => a.id === ui.skinPicked) ?? null : null; };
+const sceneNumber = (x) => String(Math.round(x * 10000) / 10000);
+function sceneChanged() {
+  const s = viewedSkin();
+  if (!s) return;
+  sceneOf(s).dirty = true;
+  const save = document.querySelector('[data-action="scene-save"]');
+  if (save) { save.classList.add("btn-primary"); save.textContent = "Save scene"; save.disabled = false; }
+  drawSkinView();
+}
+// the inspector's boxes follow what the tools did
+function sceneFields() {
+  const a = pickedAttachment();
+  if (!a) return;
+  for (const el of document.querySelectorAll("[data-scene-field]")) if (el !== document.activeElement) el.value = sceneNumber(a[el.dataset.sceneField][Number(el.dataset.i)]);
+}
+function saveSkinScene(guid) {
+  const draft = ui.skinScene[guid];
+  if (!draft?.dirty) return Promise.resolve();
+  return call("PATCH", `/skins/${guid}/scene`, {
+    attachments: draft.attachments.map(({ id, name, position, rotation, scale, look, color, visible }) => ({ id, name, position, rotation, scale, look, color, visible })), objects: draft.objects,
+  }).then((v) => { ui.skins = v; delete ui.skinScene[guid]; });
+}
+
+const SCENE_TOOLS = [["look", "View", "Q", "Only look around: drag turns the view"], ["move", "Move", "W", "Drag an arrow to move along it, a square to slide in that plane, the middle to move freely"], ["rotate", "Rotate", "E", "Drag a ring to turn around its direction"], ["scale", "Scale", "R", "Drag a box to stretch that direction, the middle one to size it all"]];
+
+function skinSceneHtml(s) {
+  const scene = sceneOf(s), picked = scene.attachments.find((a) => a.id === ui.skinPicked) ?? null;
+  const tree = `
+    <div class="scene-tree" role="tree" aria-label="What is on ${esc(s.name)}">
+      <div class="scene-node scene-root" role="treeitem">${esc(toolLabel(s.prefabName))}</div>
+      ${s.parts.map((p) => `<div class="scene-node scene-leaf" role="treeitem" title="Part of the tool. Change its model under Models, below.">${esc(p.name)}<span class="hint">${s.models[p.name] ? "your model" : "the game's"}</span></div>`).join("")}
+      ${s.objectNames.length ? `<div class="scene-node scene-group" role="treeitem">The game's attachment sets</div>` : ""}
+      ${s.objectNames.map((name) => `
+        <label class="scene-node scene-leaf">${esc(name.replace(/_/g, " "))}
+          <select class="select scene-mini" data-scene-object="${esc(name)}" aria-label="${esc(name)}">
+            ${[["", "as it starts"], ["on", "on"], ["off", "off"]].map(([value, label]) => `<option value="${value}"${(scene.objects[name] ?? "") === value ? " selected" : ""}>${label}</option>`).join("")}
+          </select></label>`).join("")}
+      <div class="scene-node scene-group" role="treeitem">Your attachments
+        <label class="btn btn-quiet scene-add">Add a model<input type="file" accept=".obj" hidden data-action-file="scene-add" data-guid="${s.guid}"></label></div>
+      ${scene.attachments.map((a) => `
+        <div class="scene-node scene-leaf${a === picked ? " is-picked" : ""}" role="treeitem" aria-selected="${a === picked}">
+          ${ui.skinRenaming === a.id
+            ? `<input class="input scene-rename" value="${esc(a.name)}" maxlength="40" data-scene-rename="${a.id}" aria-label="New name for ${esc(a.name)}">`
+            : `<button class="scene-pick" type="button" data-action="scene-pick" data-id="${a.id}" title="Click to pick, double-click (or F2) to rename">${esc(a.name)}</button>`}
+          <label class="check" title="Shown on the skin"><input type="checkbox" data-scene-visible="${a.id}"${a.visible ? " checked" : ""} aria-label="${esc(a.name)} is shown"></label>
+        </div>`).join("") || '<div class="scene-node scene-leaf hint">None yet. Add a model (.obj) and place it anywhere on the tool.</div>'}
+    </div>`;
+  const vec = (label, field, a, step) => `
+    <div class="scene-row"><span>${label}</span>${["X", "Y", "Z"].map((axis, i) => `<label class="scene-axis scene-axis-${axis}">${axis}<input class="input" type="number" step="${step}" value="${sceneNumber(a[field][i])}" data-scene-field="${field}" data-i="${i}" aria-label="${label} ${axis}"></label>`).join("")}</div>`;
+  const inspector = picked ? `
+    <div class="scene-inspector">
+      <div class="scene-row"><span>Name</span><input class="input" value="${esc(picked.name)}" maxlength="40" data-scene-name aria-label="Attachment name"></div>
+      ${vec("Position", "position", picked, 0.005)}
+      ${vec("Rotation", "rotation", picked, 5)}
+      ${vec("Size", "scale", picked, 0.1)}
+      <div class="scene-row"><span>Looks like</span>
+        <select class="select" data-scene-look aria-label="What the attachment looks like">
+          ${[["color", "One colour"], ["skin", "The skin's colour texture"], ["own", "Its own picture"]].map(([value, label]) => `<option value="${value}"${picked.look === value ? " selected" : ""}>${label}</option>`).join("")}
+        </select>
+        ${picked.look === "color" ? `<input type="color" value="${esc(picked.color)}" data-scene-colour aria-label="Attachment colour">` : ""}
+        ${picked.look === "own" ? `<label class="btn btn-quiet">${picked.texture !== null ? "Replace picture" : "Choose picture"}<input type="file" accept="image/png,image/jpeg" hidden data-action-file="scene-texture" data-guid="${s.guid}" data-id="${picked.id}"></label>` : ""}
+      </div>
+      <div class="scene-row">
+        <a class="btn btn-quiet" href="api/skins/${s.guid}/attachments/${picked.id}/model" download="${esc(picked.name)}.obj">Download model</a>
+        <button class="btn btn-quiet" type="button" data-action="scene-reset" data-id="${picked.id}">Back to the middle</button>
+        <button class="btn btn-quiet" type="button" data-action="scene-delete" data-guid="${s.guid}" data-id="${picked.id}">Delete</button>
+      </div>
+    </div>` : `<p class="hint scene-inspector">Pick one of your attachments in the list to move, turn and size it.</p>`;
+  const tool = ui.skinTool3d;
+  return `
+    <div class="skin-scene">
+      ${tree}
+      <div class="scene-main">
+        <div class="scene-toolbar" role="toolbar" aria-label="Scene tools">
+          ${SCENE_TOOLS.map(([key, label, letter, what]) => `<button class="btn${tool === key ? " btn-primary" : " btn-quiet"}" type="button" data-action="scene-tool" data-tool="${key}" aria-pressed="${tool === key}" title="${what}">${label} <kbd>${letter}</kbd></button>`).join("")}
+          <span class="scene-snap">Hold Ctrl to snap:
+            <label>grid <input class="input" type="number" min="0.001" step="0.005" value="${ui.skinSnap.move}" data-scene-snap="move" aria-label="Grid size for moving"></label>
+            <label>angle <input class="input" type="number" min="1" step="5" value="${ui.skinSnap.rotate}" data-scene-snap="rotate" aria-label="Angle step for rotating"></label>
+            <label>size <input class="input" type="number" min="0.01" step="0.05" value="${ui.skinSnap.scale}" data-scene-snap="scale" aria-label="Size step for scaling"></label>
+          </span>
+          <button class="btn${scene.dirty ? " btn-primary" : ""}" type="button" data-action="scene-save" data-guid="${s.guid}"${scene.dirty ? "" : " disabled"}>${scene.dirty ? "Save scene" : "Scene saved"}</button>
+        </div>
+        <figure class="skin-view"><canvas width="760" height="480" data-skin-view="${s.guid}" tabindex="0" role="img" aria-label="3D view of ${esc(s.name)}. Arrow keys turn it; Q, W, E and R pick a tool; F looks at the picked attachment."></canvas>
+          <figcaption class="hint" data-skin-view-note>Loading the models...</figcaption></figure>
+        ${inspector}
+      </div>
+    </div>`;
+}
+
+function drawSkinView() {
+  const { gl } = skinView;
+  if (!gl || !gl.canvas.isConnected) return;
+  const w = gl.canvas.width, h = gl.canvas.height;
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const cy = Math.cos(skinView.yaw), sy = Math.sin(skinView.yaw), cp = Math.cos(skinView.pitch), sp = Math.sin(skinView.pitch);
+  const rotY = new Float32Array([cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1]);
+  const rotX = new Float32Array([1, 0, 0, 0, 0, cp, sp, 0, 0, -sp, cp, 0, 0, 0, 0, 1]);
+  const rot = mat4mul(rotX, rotY);
+  const [cx, cyy, cz] = skinView.centre, dist = (skinView.radius * 2.9) / skinView.zoom;
+  const toCentre = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -cx, -cyy, -cz, 1]);
+  const back = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -dist, 1]);
+  const f = 1 / Math.tan(0.35), near = dist / 50, far = dist * 4 + skinView.radius * 8;
+  const proj = new Float32Array([f / (w / h), 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0]);
+  const mvp = mat4mul(proj, mat4mul(back, mat4mul(rot, toCentre)));
+  Object.assign(skinView, { mvp, rot, dist });
+  const scene = viewedSkin() ? sceneOf(viewedSkin()) : null;
+  gl.useProgram(skinView.program);
+  const u = (name) => gl.getUniformLocation(skinView.program, name);
+  gl.uniformMatrix4fv(u("mvp"), false, mvp);
+  gl.uniformMatrix4fv(u("rot"), false, rot);
+  gl.enable(gl.DEPTH_TEST);
+  gl.activeTexture(gl.TEXTURE0);
+  for (const m of skinView.meshes) {
+    const a = m.attachment ? scene?.attachments.find((x) => x.id === m.attachment) : null;
+    if (m.attachment && (!a || !a.visible)) continue;
+    for (const [name, buffer, size] of [["p", m.pos, 3], ["t", m.uv, 2], ["n", m.nor, 3]]) {
+      const loc = gl.getAttribLocation(skinView.program, name);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+    }
+    gl.uniformMatrix4fv(u("model"), false, a ? attachmentMatrix(a) : IDENTITY);
+    gl.uniform1f(u("lift"), a && a.id === ui.skinPicked ? 0.1 : 0);
+    if (a) {
+      // an attachment: the skin's texture, its own picture, or one colour
+      const own = a.look === "own" && m.texture, skin = a.look === "skin" && skinView.hasTexture;
+      gl.bindTexture(gl.TEXTURE_2D, own ? m.texture : skinView.texture);
+      gl.uniform1f(u("look"), own || skin ? 0 : 2);
+      gl.uniform3fv(u("tint"), [1, 3, 5].map((i) => parseInt(a.color.slice(i, i + 2), 16) / 255));
+      gl.drawArrays(gl.TRIANGLES, 0, m.count);
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, skinView.texture);
+      // the first group wears the skin's texture; any others are extra materials (glass, glow): shown plain
+      m.groups.forEach((g, i) => { gl.uniform1f(u("look"), i === 0 && skinView.hasTexture ? 0 : 1); gl.drawArrays(gl.TRIANGLES, g.start, g.count); });
+    }
+  }
+  drawGizmo();
+}
+
+// ---- the handles on the picked attachment, like Unity's: arrows and squares to move, rings to rotate, boxes to scale.
+// They keep their size on screen. Red is x, green y, blue z; the one under the pointer turns yellow.
+const AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const AXIS_COLOURS = [[0.93, 0.27, 0.3], [0.45, 0.83, 0.25], [0.25, 0.52, 1]];
+const gizmoSize = () => skinView.dist * 0.17;
+// the handle space -> the scene: at the attachment, sized for the screen; turned with it for Scale (which stretches its own directions)
+function gizmoMatrix(a) {
+  const L = gizmoSize(), turned = ui.skinTool3d === "scale";
+  return attachmentMatrix({ position: a.position, rotation: turned ? a.rotation : [0, 0, 0], scale: [L, L, L] });
+}
+const transformPoint = (m, p) => [m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]];
+// simple solid shapes, as triangles
+function boxTriangles(min, max) {
+  const [a, b, c] = min, [d, e, f] = max, P = [[a, b, c], [d, b, c], [d, e, c], [a, e, c], [a, b, f], [d, b, f], [d, e, f], [a, e, f]];
+  return [[0, 1, 2, 3], [5, 4, 7, 6], [4, 0, 3, 7], [1, 5, 6, 2], [3, 2, 6, 7], [4, 5, 1, 0]].flatMap(([i, j, k, l]) => [P[i], P[j], P[k], P[i], P[k], P[l]]).flat();
+}
+const alongAxis = (i, along, u, v) => { const p = [0, 0, 0]; p[i] = along; p[(i + 1) % 3] = u; p[(i + 2) % 3] = v; return p; };
+function coneTriangles(i, from, to, radius) {
+  const out = [];
+  for (let k = 0; k < 14; k++) {
+    const t0 = (k / 14) * 2 * Math.PI, t1 = ((k + 1) / 14) * 2 * Math.PI;
+    const A = alongAxis(i, from, Math.cos(t0) * radius, Math.sin(t0) * radius), B = alongAxis(i, from, Math.cos(t1) * radius, Math.sin(t1) * radius);
+    out.push(...A, ...B, ...alongAxis(i, to, 0, 0), ...A, ...alongAxis(i, from, 0, 0), ...B);
+  }
+  return out;
+}
+const RING_STEPS = 64;
+const ringPoint = (i, k, radius = 1) => { const t = (k / RING_STEPS) * 2 * Math.PI; return alongAxis(i, 0, Math.cos(t) * radius, Math.sin(t) * radius); };
+function ringTriangles(i) {
+  const out = [], w = 0.014;
+  for (let k = 0; k < RING_STEPS; k++) {
+    // a flat band and an upright band, so the ring has some width from every side
+    const a0 = ringPoint(i, k, 1 - w), a1 = ringPoint(i, k, 1 + w), b0 = ringPoint(i, k + 1, 1 - w), b1 = ringPoint(i, k + 1, 1 + w);
+    out.push(...a0, ...a1, ...b1, ...a0, ...b1, ...b0);
+    const c0 = ringPoint(i, k), c1 = ringPoint(i, k + 1), up = alongAxis(i, w, 0, 0), lift = (p, s) => [p[0] + up[0] * s, p[1] + up[1] * s, p[2] + up[2] * s];
+    out.push(...lift(c0, -1), ...lift(c0, 1), ...lift(c1, 1), ...lift(c0, -1), ...lift(c1, 1), ...lift(c1, -1));
+  }
+  return out;
+}
+// each tool's handles: what to draw, and the shape used to tell whether the pointer is on it
+const GIZMOS = {
+  move: [
+    ...[0, 1, 2].map((i) => ({ id: "axis" + i, axis: i, colour: AXIS_COLOURS[i], line: [[0, 0, 0], AXES[i]], triangles: [...boxTriangles(alongAxis(i, 0.12, -0.011, -0.011), alongAxis(i, 0.8, 0.011, 0.011)), ...coneTriangles(i, 0.78, 1, 0.06)] })),
+    // a square between two arrows slides in their plane (and wears the colour of the direction it leaves alone)
+    ...[0, 1, 2].map((i) => { const q = [alongAxis(i, 0, 0.2, 0.2), alongAxis(i, 0, 0.42, 0.2), alongAxis(i, 0, 0.42, 0.42), alongAxis(i, 0, 0.2, 0.42)]; return { id: "plane" + i, plane: i, colour: AXIS_COLOURS[i], quad: q, triangles: [...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3]] }; }),
+    { id: "free", colour: [0.85, 0.85, 0.85], point: [0, 0, 0], triangles: boxTriangles([-0.05, -0.05, -0.05], [0.05, 0.05, 0.05]) },
+  ],
+  rotate: [0, 1, 2].map((i) => ({ id: "ring" + i, axis: i, colour: AXIS_COLOURS[i], ring: i, triangles: ringTriangles(i) })),
+  scale: [
+    ...[0, 1, 2].map((i) => ({ id: "axis" + i, axis: i, colour: AXIS_COLOURS[i], line: [[0, 0, 0], AXES[i]], triangles: [...boxTriangles(alongAxis(i, 0.1, -0.011, -0.011), alongAxis(i, 0.9, 0.011, 0.011)), ...boxTriangles(alongAxis(i, 0.88, -0.06, -0.06), alongAxis(i, 1, 0.06, 0.06))] })),
+    { id: "free", colour: [0.85, 0.85, 0.85], point: [0, 0, 0], triangles: boxTriangles([-0.07, -0.07, -0.07], [0.07, 0.07, 0.07]) },
+  ],
+};
+for (const tool of Object.values(GIZMOS)) for (const h of tool) h.data = new Float32Array(h.triangles);
+
+function drawGizmo() {
+  const { gl } = skinView, a = pickedAttachment(), handles = GIZMOS[ui.skinTool3d];
+  if (!a || !a.visible || !handles) return;
+  gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(skinView.lines);
+  gl.uniformMatrix4fv(gl.getUniformLocation(skinView.lines, "mvp"), false, mat4mul(skinView.mvp, gizmoMatrix(a)));
+  const loc = gl.getAttribLocation(skinView.lines, "p");
+  gl.bindBuffer(gl.ARRAY_BUFFER, skinView.lineBuffer);
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
+  for (const h of handles) {
+    const hot = skinView.hot === h.id;
+    gl.bufferData(gl.ARRAY_BUFFER, h.data, gl.DYNAMIC_DRAW);
+    gl.uniform3fv(gl.getUniformLocation(skinView.lines, "col"), hot ? [1, 0.92, 0.2] : h.colour);
+    gl.drawArrays(gl.TRIANGLES, 0, h.data.length / 3);
+  }
+  gl.enable(gl.DEPTH_TEST);
+}
+// a point of the scene -> where it is on the canvas, in the canvas's on-screen pixels
+function sceneToScreen(p, rect) {
+  const m = skinView.mvp, x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+  return [((x / w + 1) / 2) * rect.width, ((1 - y / w) / 2) * rect.height];
+}
+const segmentDistance = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)); return [Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t), t]; };
+// Which handle is under the pointer (at: on-screen pixels inside the canvas), or null. Also where it was grabbed, for rings.
+function gizmoAt(at, rect) {
+  const a = pickedAttachment(), handles = GIZMOS[ui.skinTool3d];
+  if (!a || !a.visible || !handles || !skinView.mvp) return null;
+  const m = gizmoMatrix(a), screen = (p) => sceneToScreen(transformPoint(m, p), rect);
+  let best = null, bestDistance = Infinity;
+  const offer = (h, distance, extra) => { if (distance < bestDistance) { bestDistance = distance; best = { handle: h, ...extra }; } };
+  for (const h of handles) {
+    if (h.point) { const s = screen(h.point), d = Math.hypot(at[0] - s[0], at[1] - s[1]); if (d < 11) offer(h, d - 20); }   // the middle wins where handles meet
+    else if (h.quad) {
+      const q = h.quad.map(screen);
+      let inside = true, sign = 0;
+      for (let k = 0; k < 4; k++) { const p0 = q[k], p1 = q[(k + 1) % 4], cross = (p1[0] - p0[0]) * (at[1] - p0[1]) - (p1[1] - p0[1]) * (at[0] - p0[0]); if (cross !== 0) { if (sign === 0) sign = Math.sign(cross); else if (Math.sign(cross) !== sign) inside = false; } }
+      if (inside) offer(h, -10);
+    } else if (h.line) {
+      const [d, t] = segmentDistance(at, screen(h.line[0]), screen(h.line[1]));
+      if (d < 9 && t > 0.1) offer(h, d);
+    } else if (h.ring !== undefined) {
+      for (let k = 0; k < RING_STEPS; k++) {
+        const p0 = screen(ringPoint(h.ring, k)), p1 = screen(ringPoint(h.ring, k + 1)), [d] = segmentDistance(at, p0, p1);
+        if (d < 8) offer(h, d, { tangent: [p1[0] - p0[0], p1[1] - p0[1]] });   // which way along the ring is "more angle" on screen, here
+      }
+    }
+  }
+  return best;
+}
+// the line of sight through a point of the canvas: where the camera is, and which way it looks through that pixel
+function sceneRay(at, rect) {
+  const r = skinView.rot, right = [r[0], r[4], r[8]], up = [r[1], r[5], r[9]], back = [r[2], r[6], r[10]];
+  const nx = (at[0] / rect.width) * 2 - 1, ny = 1 - (at[1] / rect.height) * 2, k = Math.tan(0.35), aspect = rect.width / rect.height;
+  return {
+    from: skinView.centre.map((c, i) => c + back[i] * skinView.dist),
+    dir: [0, 1, 2].map((i) => right[i] * nx * k * aspect + up[i] * ny * k - back[i]), back,
+  };
+}
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function rayOnPlane(ray, point, normal) {
+  const d = dot3(ray.dir, normal);
+  if (Math.abs(d) < 1e-6) return null;
+  const t = dot3([point[0] - ray.from[0], point[1] - ray.from[1], point[2] - ray.from[2]], normal) / d;
+  return ray.from.map((f, i) => f + ray.dir[i] * t);
+}
+// turning: three angles <-> one turn, in the game's order (z, then x, then y), as rows of a 3 x 3
+function anglesToRows(deg) {
+  const m = attachmentMatrix({ position: [0, 0, 0], rotation: deg, scale: [1, 1, 1] });
+  return [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]];
+}
+function rowsToAngles(R) {
+  const sx = Math.max(-1, Math.min(1, -R[1][2])), deg = 180 / Math.PI;
+  if (Math.abs(sx) > 0.99999) return [Math.asin(sx) * deg, Math.atan2(-R[2][0], R[0][0]) * deg, 0];
+  return [Math.asin(sx) * deg, Math.atan2(R[0][2], R[2][2]) * deg, Math.atan2(R[1][0], R[1][1]) * deg];
+}
+function turnAround(axis, deg, R) {
+  const t = (deg * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), [x, y, z] = AXES[axis];
+  const A = [[c + x * x * (1 - c), x * y * (1 - c) - z * s, x * z * (1 - c) + y * s], [y * x * (1 - c) + z * s, c + y * y * (1 - c), y * z * (1 - c) - x * s], [z * x * (1 - c) - y * s, z * y * (1 - c) + x * s, c + z * z * (1 - c)]];
+  return A.map((row) => [0, 1, 2].map((j) => row[0] * R[0][j] + row[1] * R[1][j] + row[2] * R[2][j]));
+}
+// Which attachment is drawn at a point of the canvas: each is drawn once in a colour of its own, and that pixel read.
+function attachmentAt(at, rect) {
+  const { gl } = skinView, s = viewedSkin();
+  if (!gl || !s) return null;
+  const scene = sceneOf(s), u = (name) => gl.getUniformLocation(skinView.program, name);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(skinView.program);
+  gl.enable(gl.DEPTH_TEST);
+  gl.uniform1f(u("look"), 3);
+  gl.uniform1f(u("lift"), 0);
+  const ids = [];
+  for (const m of skinView.meshes) {
+    const a = m.attachment ? scene.attachments.find((x) => x.id === m.attachment) : null;
+    if (m.attachment && (!a || !a.visible)) continue;
+    for (const [name, buffer, size] of [["p", m.pos, 3], ["t", m.uv, 2], ["n", m.nor, 3]]) { const loc = gl.getAttribLocation(skinView.program, name); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0); }
+    gl.uniformMatrix4fv(u("model"), false, a ? attachmentMatrix(a) : IDENTITY);
+    if (a) ids.push(a.id);
+    gl.uniform3fv(u("tint"), [a ? ids.length / 255 : 0, 0, 0]);   // the tool itself hides what is behind it, and is nobody
+    gl.drawArrays(gl.TRIANGLES, 0, a ? m.count : m.groups.reduce((n, g) => Math.max(n, g.start + g.count), 0));
+  }
+  const px = new Uint8Array(4);
+  gl.readPixels(Math.round((at[0] / rect.width) * gl.canvas.width), Math.round((1 - at[1] / rect.height) * gl.canvas.height), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  drawSkinView();
+  return px[3] > 0 && px[0] > 0 ? ids[px[0] - 1] ?? null : null;
+}
+
+const skinPartUrl = (s, part) => (s.models[part.name] ? `api/skins/${s.guid}/models/${encodeURIComponent(part.name)}?v=${s.models[part.name]}` : part.model ? `api/skins/game-models/${encodeURIComponent(part.model)}` : null);
+// what the view shows of the tool: every part at its full detail (not the LOD1, LOD2... copies made for far away)
+const skinViewParts = (s) => s.parts.filter((p) => !/LOD[1-9]\d*$/i.test(p.name) && skinPartUrl(s, p));
+const sceneFiles = new Map();   // models already fetched, so a redraw of the page doesn't fetch them again
+const sceneFile = (url) => {
+  if (!sceneFiles.has(url)) sceneFiles.set(url, fetch(url, { credentials: "same-origin", headers: { "x-blueprint-panel": "1" } }).then((r) => (r.ok ? r.text() : "")).catch(() => ""));
+  return sceneFiles.get(url);
+};
+
+async function startSkinView() {
+  const canvas = document.querySelector("[data-skin-view]");
+  const s = canvas && ui.skins?.skins.find((x) => x.guid === canvas.dataset.skinView);
+  if (!canvas || !s) { skinView.gl = null; return; }
+  const token = ++skinView.token;
+  const gl = canvas.getContext("webgl", { antialias: true, alpha: true });
+  const note = canvas.parentElement.querySelector("[data-skin-view-note]");
+  if (!gl) { if (note) note.textContent = "This browser can't draw 3D here."; return; }
+  if (skinView.guid !== s.guid) { skinView.yaw = 0.7; skinView.pitch = 0.25; skinView.zoom = 1; }
+  const program = (vs, fs) => {
+    const p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) console.error("skin view shader:", gl.getShaderInfoLog(sh));
+      gl.attachShader(p, sh);
+    }
+    gl.linkProgram(p);
+    return p;
+  };
+  Object.assign(skinView, { guid: s.guid, gl, meshes: [], texture: gl.createTexture(), hasTexture: false, program: program(VIEW_VS, VIEW_FS), lines: program(LINE_VS, LINE_FS), lineBuffer: gl.createBuffer() });
+  const picture = (texture, img) => {
+    // a power-of-two copy, so it can repeat and be smoothed
+    const side = Math.min(2048, 2 ** Math.round(Math.log2(Math.max(img.width, img.height))));
+    const c = document.createElement("canvas");
+    c.width = c.height = side;
+    c.getContext("2d").drawImage(img, 0, 0, side, side);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  };
+  gl.bindTexture(gl.TEXTURE_2D, skinView.texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([140, 158, 184, 255]));
+
+  const parts = skinViewParts(s), scene = sceneOf(s);
+  const [partTexts, attachmentTexts] = await Promise.all([
+    Promise.all(parts.map((p) => sceneFile(skinPartUrl(s, p)))),
+    Promise.all(scene.attachments.map((a) => (a.model === null ? "" : sceneFile(`api/skins/${s.guid}/attachments/${a.id}/model?v=${a.model}`)))),
+  ]);
+  if (token !== skinView.token || !canvas.isConnected) return;
+  const buffer = (data) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
+  let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity], triangles = 0;
+  for (const text of partTexts) {
+    const m = text ? parseObj(text) : null;
+    if (!m || !m.positions.length) continue;
+    for (let i = 0; i < m.positions.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], m.positions[i + k]); max[k] = Math.max(max[k], m.positions[i + k]); }
+    skinView.meshes.push({ pos: buffer(m.positions), uv: buffer(m.uvs), nor: buffer(m.normals), groups: m.groups });
+    triangles += m.positions.length / 9;
+  }
+  scene.attachments.forEach((a, i) => {
+    const m = attachmentTexts[i] ? parseObj(attachmentTexts[i]) : null;
+    if (!m || !m.positions.length) return;
+    const mesh = { pos: buffer(m.positions), uv: buffer(m.uvs), nor: buffer(m.normals), count: m.positions.length / 3, attachment: a.id, texture: null };
+    skinView.meshes.push(mesh);
+    if (a.texture !== null) {
+      const img = new Image();
+      img.onload = () => { if (token !== skinView.token) return; mesh.texture = gl.createTexture(); picture(mesh.texture, img); drawSkinView(); };
+      img.src = `api/skins/${s.guid}/attachments/${a.id}/texture?v=${a.texture}`;
+    }
+  });
+  if (min[0] === Infinity) { min = [-0.1, -0.1, -0.1]; max = [0.1, 0.1, 0.1]; }   // a tool with no model to show: room for attachments anyway
+  skinView.centre = min.map((x, k) => (x + max[k]) / 2);
+  skinView.radius = Math.max(0.01, Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2);
+  if (note) {
+    note.textContent = (parts.length ? `${parts.map((p) => p.name + (s.models[p.name] ? " (yours)" : "")).join(", ")} · ${triangles} triangles. ` : s.parts.length ? "The game's models for this tool haven't been exported on the server's PC. " : "This tool has no model of its own to show here. ")
+      + "Drag to turn, middle button to slide, scroll to zoom, click an attachment to pick it.";
+  }
+  drawSkinView();
+  const url = s.textures.base !== null ? skinTextureUrl(s, "base") : skinTemplateUrl(skinBaseOf(s), "base");
+  if (!url) return;
+  const img = new Image();
+  img.onload = () => { if (token !== skinView.token) return; picture(skinView.texture, img); skinView.hasTexture = true; drawSkinView(); };
+  img.src = url;
+}
+
+// The pointer in the view, as in Unity's scene view: a handle drags the attachment (hold Ctrl to snap); anywhere else
+// turns the view (so do the right button and Alt), the middle button slides it; a click picks what is under it.
+document.addEventListener("pointerdown", (event) => {
+  const canvas = event.target.closest?.("[data-skin-view]");
+  if (!canvas || !skinView.mvp) return;
+  canvas.setPointerCapture(event.pointerId);
+  canvas.focus({ preventScroll: true });
+  if (event.button === 1) event.preventDefault();   // (no scrolling the page with the middle button here)
+  const rect = canvas.getBoundingClientRect(), at0 = [event.clientX - rect.left, event.clientY - rect.top];
+  const grabbed = event.button === 0 && !event.altKey ? gizmoAt(at0, rect) : null;
+  const a = pickedAttachment();
+  let x = event.clientX, y = event.clientY, travelled = 0, move;
+  if (!grabbed) {
+    move = (e) => {
+      const dx = e.clientX - x, dy = e.clientY - y;
+      travelled += Math.abs(dx) + Math.abs(dy);
+      if (event.button === 1) {   // slide the view
+        const r = skinView.rot, k = (2 * skinView.dist * Math.tan(0.35)) / rect.height;
+        for (let i = 0; i < 3; i++) skinView.centre[i] -= (r[i * 4] * dx - r[i * 4 + 1] * dy) * k;
+      } else {
+        skinView.yaw += dx * 0.01;
+        skinView.pitch = Math.max(-1.5, Math.min(1.5, skinView.pitch + dy * 0.01));
+      }
+      x = e.clientX; y = e.clientY;
+      drawSkinView();
+    };
+  } else {
+    const h = grabbed.handle, tool = ui.skinTool3d, m = gizmoMatrix(a), L = gizmoSize();
+    const start = { position: [...a.position], rotation: [...a.rotation], scale: [...a.scale], rows: anglesToRows(a.rotation) };
+    const origin = sceneToScreen(a.position, rect);
+    // an arrow, on screen: from the attachment to the arrow's tip
+    const arrow = h.line ? (() => { const tip = sceneToScreen(transformPoint(m, h.line[1]), rect); return [tip[0] - origin[0], tip[1] - origin[1]]; })() : null;
+    const along = (dx, dy) => (dx * arrow[0] + dy * arrow[1]) / (arrow[0] * arrow[0] + arrow[1] * arrow[1] || 1);   // in arrow lengths
+    const ray0 = sceneRay(at0, rect), normal = h.plane !== undefined ? AXES[h.plane] : ray0.back, hit0 = rayOnPlane(ray0, start.position, normal);
+    const snapTo = (value, step) => (step > 0 ? Math.round(value / step) * step : value);
+    skinView.hot = h.id;
+    move = (e) => {
+      const dx = e.clientX - x, dy = e.clientY - y, snap = e.ctrlKey;
+      if (tool === "move") {
+        if (h.axis !== undefined) {
+          a.position[h.axis] = start.position[h.axis] + along(dx, dy) * L;
+          if (snap) a.position[h.axis] = snapTo(a.position[h.axis], ui.skinSnap.move);
+        } else {
+          const hit = rayOnPlane(sceneRay([e.clientX - rect.left, e.clientY - rect.top], rect), start.position, normal);
+          if (hit && hit0) for (let k = 0; k < 3; k++) {
+            if (h.plane === k) continue;
+            a.position[k] = start.position[k] + hit[k] - hit0[k];
+            if (snap) a.position[k] = snapTo(a.position[k], ui.skinSnap.move);
+          }
+        }
+      } else if (tool === "rotate") {
+        // along the ring, where it was grabbed: that many degrees around the ring's direction, on top of how it was turned
+        const t = grabbed.tangent, len = Math.hypot(t[0], t[1]) || 1;
+        let angle = ((dx * t[0] + dy * t[1]) / len) * 0.6;
+        if (snap) angle = snapTo(angle, ui.skinSnap.rotate);
+        a.rotation = rowsToAngles(turnAround(h.axis, angle, start.rows)).map((d) => Math.round(d * 1000) / 1000);
+      } else {
+        const factor = Math.max(0.02, h.axis !== undefined ? 1 + along(dx, dy) : 1 + (dx - dy) * 0.006);
+        for (let k = 0; k < 3; k++) {
+          if (h.axis !== undefined && k !== h.axis) continue;
+          a.scale[k] = start.scale[k] * factor;
+          if (snap) a.scale[k] = Math.max(ui.skinSnap.scale, snapTo(Math.abs(a.scale[k]), ui.skinSnap.scale)) * (start.scale[k] < 0 ? -1 : 1);
+        }
+      }
+      sceneFields();
+      sceneChanged();
+    };
+  }
+  const up = (e) => {
+    canvas.removeEventListener("pointermove", move); canvas.removeEventListener("pointerup", up); canvas.removeEventListener("pointercancel", up);
+    if (!grabbed && event.button === 0 && travelled < 4 && e.type === "pointerup") {   // a click: pick what is there
+      const id = attachmentAt(at0, rect);
+      if (id !== ui.skinPicked) { ui.skinPicked = id; render(); }
+    }
+  };
+  canvas.addEventListener("pointermove", move);
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", up);
+});
+// the handle under the pointer lights up
+document.addEventListener("pointermove", (event) => {
+  const canvas = event.target.closest?.("[data-skin-view]");
+  if (!canvas || event.buttons || !skinView.mvp) return;
+  const rect = canvas.getBoundingClientRect(), hot = gizmoAt([event.clientX - rect.left, event.clientY - rect.top], rect)?.handle.id ?? null;
+  if (hot !== skinView.hot) { skinView.hot = hot; canvas.style.cursor = hot ? "pointer" : ""; drawSkinView(); }
+});
+document.addEventListener("contextmenu", (event) => { if (event.target.closest?.("[data-skin-view]")) event.preventDefault(); });
+// renaming in the list, as in Unity's hierarchy: double-click or F2, Enter keeps it, Escape doesn't
+const sceneRenameStart = (id) => { ui.skinPicked = id; ui.skinRenaming = id; render(`[data-scene-rename="${id}"]`); document.querySelector(`[data-scene-rename="${id}"]`)?.select(); };
+function sceneRenameEnd(el, keep) {
+  if (ui.skinRenaming !== el.dataset.sceneRename) return;
+  const s = viewedSkin(), a = s && sceneOf(s).attachments.find((x) => x.id === el.dataset.sceneRename), name = el.value.trim();
+  ui.skinRenaming = null;
+  if (keep && a && name && name !== a.name) { a.name = name; sceneOf(s).dirty = true; }
+  render(`[data-action="scene-pick"][data-id="${el.dataset.sceneRename}"]`);
+}
+document.addEventListener("dblclick", (event) => { const el = event.target.closest?.('[data-action="scene-pick"]'); if (el) sceneRenameStart(el.dataset.id); });
+document.addEventListener("keydown", (event) => {
+  const pick = event.target.closest?.('[data-action="scene-pick"]');
+  if (pick && event.key === "F2") { event.preventDefault(); return sceneRenameStart(pick.dataset.id); }
+  if (event.target.dataset?.sceneRename && (event.key === "Enter" || event.key === "Escape")) { event.preventDefault(); sceneRenameEnd(event.target, event.key === "Enter"); }
+});
+document.addEventListener("focusout", (event) => { if (event.target.dataset?.sceneRename) sceneRenameEnd(event.target, true); });   // the right button turns the view
+document.addEventListener("wheel", (event) => {
+  if (!event.target.closest?.("[data-skin-view]")) return;
+  event.preventDefault();
+  skinView.zoom = Math.max(0.3, Math.min(6, skinView.zoom * (event.deltaY < 0 ? 1.12 : 0.89)));
+  drawSkinView();
+}, { passive: false });
+document.addEventListener("keydown", (event) => {
+  // the view by keyboard: arrows turn it, + and - zoom, Q W E R pick the tool, F looks at the picked attachment
+  if (!event.target.matches?.("[data-skin-view]") || event.ctrlKey || event.metaKey || event.altKey) return;
+  const step = { ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, -0.15], ArrowDown: [0, 0.15] }[event.key];
+  const tool = { q: "look", w: "move", e: "rotate", r: "scale" }[event.key.toLowerCase()];
+  if (step) { skinView.yaw += step[0]; skinView.pitch = Math.max(-1.5, Math.min(1.5, skinView.pitch + step[1])); }
+  else if (event.key === "+" || event.key === "=") skinView.zoom = Math.min(6, skinView.zoom * 1.12);
+  else if (event.key === "-") skinView.zoom = Math.max(0.3, skinView.zoom * 0.89);
+  else if (event.key.toLowerCase() === "f") { const a = pickedAttachment(); if (a) skinView.centre = [...a.position]; }
+  else if (tool) {
+    ui.skinTool3d = tool;
+    for (const b of document.querySelectorAll('[data-action="scene-tool"]')) { const on = b.dataset.tool === tool; b.classList.toggle("btn-primary", on); b.classList.toggle("btn-quiet", !on); b.setAttribute("aria-pressed", on); }
+  } else return;
+  event.preventDefault();
+  drawSkinView();
+});
+
+const uploadSkinModel = (guid, part, file, allLods) =>
+  panelUpload(`api/skins/${guid}/models/${encodeURIComponent(part)}${allLods ? "?lods=1" : ""}`, new Blob([file], { type: "application/octet-stream" })).then((v) => { sceneFiles.clear(); ui.skins = v; ui.skinView = guid; render(); });
+
+// ---- the texture editor: paint on a skin's colour texture, shift its colours, put a picture on it ----
+// Layers: the picture it started from (with the colour sliders applied) and, over it, what has been painted or placed.
+function openTextureEditor({ title, url, save }) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "bn-dialog tex-editor";
+  dialog.innerHTML = `
+    <form method="dialog" novalidate>
+      <header class="tex-head"><h2>${esc(title)}</h2><button class="btn btn-quiet" type="button" data-tex="close">Close</button></header>
+      <div class="tex-body">
+        <div class="tex-stage"><canvas data-tex="canvas" tabindex="0" aria-label="The texture. Drag to paint."></canvas></div>
+        <div class="tex-tools">
+          <fieldset><legend>Colours of the whole texture</legend>
+            <label>Hue <input type="range" min="-180" max="180" value="0" data-tex="hue"></label>
+            <label>Saturation <input type="range" min="0" max="200" value="100" data-tex="sat"></label>
+            <label>Brightness <input type="range" min="0" max="200" value="100" data-tex="bri"></label>
+            <label>Contrast <input type="range" min="0" max="200" value="100" data-tex="con"></label>
+          </fieldset>
+          <fieldset><legend>Brush</legend>
+            <label>Colour <input type="color" value="#2f6bff" data-tex="colour"> <input class="input tex-hex" value="#2f6bff" maxlength="7" spellcheck="false" data-tex="hex" aria-label="Brush colour value"></label>
+            <label>Size <input type="range" min="1" max="200" value="24" data-tex="size"></label>
+            <label>Softness <input type="range" min="0" max="100" value="20" data-tex="soft"></label>
+            <label class="check"><input type="checkbox" data-tex="erase"> Erase paint (back to the texture underneath)</label>
+            <button class="btn btn-quiet" type="button" data-tex="fill">Fill everything with this colour</button>
+          </fieldset>
+          <fieldset><legend>Picture (a logo, a decal)</legend>
+            <label class="btn btn-quiet">Choose a picture<input type="file" accept="image/*" hidden data-tex="stamp-file"></label>
+            <div data-tex="stamp-tools" hidden>
+              <label>Across <input type="range" min="0" max="100" value="50" data-tex="sx"></label>
+              <label>Down <input type="range" min="0" max="100" value="50" data-tex="sy"></label>
+              <label>Size <input type="range" min="1" max="100" value="30" data-tex="ss"></label>
+              <label>Turn <input type="range" min="-180" max="180" value="0" data-tex="sr"></label>
+              <button class="btn" type="button" data-tex="stamp-place">Place it</button>
+              <button class="btn btn-quiet" type="button" data-tex="stamp-cancel">Take it away</button>
+            </div>
+          </fieldset>
+          <div class="tex-actions">
+            <button class="btn btn-quiet" type="button" data-tex="undo">Undo</button>
+            <button class="btn btn-quiet" type="button" data-tex="reset">Start over</button>
+            <button class="btn btn-quiet" type="button" data-tex="download">Download PNG</button>
+            <button class="btn btn-primary" type="button" data-tex="save">Save to the skin</button>
+          </div>
+          <p class="hint" data-tex="status">Loading the texture...</p>
+        </div>
+      </div>
+    </form>`;
+  const q = (name) => dialog.querySelector(`[data-tex="${name}"]`);
+  const canvas = q("canvas"), ctx = canvas.getContext("2d");
+  const paint = document.createElement("canvas"), pctx = paint.getContext("2d", { willReadFrequently: true });
+  const shut = () => { dialog.close(); dialog.remove(); };   // (removed here too: a hidden tab is slow to say "closed")
+  let base = null, stamp = null, undo = [], drawing = false, last = null, dirty = false;
+  const filter = () => `hue-rotate(${q("hue").value}deg) saturate(${q("sat").value}%) brightness(${q("bri").value}%) contrast(${q("con").value}%)`;
+  const stampBox = () => {
+    const size = (q("ss").value / 100) * canvas.width, w = size, h = size * (stamp.height / stamp.width);
+    return { x: (q("sx").value / 100) * canvas.width, y: (q("sy").value / 100) * canvas.height, w, h, turn: (q("sr").value * Math.PI) / 180 };
+  };
+  const drawStamp = (c) => { const b = stampBox(); c.save(); c.translate(b.x, b.y); c.rotate(b.turn); c.drawImage(stamp, -b.w / 2, -b.h / 2, b.w, b.h); c.restore(); };
+  const redraw = () => {
+    if (!base) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.filter = filter();
+    ctx.drawImage(base, 0, 0, canvas.width, canvas.height);
+    ctx.filter = "none";
+    ctx.drawImage(paint, 0, 0);
+    if (stamp) drawStamp(ctx);
+  };
+  const remember = () => { undo.push(pctx.getImageData(0, 0, paint.width, paint.height)); if (undo.length > 12) undo.shift(); dirty = true; };
+  const spot = (event) => { const r = canvas.getBoundingClientRect(); return [((event.clientX - r.left) / r.width) * canvas.width, ((event.clientY - r.top) / r.height) * canvas.height]; };
+  const stroke = (from, to) => {
+    const size = Number(q("size").value) * (canvas.width / 1024), soft = q("soft").value / 100;
+    pctx.save();
+    pctx.globalCompositeOperation = q("erase").checked ? "destination-out" : "source-over";
+    pctx.strokeStyle = q("colour").value;
+    pctx.lineWidth = size; pctx.lineCap = "round"; pctx.lineJoin = "round";
+    pctx.filter = soft > 0 ? `blur(${(size * soft * 0.35).toFixed(1)}px)` : "none";
+    pctx.beginPath(); pctx.moveTo(...from); pctx.lineTo(to[0] + 0.01, to[1] + 0.01); pctx.stroke();
+    pctx.restore();
+  };
+  canvas.addEventListener("pointerdown", (event) => { if (!base || stamp) return; canvas.setPointerCapture(event.pointerId); remember(); drawing = true; last = spot(event); stroke(last, last); redraw(); });
+  canvas.addEventListener("pointermove", (event) => {
+    if (stamp && event.buttons) { const [x, y] = spot(event); q("sx").value = (x / canvas.width) * 100; q("sy").value = (y / canvas.height) * 100; return redraw(); }
+    if (!drawing) return;
+    const now = spot(event); stroke(last, now); last = now; redraw();
+  });
+  const stop = () => { drawing = false; };
+  canvas.addEventListener("pointerup", stop);
+  canvas.addEventListener("pointercancel", stop);
+  dialog.addEventListener("input", (event) => {
+    const t = event.target.dataset.tex;
+    if (t === "colour") q("hex").value = event.target.value;
+    if (t === "hex" && /^#[0-9a-f]{6}$/i.test(event.target.value)) q("colour").value = event.target.value.toLowerCase();
+    if (["hue", "sat", "bri", "con"].includes(t)) dirty = true;
+    redraw();
+  });
+  dialog.addEventListener("change", (event) => {
+    if (event.target.dataset.tex !== "stamp-file" || !event.target.files?.[0]) return;
+    createImageBitmap(event.target.files[0]).then((bitmap) => { stamp = bitmap; q("stamp-tools").hidden = false; q("status").textContent = "Drag the picture where it goes, then Place it."; redraw(); })
+      .catch(() => { q("status").textContent = "That file isn't a picture this browser can open."; });
+    event.target.value = "";
+  });
+  const finished = () => new Promise((resolve) => { const s = stamp; stamp = null; redraw(); stamp = s; canvas.toBlob(resolve, "image/png"); });
+  dialog.addEventListener("click", async (event) => {
+    const t = event.target.closest("[data-tex]")?.dataset.tex;
+    if (event.target === dialog || t === "close") { if (!dirty || await ask("Close without saving what you changed?", { yes: "Close", danger: false })) shut(); return; }
+    if (t === "fill") { remember(); pctx.fillStyle = q("colour").value; pctx.fillRect(0, 0, paint.width, paint.height); redraw(); }
+    if (t === "stamp-place" && stamp) { remember(); drawStamp(pctx); stamp = null; q("stamp-tools").hidden = true; q("status").textContent = "Placed."; redraw(); }
+    if (t === "stamp-cancel") { stamp = null; q("stamp-tools").hidden = true; redraw(); }
+    if (t === "undo" && undo.length) { pctx.putImageData(undo.pop(), 0, 0); redraw(); }
+    if (t === "reset") { remember(); pctx.clearRect(0, 0, paint.width, paint.height); for (const k of ["hue", "sat", "bri", "con"]) q(k).value = k === "hue" ? 0 : 100; redraw(); }
+    if (t === "download") { const blob = await finished(); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "texture.png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); redraw(); }
+    if (t === "save") {
+      q("status").textContent = "Saving...";
+      try { await save(await finished()); dirty = false; shut(); toast("Texture saved"); } catch (err) { q("status").textContent = err.message; redraw(); }
+    }
+  });
+  dialog.addEventListener("cancel", (event) => { if (dirty) { event.preventDefault(); q("close").click(); } });
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  const img = new Image();
+  img.onload = () => {
+    const scale = Math.min(1, 2048 / Math.max(img.width, img.height));
+    canvas.width = paint.width = Math.round(img.width * scale);
+    canvas.height = paint.height = Math.round(img.height * scale);
+    base = img;
+    q("status").textContent = `${canvas.width} x ${canvas.height}. Drag on the texture to paint.`;
+    redraw();
+  };
+  img.onerror = () => {
+    // nothing to start from: a plain grey one
+    canvas.width = canvas.height = paint.width = paint.height = 1024;
+    const blank = document.createElement("canvas"); blank.width = blank.height = 8;
+    const b = blank.getContext("2d"); b.fillStyle = "#8c9eb8"; b.fillRect(0, 0, 8, 8);
+    base = blank;
+    q("status").textContent = "No texture to start from, so a plain one. Drag to paint.";
+    redraw();
+  };
+  img.src = url ?? "data:,";
+}
+
+// A normal map from a picture: bright = raised. Each pixel's slope becomes its colour (the usual blue-ish map).
+async function normalFromColour(blob, strength) {
+  const img = await createImageBitmap(blob);
+  const scale = Math.min(1, 2048 / Math.max(img.width, img.height));
+  const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  const src = ctx.getImageData(0, 0, w, h), out = ctx.createImageData(w, h);
+  const height = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) height[i] = (0.299 * src.data[i * 4] + 0.587 * src.data[i * 4 + 1] + 0.114 * src.data[i * 4 + 2]) / 255;
+  for (let y = 0; y < h; y++) {
+    const up = ((y + h - 1) % h) * w, down = ((y + 1) % h) * w, row = y * w;
+    for (let x = 0; x < w; x++) {
+      const nx = -(height[row + (x + 1) % w] - height[row + (x + w - 1) % w]) * strength;
+      const ny = (height[down + x] - height[up + x]) * strength; // rows run downwards, the map's green runs up
+      const len = Math.hypot(nx, ny, 1), i = (row + x) * 4;
+      out.data[i] = Math.round((nx / len * 0.5 + 0.5) * 255);
+      out.data[i + 1] = Math.round((ny / len * 0.5 + 0.5) * 255);
+      out.data[i + 2] = Math.round((1 / len * 0.5 + 0.5) * 255);
+      out.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(out, 0, 0);
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+}
+
+// One flat shine for the whole tool: how reflective (0-1) in the colour, how glossy (0-1) in the transparency.
+function plainSpec(reflective, glossy) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 8;
+  const ctx = canvas.getContext("2d");
+  const data = ctx.createImageData(8, 8), c = Math.round(reflective * 255), a = Math.round(glossy * 255);
+  for (let i = 0; i < 64; i++) { data.data[i * 4] = c; data.data[i * 4 + 1] = c; data.data[i * 4 + 2] = c; data.data[i * 4 + 3] = a; }
+  ctx.putImageData(data, 0, 0);
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+}
+const uploadSkinTexture = (guid, slot, blob) =>
+  panelUpload(`api/skins/${guid}/textures/${slot}`, new Blob([blob], { type: "application/octet-stream" })).then((v) => { ui.skins = v; render(); });
+
+// ---- Clothing: custom looks for the game's avatar items (GET /looks). The game side is in kb/systems/avatar-items.md ----
+// A look is one material: a mask texture whose red, green and blue areas are filled with the look's colours (black
+// takes the base colour), an optional logo on top, and cloth normal/shine maps. Two builders make new ones:
+// a recolour keeps everything of an existing look but its colours; a custom look can also bring its own textures.
+const LOOK_SLOT_INFO = {
+  base: ["Mask", "Which colour goes where: its red, green and blue areas take the three area colours, black takes the base colour."],
+  decal: ["Logo", "A picture on top (a shirt's print), tinted by the logo colour. Transparent where there is none. Only on items that have a logo."],
+  normal: ["Normal map", "Fake surface detail (weave, seams). Empty keeps the item's own."],
+  spec: ["Shine", "Where it is shiny and how sharp the shine is. Empty keeps the item's own."],
+  emission: ["Glow", "Parts that light up on their own. Only on items that glow."],
+};
+const LOOK_AREAS = ["_Base_Col", "_Red_Col", "_Green_Col", "_Blue_Col"];
+const lookTextureUrl = (l, slot) => `api/looks/${l.guid}/textures/${slot}?v=${l.textures[slot]}`;
+const lookTemplateUrl = (name) => `api/looks/templates/${encodeURIComponent(name)}`;
+const swatchDots = (colors) => `<span class="look-dots" aria-hidden="true">${LOOK_AREAS.filter((c) => colors[c]).map((c) => `<i style="background:${esc(colors[c])}"></i>`).join("")}</span>`;
+// what a card shows: the saved look with whatever has been changed and not saved yet
+const lookColours = (l) => ({ ...l.colors, ...(ui.lookDraft[l.guid] ?? {}) });
+
+function clothingPage() {
+  const v = ui.looks;
+  const head = `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Clothing</h1>
+      <p class="lede">New looks for Rec Room's own clothing. A look is a new swatch on an item: the same shape, with colours (and, for custom looks, textures) of your own. Players with the Blueprint patch see them; gift one to a player the same way as any other clothing.</p>
+    </header>`;
+  if (!v) return head + '<section class="section"><p class="hint">Loading...</p></section>';
+  const kind = ui.lookKind === "custom" ? "custom" : "recolor";
+  const swatches = ui.lookSwatches ?? [];
+  const picked = swatches.find((b) => b.desc === ui.lookPick) ?? null;
+  const results = (ui.lookBases ?? []).map((b) => `
+    <button class="look-swatch${picked && b.item === picked.item ? " is-on" : ""}" type="button" data-action="look-item" data-item="${esc(b.item)}" data-desc="${esc(b.desc)}">${swatchDots(b.colors)}<span>${esc(b.name)}</span></button>`).join("");
+  const builder = `
+    <section class="section">
+      <div class="section-head"><div><h2>New look</h2>
+        <p>${kind === "recolor"
+          ? "Recolour builder: pick an item, pick one of its swatches to start from, then change its colours to anything. It keeps that swatch's material, mask, normal map and logo."
+          : "Custom clothing builder: pick an item and a swatch to start from, then replace any of its textures with your own (a new mask, a new logo, a normal map) and set any colours."}</p></div>
+        <div class="look-tabs" role="tablist">
+          <button class="btn${kind === "recolor" ? " btn-primary" : " btn-quiet"}" type="button" role="tab" aria-selected="${kind === "recolor"}" data-action="look-kind" data-kind="recolor">Recolour builder</button>
+          <button class="btn${kind === "custom" ? " btn-primary" : " btn-quiet"}" type="button" role="tab" aria-selected="${kind === "custom"}" data-action="look-kind" data-kind="custom">Custom clothing builder</button>
+        </div></div>
+      <div class="field"><label for="look-search">1. Find an item</label>
+        <input class="input" id="look-search" data-input="look-search" value="${esc(ui.lookSearch)}" placeholder="tee, hoodie, beanie..." autocomplete="off"></div>
+      ${ui.lookSearch.trim() ? `<div class="look-results">${results || '<p class="hint">Nothing in the game is called that.</p>'}</div>` : ""}
+      ${swatches.length ? `
+        <div class="field"><label>2. Start from one of its swatches (${swatches.length})</label>
+          <div class="look-results">${swatches.map((b) => `<button class="look-swatch${b === picked ? " is-on" : ""}" type="button" data-action="look-swatch" data-desc="${esc(b.desc)}" title="${esc(b.material)}">${swatchDots(b.colors)}<span>${esc(b.name)}</span></button>`).join("")}</div></div>` : ""}
+      ${picked ? `
+        <form class="look-new" data-form="look-new" novalidate>
+          <div class="field"><label for="look-name">3. Name it</label><input class="input" id="look-name" name="name" maxlength="60" value="${esc((picked.name + " (Blueprint)").slice(0, 60))}" autocomplete="off"></div>
+          <button class="btn btn-primary" type="submit">Create ${kind === "recolor" ? "recolour" : "custom look"}</button>
+        </form>` : ""}
+    </section>`;
+
+  const cards = v.looks.map((l) => {
+    const colours = lookColours(l), base = l.base;
+    const dirty = !!ui.lookDraft[l.guid];
+    const rows = Object.keys(v.colours).filter((c) => c in colours).map((c) => `
+      <div class="look-colour">
+        <span>${esc(v.colours[c])}</span>
+        <input type="color" value="${esc(colours[c])}" data-look-colour="${c}" aria-label="${esc(v.colours[c])} colour">
+        <input class="input" value="${esc(colours[c])}" maxlength="7" spellcheck="false" data-look-hex="${c}" aria-label="${esc(v.colours[c])} colour value">
+        ${base?.colors[c] ? `<button class="btn btn-quiet" type="button" data-action="look-colour-reset" data-guid="${l.guid}" data-key="${c}" title="Back to ${esc(base.name)}'s ${esc(base.colors[c])}">Reset</button>` : ""}
+      </div>`).join("");
+    const decal = l.decal ?? base?.decal;
+    const hasLogo = l.kind === "custom" && (l.textures.decal !== null || !!base?.textures.decal);
+    const extras = l.kind !== "custom" ? "" : `
+      ${hasLogo ? `<div class="look-colour"><span>Logo size and place</span>
+        ${["Width", "Height", "Across", "Up"].map((label, i) => `<input class="input look-num" type="number" step="0.01" value="${decal ? decal[i] : i < 2 ? 1 : 0}" data-look-decal="${i}" title="${label}${i < 2 ? ": bigger number = smaller logo" : ""}" aria-label="Logo ${label.toLowerCase()}">`).join("")}</div>` : ""}
+      <div class="look-colour"><span>Glow strength</span><input class="input look-num" type="number" min="0" max="20" step="0.1" value="${l.glow ?? base?.glow ?? 0}" data-look-glow aria-label="Glow strength"></div>`;
+    const slots = l.kind !== "custom" ? "" : `<div class="skin-slots">${Object.keys(v.slots).map((slot) => {
+      const [label, what] = LOOK_SLOT_INFO[slot];
+      const has = l.textures[slot] !== null;
+      const template = base?.templates[slot];
+      return `
+        <div class="skin-slot">
+          <div class="skin-thumb${has || template ? "" : " is-empty"}">${has ? `<img src="${lookTextureUrl(l, slot)}" alt="${label} texture of ${esc(l.name)}" loading="lazy">` : template ? `<img class="is-base" src="${lookTemplateUrl(template)}" alt="${esc(base.name)}'s ${label.toLowerCase()}" loading="lazy">` : `<span>${base?.textures[slot] ? "the item's own" : "none"}</span>`}</div>
+          <strong>${label}${has ? "" : template || base?.textures[slot] ? " (the item's own)" : ""}</strong>
+          <span class="hint">${what}</span>
+          <div class="skin-slot-actions">
+            <label class="btn btn-quiet">${has ? "Replace" : "Upload"}<input type="file" accept="image/png,image/jpeg" hidden data-action-file="look-texture" data-guid="${l.guid}" data-slot="${slot}"></label>
+            ${template ? `<a class="btn btn-quiet" href="${lookTemplateUrl(template)}" download="${esc(template)}.png">Download the item's</a>` : ""}
+            ${slot === "base" || slot === "decal" || slot === "emission" ? `<button class="btn btn-quiet" type="button" data-action="look-texture-edit" data-guid="${l.guid}" data-slot="${slot}">Edit</button>` : ""}
+            ${has ? `<button class="btn btn-quiet" type="button" data-action="look-texture-remove" data-guid="${l.guid}" data-slot="${slot}">Remove</button>` : ""}
+          </div>
+        </div>`;
+    }).join("")}</div>`;
+    return `
+      <article class="section look-card" data-look="${l.guid}">
+        <form data-form="look-edit" data-guid="${l.guid}" novalidate>
+          <div class="skin-head">
+            <input class="input" name="name" value="${esc(l.name)}" maxlength="60" aria-label="Look name">
+            <span class="chip">${l.kind === "custom" ? "Custom" : "Recolour"}</span>
+            <span class="secondary inline">of ${esc(base?.name ?? "an item that no longer exists")}</span>
+            <label class="check"><input type="checkbox" name="enabled"${l.enabled ? " checked" : ""}> In the game</label>
+            <button class="btn${dirty ? " btn-primary" : ""}" type="submit">Save${dirty ? " changes" : ""}</button>
+            <button class="btn btn-quiet" type="button" data-action="look-delete" data-guid="${l.guid}">Delete</button>
+          </div>
+          <div class="look-body">
+            <figure class="look-figure">
+              <canvas class="look-preview" width="320" height="320" data-look-preview="${l.guid}" role="img" aria-label="Flat preview of ${esc(l.name)}"></canvas>
+              <figcaption class="hint">Flat preview: the item's texture laid out, with these colours.</figcaption>
+            </figure>
+            <div class="look-colours">${rows}${extras}</div>
+          </div>
+        </form>
+        ${slots}
+        <p class="hint">Item id: <code>${esc(l.desc)}</code> · made by ${esc(l.createdBy || "?")} ${when(l.createdAt)}.${l.kind === "custom" ? " Textures follow the item's layout: download the item's own and paint over it. 1024 x 1024 works best." : ""}</p>
+      </article>`;
+  }).join("");
+  return head + builder + (cards || '<section class="section"><p class="hint">No custom looks yet.</p></section>');
+}
+
+// The flat previews. A mask's pixels are kept per card, so dragging a colour only re-mixes them.
+const lookImages = new Map();
+function lookImage(url) {
+  if (!lookImages.has(url)) lookImages.set(url, new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  }));
+  return lookImages.get(url);
+}
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+
+async function paintLook(canvas) {
+  const l = ui.looks?.looks.find((x) => x.guid === canvas.dataset.lookPreview);
+  if (!l) return;
+  const card = canvas.closest(".look-card"), size = canvas.width, ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const maskUrl = l.textures.base !== null ? lookTextureUrl(l, "base") : l.base?.templates.base ? lookTemplateUrl(l.base.templates.base) : null;
+  const decalUrl = l.textures.decal !== null ? lookTextureUrl(l, "decal") : l.base?.templates.decal ? lookTemplateUrl(l.base.templates.decal) : null;
+  if (canvas._maskUrl !== maskUrl) {
+    canvas._maskUrl = maskUrl;
+    canvas._mask = null;
+    const img = maskUrl ? await lookImage(maskUrl) : null;
+    if (canvas._maskUrl !== maskUrl || !canvas.isConnected) return;
+    if (img) {
+      ctx.globalCompositeOperation = "copy";
+      ctx.drawImage(img, 0, 0, size, size);
+      ctx.globalCompositeOperation = "source-over";
+      canvas._mask = ctx.getImageData(0, 0, size, size);
+    }
+  }
+  const colour = (key) => { const v = card.querySelector(`[data-look-hex="${key}"]`)?.value; return /^#[0-9a-f]{6}$/i.test(v ?? "") ? hexRgb(v) : null; };
+  const base = colour("_Base_Col") ?? [128, 128, 128], red = colour("_Red_Col") ?? base, green = colour("_Green_Col") ?? base, blue = colour("_Blue_Col") ?? base;
+  const out = ctx.createImageData(size, size), mask = canvas._mask?.data;
+  for (let i = 0; i < size * size * 4; i += 4) {
+    const r = mask ? mask[i] / 255 : 0, g = mask ? mask[i + 1] / 255 : 0, b = mask ? mask[i + 2] / 255 : 0;
+    for (let c = 0; c < 3; c++) {
+      let x = base[c] + (red[c] - base[c]) * r;
+      x += (green[c] - x) * g;
+      x += (blue[c] - x) * b;
+      out.data[i + c] = x;
+    }
+    out.data[i + 3] = 255;
+  }
+  ctx.putImageData(out, 0, 0);
+  const decal = decalUrl ? await lookImage(decalUrl) : null;
+  if (!decal || !canvas.isConnected) return;
+  // the logo's scale and offset are in texture space (0-1, up is up): scale 1.2 shows it smaller, offset moves it
+  const st = [0, 1, 2, 3].map((i) => Number(card.querySelector(`[data-look-decal="${i}"]`)?.value ?? (l.decal ?? l.base?.decal ?? [1, 1, 0, 0])[i]));
+  if (!st.every(Number.isFinite) || !st[0] || !st[1]) return;
+  const w = size / st[0], h = size / st[1], x = (-st[2] / st[0]) * size, y = size - (-st[3] / st[1]) * size - h;
+  const tint = colour("_DecalColor") ?? [255, 255, 255];
+  const layer = document.createElement("canvas");
+  layer.width = layer.height = size;
+  const lc = layer.getContext("2d");
+  lc.drawImage(decal, x, y, w, h);
+  lc.globalCompositeOperation = "multiply";
+  lc.fillStyle = `rgb(${tint.join(",")})`;
+  lc.fillRect(0, 0, size, size);
+  lc.globalCompositeOperation = "destination-in";
+  lc.drawImage(decal, x, y, w, h);
+  ctx.drawImage(layer, 0, 0);
+}
+const paintLooks = () => { for (const canvas of document.querySelectorAll("[data-look-preview]")) paintLook(canvas); };
+
+let lookSearchTimer = 0;
+function lookSearch() {
+  clearTimeout(lookSearchTimer);
+  lookSearchTimer = setTimeout(async () => {
+    const q = ui.lookSearch.trim();
+    try { ui.lookBases = q ? (await call("GET", "/looks/bases?q=" + encodeURIComponent(q))).bases : []; } catch (err) { toast(err.message); }
+    render('[data-input="look-search"]', { keepTyped: true });
+  }, 250);
+}
+async function lookPickItem(item, desc) {
+  try { ui.lookSwatches = (await call("GET", "/looks/bases?item=" + encodeURIComponent(item))).bases; } catch (err) { return toast(err.message); }
+  ui.lookPick = ui.lookSwatches.some((b) => b.desc === desc) ? desc : ui.lookSwatches[0]?.desc ?? "";
+  render();
+}
+const lookSaved = (v, message) => { ui.looks = v; render(); toast(message); };
+const uploadLookTexture = (guid, slot, blob) =>
+  panelUpload(`api/looks/${guid}/textures/${slot}`, new Blob([blob], { type: "application/octet-stream" })).then((v) => { lookImages.clear(); ui.looks = v; render(); });
+
+// ---- Gift boxes: custom box types (GET /giftboxes). The game side is in kb/systems/gift-boxes.md ----
+// A gift carries a number that picks its box; a custom type is a new number with its own wrap and text.
+const giftBoxWrapUrl = (b) => `api/giftboxes/${b.context}/wrap?v=${b.wrap}`;
+const giftBoxTemplateUrl = (name) => `api/giftboxes/templates/${encodeURIComponent(name)}`;
+
+function giftBoxesPage() {
+  const v = ui.giftBoxes;
+  const head = `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Gift boxes</h1>
+      <p class="lede">Your own kinds of gift box: a wrap you paint, a line of text, or one of the game's chests. Send a gift in one by choosing it under "Gift box" wherever the panel sends gifts. Players with the Blueprint patch see it; everyone else sees a plain box.</p>
+    </header>`;
+  if (!v) return head + '<section class="section"><p class="hint">Loading...</p></section>';
+  const shapes = (chosen) => Object.entries(v.shapes).map(([value, label]) => `<option value="${esc(value)}"${value === chosen ? " selected" : ""}>${esc(label)}</option>`).join("");
+  const plain = v.templates.includes("GiftBox_Tex") ? "GiftBox_Tex" : v.templates[0];
+  const cards = v.boxes.map((b) => {
+    const wraps = b.shape === "";
+    const start = ui.giftBoxStart[b.context] ?? plain;
+    return `
+      <article class="section skin-card" data-giftbox="${b.context}">
+        <form class="skin-head" data-form="giftbox-edit" data-context="${b.context}" novalidate>
+          <input class="input" name="name" value="${esc(b.name)}" maxlength="60" aria-label="Box name">
+          <span class="chip">Number ${b.context}</span>
+          <label class="check"><input type="checkbox" name="enabled"${b.enabled ? " checked" : ""}> In the game</label>
+          <button class="btn" type="submit">Save</button>
+          <button class="btn btn-quiet" type="button" data-action="giftbox-delete" data-context="${b.context}">Delete</button>
+          <div class="giftbox-fields">
+            <div class="field"><label for="gb-label-${b.context}">Text on the box</label><input class="input" id="gb-label-${b.context}" name="label" value="${esc(b.label)}" maxlength="80" placeholder="From the Blueprint team"></div>
+            <div class="field"><label for="gb-shape-${b.context}">Shape</label><select class="select" id="gb-shape-${b.context}" name="shape">${shapes(b.shape)}</select></div>
+          </div>
+        </form>
+        ${wraps ? `
+        <div class="skin-slots">
+          <div class="skin-slot">
+            <div class="skin-thumb${b.wrap !== null || plain ? "" : " is-empty"}">${b.wrap !== null ? `<img src="${giftBoxWrapUrl(b)}" alt="Wrap of ${esc(b.name)}" loading="lazy">` : plain ? `<img class="is-base" src="${giftBoxTemplateUrl(plain)}" alt="The game's plain wrap" loading="lazy">` : "<span>the game's plain wrap</span>"}</div>
+            <strong>Wrap${b.wrap !== null ? "" : " (the game's plain one)"}</strong>
+            <span class="hint">The box's paper and ribbon, laid out flat.</span>
+            <div class="skin-slot-actions">
+              <label class="btn btn-quiet">${b.wrap !== null ? "Replace" : "Upload"}<input type="file" accept="image/png,image/jpeg" hidden data-action-file="giftbox-wrap" data-context="${b.context}"></label>
+              <button class="btn btn-quiet" type="button" data-action="giftbox-wrap-edit" data-context="${b.context}">Edit</button>
+              ${b.wrap !== null ? `<button class="btn btn-quiet" type="button" data-action="giftbox-wrap-remove" data-context="${b.context}">Remove</button>` : ""}
+            </div>
+          </div>
+          ${v.templates.length ? `
+          <div class="skin-slot">
+            <div class="skin-thumb"><img src="${giftBoxTemplateUrl(start)}" alt="The game's ${esc(start)} wrap" loading="lazy"></div>
+            <strong>Start from one of the game's</strong>
+            <select class="select" data-action-select="giftbox-start" data-context="${b.context}" aria-label="Which of the game's wraps to start from">${v.templates.map((t) => `<option value="${esc(t)}"${t === start ? " selected" : ""}>${esc(t.replace(/^GiftBox_|_Tex/gi, "").replace(/_/g, " ") || "Plain")}</option>`).join("")}</select>
+            <div class="skin-slot-actions">
+              <button class="btn btn-quiet" type="button" data-action="giftbox-wrap-edit" data-context="${b.context}" data-template="${esc(start)}">Edit this one</button>
+              <a class="btn btn-quiet" href="${giftBoxTemplateUrl(start)}" download="${esc(start)}.png">Download</a>
+            </div>
+          </div>` : ""}
+        </div>` : `<p class="hint">This shape is one of the game's chests, drawn as it is: only the wrapped gift box takes a wrap.</p>`}
+        <p class="hint">Made by ${esc(b.createdBy || "?")} ${when(b.createdAt)}. Gifts already sent in a box keep its number: delete the box and they open as plain ones.</p>
+      </article>`;
+  }).join("");
+  return head + `
+    <form class="section" data-form="giftbox-new" novalidate>
+      <div class="section-head"><div><h2>New gift box</h2><p>It gets its own number. Give it a wrap afterwards.</p></div></div>
+      <div class="field"><label for="giftbox-name">Name</label><input class="input" id="giftbox-name" name="name" maxlength="60" placeholder="Blueprint box" autocomplete="off"></div>
+      <div class="field"><label for="giftbox-label">Text on the box</label><input class="input" id="giftbox-label" name="label" maxlength="80" placeholder="From the Blueprint team" autocomplete="off"></div>
+      <div class="field"><label for="giftbox-shape">Shape</label><select class="select" id="giftbox-shape" name="shape">${shapes("")}</select></div>
+      <button class="btn btn-primary" type="submit">Create</button>
+    </form>
+    ${cards || '<section class="section"><p class="hint">No custom gift boxes yet.</p></section>'}`;
+}
+// (the gift forms list the boxes from the shared state, so that is read again after a change here)
+const giftBoxesSaved = (v, message) => { ui.giftBoxes = v; toast(message); return refresh().then(() => render()); };
+const uploadGiftBoxWrap = (context, blob) =>
+  panelUpload(`api/giftboxes/${context}/wrap`, new Blob([blob], { type: "application/octet-stream" })).then((v) => { ui.giftBoxes = v; render(); });
+
 // ---- Launcher: what every player's launcher installs (GET /launcher) ----
 const LAUNCHER_PLACES = [
   ["BepInEx/plugins/BlueprintPatch.dll", "The Blueprint patch (BlueprintPatch.dll)"],
@@ -2074,6 +3237,8 @@ function render(focusSelector, { keepTyped = false } = {}) {
       else if (el.setSelectionRange && el.type !== "password") el.setSelectionRange(el.value.length, el.value.length);
     }
   }
+  if (key === "clothing") paintLooks();
+  if (key === "skins") startSkinView();
 }
 
 // Shows a problem with the player form without redrawing it, so nothing typed is lost.
@@ -2379,6 +3544,40 @@ document.addEventListener("submit", async (event) => {
   const form = event.target, kind = form.dataset.form;
   if (!kind) return;
   event.preventDefault();
+
+  if (kind === "skin-new") {
+    return call("POST", "/skins", { name: form.name.value, baseGuid: form.baseGuid.value, prefabName: form.tool.value })
+      .then((v) => { ui.skins = v; render(); toast("Skin made. Add its textures below."); }).catch((err) => toast(err.message));
+  }
+  if (kind === "skin-edit") {
+    return call("PATCH", "/skins/" + form.dataset.guid, { name: form.name.value, enabled: form.enabled.checked, baseGuid: form.baseGuid.value })
+      .then((v) => { ui.skins = v; render(); toast("Saved"); }).catch((err) => toast(err.message));
+  }
+
+  if (kind === "giftbox-new") {
+    return call("POST", "/giftboxes", { name: form.name.value, label: form.label.value, shape: form.shape.value })
+      .then((v) => giftBoxesSaved(v, "Gift box made: number " + v.made)).catch((err) => toast(err.message));
+  }
+  if (kind === "giftbox-edit") {
+    return call("PATCH", "/giftboxes/" + form.dataset.context, { name: form.name.value, label: form.label.value, shape: form.shape.value, enabled: form.enabled.checked })
+      .then((v) => giftBoxesSaved(v, "Saved. Players see it within a minute.")).catch((err) => toast(err.message));
+  }
+  if (kind === "look-new") {
+    return call("POST", "/looks", { name: form.name.value, kind: ui.lookKind === "custom" ? "custom" : "recolor", baseDesc: ui.lookPick })
+      .then((v) => { ui.lookPick = ""; ui.lookSwatches = null; lookSaved(v, "Look made. Set its colours below."); document.querySelector(`[data-look="${v.made}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }); })
+      .catch((err) => toast(err.message));
+  }
+  if (kind === "look-edit") {
+    const guid = form.dataset.guid, colors = {};
+    for (const el of form.querySelectorAll("[data-look-hex]")) colors[el.dataset.lookHex] = el.value.trim().toLowerCase();
+    const body = { name: form.name.value, enabled: form.enabled.checked, colors };
+    const decal = [...form.querySelectorAll("[data-look-decal]")].map((el) => Number(el.value));
+    if (decal.length === 4) body.decal = decal;
+    const glow = form.querySelector("[data-look-glow]");
+    if (glow) body.glow = Number(glow.value);
+    return call("PATCH", "/looks/" + guid, body)
+      .then((v) => { delete ui.lookDraft[guid]; lookSaved(v, "Saved. Players see it within a minute."); }).catch((err) => toast(err.message));
+  }
 
   if (kind === "launcher-info") {
     return call("PATCH", "/launcher", { version: form.version.value, notes: form.notes.value })
@@ -2874,6 +4073,100 @@ document.addEventListener("click", async (event) => {
     if (!await ask("Delete this whole plan, its test cases and every pass of it?")) return;
     return tcCall("DELETE", `/testcases/plans/${id}`, undefined, "Plan deleted");
   }
+  if (action === "giftbox-delete") {
+    if (!await ask("Delete this gift box type? Gifts already sent in it will open as plain boxes.")) return;
+    return call("DELETE", "/giftboxes/" + el.dataset.context).then((v) => giftBoxesSaved(v, "Deleted")).catch((err) => toast(err.message));
+  }
+  if (action === "giftbox-wrap-remove") {
+    return call("DELETE", `/giftboxes/${el.dataset.context}/wrap`).then((v) => { ui.giftBoxes = v; render(); toast("Removed: the game's plain wrap is used"); }).catch((err) => toast(err.message));
+  }
+  if (action === "giftbox-wrap-edit") {
+    const b = ui.giftBoxes.boxes.find((x) => String(x.context) === el.dataset.context);
+    const plain = ui.giftBoxes.templates.includes("GiftBox_Tex") ? "GiftBox_Tex" : ui.giftBoxes.templates[0];
+    const url = el.dataset.template ? giftBoxTemplateUrl(el.dataset.template) : b.wrap !== null ? giftBoxWrapUrl(b) : plain ? giftBoxTemplateUrl(plain) : null;
+    return openTextureEditor({ title: "Wrap of " + b.name, url, save: (blob) => uploadGiftBoxWrap(b.context, blob) });
+  }
+  if (action === "look-kind") { ui.lookKind = el.dataset.kind; return render(); }
+  if (action === "look-item") return lookPickItem(el.dataset.item, el.dataset.desc);
+  if (action === "look-swatch") { ui.lookPick = el.dataset.desc; return render(); }
+  if (action === "look-colour-reset") {
+    const look = ui.looks.looks.find((l) => l.guid === el.dataset.guid);
+    (ui.lookDraft[look.guid] ??= {})[el.dataset.key] = look.base.colors[el.dataset.key];
+    return render();
+  }
+  if (action === "look-delete") {
+    if (!await ask("Delete this look and its textures? Players who own it keep the entry, but it will look like the item's default.")) return;
+    return call("DELETE", "/looks/" + el.dataset.guid).then((v) => { delete ui.lookDraft[el.dataset.guid]; lookSaved(v, "Deleted"); }).catch((err) => toast(err.message));
+  }
+  if (action === "look-texture-remove") {
+    return call("DELETE", `/looks/${el.dataset.guid}/textures/${el.dataset.slot}`).then((v) => { lookImages.clear(); lookSaved(v, "Removed: the item's own is used"); }).catch((err) => toast(err.message));
+  }
+  if (action === "skin-texture-default") {
+    // the tool's own texture, copied in as this skin's: a starting point to edit
+    const s = ui.skins.skins.find((x) => x.guid === el.dataset.guid), slot = el.dataset.slot;
+    if (s.textures[slot] !== null && !await ask("Replace this skin's " + SKIN_SLOT_INFO[slot][0].toLowerCase() + " texture with the default item's?", { yes: "Replace", danger: false })) return;
+    return fetch(skinTemplateUrl(skinToolOf(s).skins[0], slot), { credentials: "same-origin", headers: { "x-blueprint-panel": "1" } })
+      .then((r) => { if (!r.ok) throw new Error("The default item's texture isn't on the server."); return r.blob(); })
+      .then((blob) => { ui.skinView = s.guid; return uploadSkinTexture(s.guid, slot, blob); })
+      .then(() => toast("The default item's " + SKIN_SLOT_INFO[slot][0].toLowerCase() + " texture is in. Edit paints on it.")).catch((err) => toast(err.message));
+  }
+  if (action === "skin-view") { ui.skinView = el.dataset.guid; ui.skinPicked = null; return render(); }
+  if (action === "scene-tool") { ui.skinTool3d = el.dataset.tool; return render(); }
+  if (action === "scene-pick") {
+    if (ui.skinPicked === el.dataset.id) return;
+    ui.skinPicked = el.dataset.id;
+    return render(`[data-action="scene-pick"][data-id="${el.dataset.id}"]`);
+  }
+  if (action === "scene-save") {
+    return saveSkinScene(el.dataset.guid).then(() => { render(); toast("Scene saved. Players see it within a minute."); }).catch((err) => toast(err.message));
+  }
+  if (action === "scene-reset") {
+    const a = pickedAttachment();
+    if (!a) return;
+    a.position = [0, 0, 0]; a.rotation = [0, 0, 0]; a.scale = [1, 1, 1];
+    sceneOf(viewedSkin()).dirty = true;
+    return render();
+  }
+  if (action === "scene-delete") {
+    if (!await ask("Delete this attachment and its model?")) return;
+    const guid = el.dataset.guid;
+    return saveSkinScene(guid).then(() => call("DELETE", `/skins/${guid}/attachments/${el.dataset.id}`))
+      .then((v) => { ui.skins = v; delete ui.skinScene[guid]; ui.skinPicked = null; render(); toast("Deleted"); }).catch((err) => toast(err.message));
+  }
+  if (action === "skin-model-remove") {
+    return call("DELETE", `/skins/${el.dataset.guid}/models/${encodeURIComponent(el.dataset.part)}`).then((v) => { ui.skins = v; ui.skinView = el.dataset.guid; render(); toast("Removed: the game's model is used"); }).catch((err) => toast(err.message));
+  }
+  if (action === "skin-texture-edit") {
+    const s = ui.skins.skins.find((x) => x.guid === el.dataset.guid), slot = el.dataset.slot;
+    const url = s.textures[slot] !== null ? skinTextureUrl(s, slot) : skinTemplateUrl(skinBaseOf(s), slot);
+    return openTextureEditor({ title: `${SKIN_SLOT_INFO[slot][0]} of ${s.name}`, url, save: (blob) => { ui.skinView = s.guid; return uploadSkinTexture(s.guid, slot, blob); } });
+  }
+  if (action === "look-texture-edit") {
+    const l = ui.looks.looks.find((x) => x.guid === el.dataset.guid), slot = el.dataset.slot;
+    const url = l.textures[slot] !== null ? lookTextureUrl(l, slot) : l.base?.templates[slot] ? lookTemplateUrl(l.base.templates[slot]) : null;
+    return openTextureEditor({ title: `${LOOK_SLOT_INFO[slot][0]} of ${l.name}`, url, save: (blob) => uploadLookTexture(l.guid, slot, blob) });
+  }
+  if (action === "skin-delete") {
+    if (!await ask("Delete this skin and its textures? Players who own it keep the entry, but it will look like the default.")) return;
+    return call("DELETE", "/skins/" + el.dataset.guid).then((v) => { ui.skins = v; render(); toast("Deleted"); }).catch((err) => toast(err.message));
+  }
+  if (action === "skin-texture-remove") {
+    return call("DELETE", `/skins/${el.dataset.guid}/textures/${el.dataset.slot}`).then((v) => { ui.skins = v; render(); toast("Removed: the base skin's is used"); }).catch((err) => toast(err.message));
+  }
+  if (action === "skin-make-normal") {
+    const skin = ui.skins.skins.find((s) => s.guid === el.dataset.guid);
+    const strength = Number(el.parentElement.querySelector("[data-skin-strength]")?.value);
+    if (!Number.isFinite(strength) || strength <= 0) return toast("Give the strength a number above 0.");
+    toast("Making the normal map...");
+    return fetch(skinTextureUrl(skin, "base"), { credentials: "same-origin", headers: { "x-blueprint-panel": "1" } })
+      .then((r) => r.blob()).then((blob) => normalFromColour(blob, strength))
+      .then((png) => uploadSkinTexture(skin.guid, "normal", png)).then(() => toast("Normal map made from the colour map")).catch((err) => toast(err.message));
+  }
+  if (action === "skin-make-spec") {
+    const glossy = Number(el.parentElement.querySelector("[data-skin-gloss]")?.value);
+    if (!Number.isFinite(glossy) || glossy < 0 || glossy > 1) return toast("Glossiness goes from 0 to 1.");
+    return plainSpec(0.2, glossy).then((png) => uploadSkinTexture(el.dataset.guid, "spec", png)).then(() => toast("Plain shine set")).catch((err) => toast(err.message));
+  }
   if (action === "launcher-remove") {
     const path = el.dataset.path;
     if (!await ask("Take " + (path === "@launcher" ? "the launcher" : path) + " out of the update? Launchers stop installing it; copies already on players' PCs stay.")) return;
@@ -3026,6 +4319,30 @@ document.addEventListener("input", (event) => {
     return;
   }
   if (el.dataset.gift === "search") return giftSearch(el.closest("fieldset"));
+  if (el.dataset.input === "look-search") { ui.lookSearch = el.value; return lookSearch(); }
+  if (el.dataset.sceneField) {
+    const a = pickedAttachment(), value = Number(el.value);
+    if (!a || el.value === "" || !Number.isFinite(value) || (el.dataset.sceneField === "scale" && value === 0)) return;
+    a[el.dataset.sceneField][Number(el.dataset.i)] = value;
+    return sceneChanged();
+  }
+  if (el.dataset.sceneName !== undefined) { const a = pickedAttachment(); if (a && el.value.trim()) { a.name = el.value.trim(); sceneChanged(); } return; }
+  if (el.dataset.sceneColour !== undefined) { const a = pickedAttachment(); if (a) { a.color = el.value; sceneChanged(); } return; }
+  if (el.dataset.sceneSnap) { const value = Number(el.value); if (value > 0) ui.skinSnap[el.dataset.sceneSnap] = value; return; }
+  if (el.dataset.lookColour || el.dataset.lookHex || el.dataset.lookDecal !== undefined) {
+    // a colour's picker and its value box follow each other; the preview follows both, and nothing is saved until Save
+    const card = el.closest(".look-card"), key = el.dataset.lookColour ?? el.dataset.lookHex;
+    if (key) {
+      const value = el.value.trim().toLowerCase();
+      if (!/^#[0-9a-f]{6}$/.test(value)) return;
+      const other = card.querySelector(el.dataset.lookColour ? `[data-look-hex="${key}"]` : `[data-look-colour="${key}"]`);
+      if (other) other.value = value;
+      (ui.lookDraft[card.dataset.look] ??= {})[key] = value;
+      const save = card.querySelector('button[type="submit"]');
+      save.classList.add("btn-primary"); save.textContent = "Save changes";
+    }
+    return void paintLook(card.querySelector("[data-look-preview]"));
+  }
   if (el.dataset.input === "search") { ui.search = el.value; render('[data-input="search"]'); }
   if (el.dataset.input === "audit-q") ui.auditQuery = el.value;      // kept for redraws; searched on submit
   if (el.dataset.input === "audit-who") ui.auditWho = el.value;
@@ -3062,6 +4379,47 @@ document.addEventListener("change", (event) => {
       .finally(() => { ui.busy = false; });
     return;
   }
+  if (el.dataset.actionFile === "skin-texture" && el.files?.[0]) {
+    const file = el.files[0];
+    toast("Uploading " + file.name + "...");
+    uploadSkinTexture(el.dataset.guid, el.dataset.slot, file).then(() => toast(SKIN_SLOT_INFO[el.dataset.slot][0] + " texture set")).catch((err) => toast(err.message));
+    return;
+  }
+  if (el.dataset.actionFile === "look-texture" && el.files?.[0]) {
+    const file = el.files[0];
+    toast("Uploading " + file.name + "...");
+    uploadLookTexture(el.dataset.guid, el.dataset.slot, file).then(() => toast(LOOK_SLOT_INFO[el.dataset.slot][0] + " texture set")).catch((err) => toast(err.message));
+    return;
+  }
+  if (el.dataset.sceneLook !== undefined) { const a = pickedAttachment(); if (a) { a.look = el.value; sceneOf(viewedSkin()).dirty = true; render(); } return; }
+  if (el.dataset.sceneObject) { const s = viewedSkin(); if (s) { sceneOf(s).objects[el.dataset.sceneObject] = el.value; sceneChanged(); } return; }
+  if (el.dataset.sceneVisible) { const s = viewedSkin(), a = s && sceneOf(s).attachments.find((x) => x.id === el.dataset.sceneVisible); if (a) { a.visible = el.checked; sceneChanged(); } return; }
+  if (el.dataset.actionFile === "scene-add" && el.files?.[0]) {
+    const file = el.files[0], guid = el.dataset.guid;
+    toast("Adding " + file.name + "...");
+    saveSkinScene(guid).then(() => panelUpload(`api/skins/${guid}/attachments?name=${encodeURIComponent(file.name)}`, new Blob([file], { type: "application/octet-stream" })))
+      .then((v) => { ui.skins = v; delete ui.skinScene[guid]; ui.skinView = guid; ui.skinPicked = v.made; render(); toast("Added. Move it into place with the tools."); }).catch((err) => toast(err.message));
+    return;
+  }
+  if (el.dataset.actionFile === "scene-texture" && el.files?.[0]) {
+    const guid = el.dataset.guid;
+    saveSkinScene(guid).then(() => panelUpload(`api/skins/${guid}/attachments/${el.dataset.id}/texture`, new Blob([el.files[0]], { type: "application/octet-stream" })))
+      .then((v) => { ui.skins = v; delete ui.skinScene[guid]; render(); toast("Picture set"); }).catch((err) => toast(err.message));
+    return;
+  }
+  if (el.dataset.actionFile === "skin-model" && el.files?.[0]) {
+    const file = el.files[0], lods = el.closest(".skin-models")?.querySelector("[data-skin-lods]")?.checked ?? false;
+    toast("Importing " + file.name + "...");
+    uploadSkinModel(el.dataset.guid, el.dataset.part, file, lods).then(() => toast("Model imported for " + el.dataset.part)).catch((err) => toast(err.message));
+    return;
+  }
+  if (el.dataset.actionFile === "giftbox-wrap" && el.files?.[0]) {
+    toast("Uploading " + el.files[0].name + "...");
+    uploadGiftBoxWrap(el.dataset.context, el.files[0]).then(() => toast("Wrap set")).catch((err) => toast(err.message));
+    return;
+  }
+  if (el.dataset.actionSelect === "giftbox-start") { ui.giftBoxStart[el.dataset.context] = el.value; render(); return; }
+  if (el.dataset.actionSelect === "skin-tool") { ui.skinTool = el.value; render(); return; }
   if (el.dataset.actionFile === "room-picture" && el.files?.[0]) {
     const file = el.files[0];
     ui.busy = true;

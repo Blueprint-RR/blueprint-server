@@ -451,3 +451,50 @@ Open when he comes back to it (reported by him, not investigated):
   the game already supports mesh, material and attachment skins; open questions listed there).
 - Not done: bulk export of decompiled code for all classes (stopped by a safety check in October; told lunar).
 - Next: asset index (prefabs/meshes/materials/textures via UnityPy) into rr.db; decompile the skin guid lookup.
+- Custom equipment skins v1 built end to end (see `kb\systems\equipment-skins.md`, section BUILT): server
+  `src/skins.js` + migration 30 (additive: CREATE TABLE custom_skins; applies at the next server start), panel Skins
+  page, patch `src/Skins.cs` (deployed). Untested in game. Tools: `tools/kb/dump_class.py` (reads any scripted
+  asset's data), `tools/kb/export_skin_templates.py`, `tools/ghidra-scripts/DecompileSet.java` (a class at a time
+  into `kb\decomp`). Python dependency added: TypeTreeGeneratorAPI (pip; field layouts from the dummy DLLs).
+- `test/creations.test.js` failed once in a full run and passes alone (the usual start-up clash under load).
+- Clothing mapped (kb\systems\avatar-items.md): an item id is `prefabGuid,combinationGuid` and the combination guid is
+  three comma-joined guids pointing at an AvatarItemMaterial asset (one Material). All 1,933 looks exported to
+  kb\data\AvatarItemMaterial.json. The load path is read; the hook for custom looks is planned there, not built.
+- Order for the next session: (1) lunar tries a custom skin in game and reports the "[Skins]" log lines; (2) custom
+  clothing looks per the plan in avatar-items.md; (3) asset replacement (login song); (4) RRUI / the watch;
+  (5) gift boxes. The Minecraft items stay parked.
+- Login song: the game's track is "RecRoomTheme2"; Music.cs now knows the name and mutes it from the first frame
+  (kb\systems\asset-replacement.md). Deployed, untested in game.
+- RRUI / the watch mapped: kb\systems\rrui.md (browser + routes + pages; all 351 pages in 30 route groups listed;
+  `tools/kb/prefab.py` prints any prefab's tree). Asset replacement notes: kb\systems\asset-replacement.md.
+  kb\README.md has a status table. Next decompiles: RRUI Router (to add a page), the clothing loader's JEHHDBBMLMF.
+- Gift boxes mapped: kb\systems\gift-boxes.md (GiftPackageVariantMap: the gift's context number picks the box variant, material and label; 25 variants listed).
+- Custom clothing looks v1 (2026-10-12): `src/looks.js` + migration 31 (`custom_looks`), feed `/blueprint/looks/v1`, panel Clothing page
+  (recolour builder + custom clothing builder; permission `skins`), patch `src/Looks.cs`. `static/look-bases.json` and
+  `data/look-templates` come from `tools/kb/export_look_bases.py [--textures]`. Test: `test/looks.test.js`. Not seen in game yet.
+  lunar's asks (2026-10-12): swatches fully custom (any colours); recolours keep the item's material + normal map;
+  next the SKIN builder gets model import + texture editing.
+- Skin builder v2 (2026-10-12): model import (OBJ per tool part, rig transfer for animated parts), 3D preview and a texture
+  editor on the Skins page; texture editor also on Clothing. Server `src/skins.js` (models/rigs, `static/skin-tools.json`),
+  patch `src/ObjModel.cs` + `Skins.cs`. `tools/kb/export_skin_bases.py` must have been run on the server's PC for the
+  game's models, rigs and the 3D preview (data/skin-templates/meshes). `test/skins.test.js` covers upload; its rig half
+  only runs where that export exists in the test's data folder (it doesn't in CI-style runs): checked by hand in the browser.
+- Live server still needs a restart by lunar for migrations 30 + 31 and all of the above.
+- Custom gift box types (2026-10-12): `src/giftboxes.js` + migration 32, feed `/blueprint/giftboxes/v1`, panel Gift boxes page, patch
+  `src/GiftBoxes.cs`; gift forms pick them under "Gift box". Test: `test/giftboxes.test.js`. Not seen in game yet.
+- What lunar has to do before any of today's work shows in game: restart the server (migrations 30-32), start the game with the
+  deployed patch, then try: a custom skin (with a model), a recolour, a custom look, a gift in a Blueprint box; send the `[Skins]`,
+  `[Looks]`, `[GiftBoxes]` lines from BepInEx/LogOutput.log.
+- 2026-10-12, after lunar's first in-game try: custom skin hooks confirmed working (Bucket built). His pens looked default because
+  their base (SUPER PUMA) isn't in the 2023 build; 12 catalogue skins aren't. Fixed: bases limited to the build's skins, new base
+  "The default item (no skin)" (base_guid ''), a missing base falls back to it, card has a "starts from" select and
+  "Use the default item's" texture button. His existing three pen rows need no change (they now start from the default pen).
+  Needs: server restart + game restart, then look for `[Skins] built <name> (... from the default [MakerPen])`.
+- 2026-10-13: lunar's pen skin loaded but went orange when grabbed. Cause: `_BaseMap` alpha = team colour area; uploads are opaque.
+  Fix: new skin slot `tint` ("Team colour area"), patch writes it into the colour texture's alpha, inherits the base's when the skin
+  has none; templates re-exported with base.png opaque + tint.png. Needs server + game restart. Clothing masks may have the same
+  kind of alpha (not investigated).
+- 2026-10-13: skin builder scene (lunar: "a scene hierarchy that lets you put models anywhere", "move/rotate/scale tools with
+  Ctrl snapping", "feel like the Unity tools"): attachments + the game's attachment sets + Unity-style gizmos. Migration 33.
+  Server `src/skins.js` (scene section), panel scene code in `admin.js` ("the skin builder's scene"), patch `Skins.cs`
+  (`AfterSkinSet`, `MaterialFor`). Not seen in game yet. Needs server + game restart.

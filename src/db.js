@@ -762,6 +762,65 @@ const MIGRATIONS = [
 	UPDATE balances SET amount = 0 WHERE amount < 0;
 	UPDATE room_balances SET amount = 0 WHERE amount < 0;
 	`,
+	`
+	-- Custom equipment skins (src/skins.js): made in the panel, drawn by the patch. guid is what the game calls
+	-- a skin's ModificationGuid; base_guid is the built-in skin it takes its meshes and attachments from. The
+	-- textures are files under data/skins/<guid>/.
+	CREATE TABLE custom_skins (
+		guid        TEXT PRIMARY KEY,
+		name        TEXT NOT NULL,
+		prefab_name TEXT NOT NULL,
+		base_guid   TEXT NOT NULL,
+		rarity      INTEGER NOT NULL DEFAULT 0,
+		enabled     INTEGER NOT NULL DEFAULT 1,
+		created_by  TEXT NOT NULL DEFAULT '',
+		created_at  TEXT NOT NULL,
+		updated_at  TEXT NOT NULL
+	);
+	`,
+	`
+	-- Custom clothing looks (src/looks.js): a new look for one of the game's avatar items, made in the panel and
+	-- drawn by the patch. guid is the look's half of the item's id ("itemGuid,guid"); base_desc is the game's own
+	-- look it copies (item + material). kind: recolor (colours only) or custom (its own textures too, files under
+	-- data/looks/<guid>/). colors: {"_Red_Col":"#rrggbb",...}; options: {"decal":[sx,sy,ox,oy],"glow":n}.
+	CREATE TABLE custom_looks (
+		guid        TEXT PRIMARY KEY,
+		name        TEXT NOT NULL,
+		kind        TEXT NOT NULL DEFAULT 'recolor',
+		base_desc   TEXT NOT NULL,
+		colors      TEXT NOT NULL DEFAULT '{}',
+		options     TEXT NOT NULL DEFAULT '{}',
+		item_type   INTEGER NOT NULL DEFAULT 0,
+		rarity      INTEGER NOT NULL DEFAULT 0,
+		enabled     INTEGER NOT NULL DEFAULT 1,
+		created_by  TEXT NOT NULL DEFAULT '',
+		created_at  TEXT NOT NULL,
+		updated_at  TEXT NOT NULL
+	);
+	`,
+	`
+	-- Custom gift box types (src/giftboxes.js). context is the number a gift carries (its GiftContext) that the
+	-- patch teaches the game to draw as this box; label is the line of text on it; shape is '' for the wrapped
+	-- gift box (its wrap texture is data/giftboxes/<context>.png) or the name of one of the game's chests.
+	CREATE TABLE custom_gift_boxes (
+		context     INTEGER PRIMARY KEY,
+		name        TEXT NOT NULL,
+		label       TEXT NOT NULL DEFAULT '',
+		shape       TEXT NOT NULL DEFAULT '',
+		enabled     INTEGER NOT NULL DEFAULT 1,
+		created_by  TEXT NOT NULL DEFAULT '',
+		created_at  TEXT NOT NULL,
+		updated_at  TEXT NOT NULL
+	);
+	`,
+	`
+	-- A custom skin's scene (src/skins.js). attachments: the skin's own extra models, placed anywhere on the tool:
+	-- [{"id","name","position":[x,y,z],"rotation":[x,y,z],"scale":[x,y,z],"look":"skin|own|color","color":"#rrggbb",
+	-- "visible":true}] (each one's model is data/skins/<guid>/att-<id>.obj, its picture att-<id>.png).
+	-- objects: the tool's own attachment sets switched by this skin: {"SteampunkGears":"on"|"off"}.
+	ALTER TABLE custom_skins ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]';
+	ALTER TABLE custom_skins ADD COLUMN objects TEXT NOT NULL DEFAULT '{}';
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
