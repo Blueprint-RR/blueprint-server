@@ -547,3 +547,22 @@ Open when he comes back to it (reported by him, not investigated):
   mark (patch/res/blueprint-tile.png, white + alpha from the launcher's mark). New log lines to read next time:
   "[Looks] built ... logo <name>" / "NO logo texture", "[Looks] ... is on the item itself too", "[Watch] a menu of the game's: <name>",
   "[Watch] the title screen (<root>) wears Blueprint's title style", "[GiftBoxes] the game asked for box number N".
+- 2026-10-13 late. kb/data.db: every object in the game's files with its fields, searchable (tools/kb/build_data.py, data.py;
+  `rr.py grep|data|where|on|tree|comps|obj|kinds`). See kb/README.md.
+- Gift boxes: the table lookups the patch hooked are INLINED into GiftManager.TryGetGiftPackageVariant in this build, so
+  the hooks never ran (no "asked for box number" line ever appeared). GiftBoxes.Tick (from WatchRunner.Update) now finds the
+  GiftPackageVariantMap with Resources.FindObjectsOfTypeAll and adds the entries itself, logging the table and a read-back
+  check per box. Deployed, not seen in game.
+- Watch, fourth round (from lunar's screenshots; deployed, not seen): a page gradient showed the style BEFORE the current one
+  after any switch (the menu repaints gradients from what they hold when the theme-changed event fires; we set them after) ->
+  set before the event, a new Gradient object each time, and checked again on a tick; white ink stays light on dark styles
+  whose "text on accent" is dark (Mint: profile name and icons were dark on dark); dark logo patterns on dark pages are drawn
+  faintly in the text colour; logo tiles sit straight (angle 0) with clear space around the mark. The title screen style and
+  the logo-on-shirt fix WERE seen working (screenshot: blue title screen, Class of 2017 logo on the red recolour).
+- Panel: clothing page is one look at a time from a "Your looks" list; typed-but-unsaved fields are now kept per skin/look
+  (the form's guid is part of the key: a name typed for one skin used to land on the next one opened); moving a worked-on
+  skin to another item asks first; texture editor works at 2048 with high-quality scaling; skin builder shows tools whose
+  mapper lists no parts (Basketball: parts from its renderers) and the tool's attachment sets a base skin switches on
+  (export_skin_bases.py: extras + actions, placed by matrix). Not done: game skins that aren't in the server's catalogue
+  (the cat basketballs) can't be picked as a base; attachment sets are drawn untextured.
+- Patch: custom textures are Trilinear + aniso 16 (they were already uncompressed RGBA32).

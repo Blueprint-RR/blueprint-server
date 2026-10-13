@@ -12,7 +12,7 @@ import { staticJson } from '../config.js'
 import { db, getSetting, now } from '../db.js'
 import { field, requireAccount } from './common.js'
 import { connectedAccountIds, notifyPlayer, notifyPlayers } from './notify.js'
-import { catalog, hasDevLocker } from './catalog.js'
+import { catalog, hasDevLocker, removedKeys } from './catalog.js'
 import { toCustomItem } from './customitems.js'
 
 export const wallet = Router()
@@ -78,6 +78,7 @@ export function pushPurchase(accountId, delta, currencyType = CURRENCY.RecCenter
 
 export const ownedAvatarItems = (accountId) =>
 	db.prepare('SELECT data FROM owned_avatar_items WHERE account_id = ? ORDER BY avatar_item_desc').all(accountId).map((r) => JSON.parse(r.data))
+		.filter((i) => !removedKeys.avatar.has(i.AvatarItemDesc)) // (taken out of the game in the panel: kept, not shown)
 
 export function grantItem(accountId, item) {
 	db.prepare(`INSERT INTO owned_avatar_items (account_id, avatar_item_desc, data) VALUES (?, ?, ?)
@@ -89,7 +90,7 @@ export function grantItem(accountId, item) {
 // old item with the old name.
 export function ownedEquipment(accountId) {
 	const now = new Map(catalog.equipment.map((e) => [e.ModificationGuid, e]))
-	return db.prepare('SELECT data FROM owned_equipment WHERE account_id = ? ORDER BY modification_guid').all(accountId).map((r) => {
+	return db.prepare('SELECT data FROM owned_equipment WHERE account_id = ? ORDER BY modification_guid').all(accountId).filter((r) => !removedKeys.equipment.has(JSON.parse(r.data).ModificationGuid)).map((r) => {
 		const owned = JSON.parse(r.data), live = now.get(owned.ModificationGuid)
 		return live ? { ...owned, PrefabName: live.PrefabName, FriendlyName: live.FriendlyName, Tooltip: live.Tooltip ?? owned.Tooltip, Rarity: live.Rarity ?? owned.Rarity } : owned
 	})
@@ -246,7 +247,7 @@ const DEVLOCKER_COUNT = 999
 const isDevLockerStack = (id) => id >= DEVLOCKER_STACK_BASE && id < DEVLOCKER_STACK_BASE + catalog.consumables.length
 
 wallet.get('/api/consumables/v2/getUnlocked', requireAccount, (req, res) => {
-	const list = consumablesOf(req.accountId)
+	const list = consumablesOf(req.accountId).filter((c) => !removedKeys.consumable.has(c.ConsumableItemDesc))
 	if (hasDevLocker(req.accountId)) {
 		const at = new Date(0).toISOString()
 		catalog.consumables.forEach((c, i) => {

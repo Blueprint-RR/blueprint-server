@@ -270,6 +270,8 @@ const ui = {
   skinScene: {}, skinUndo: {}, skinRenaming: null, skinExtrasOpen: false, skinPicked: null, skinTool3d: "move", skinSnap: { move: 0.01, rotate: 15, scale: 0.1 },   // unsaved scenes by skin, the picked attachment, the tool, Ctrl-snap steps
   giftBoxes: null, giftBoxStart: {},   // the gift box types, and which of the game's wraps each card is looking at
   lookMode: "model",   // the clothing preview: the item's model, or its texture laid flat
+  items: null, itemsKind: "avatar", itemsSearch: "", itemsOffset: 0,   // the items database page
+  lookView: null, lookNew: false,   // the look that is open, and whether the "new look" steps are showing
   looks: null, lookKind: "recolor", lookSearch: "", lookBases: null, lookSwatches: null, lookPick: "", lookDraft: {},   // the clothing builders
 };
 
@@ -287,6 +289,7 @@ const pages = {
   skins: { title: "Skins", render: skinsPage, needs: "skins" },
   clothing: { title: "Clothing", render: clothingPage, needs: "skins" },
   giftboxes: { title: "Gift boxes", render: giftBoxesPage, needs: "skins" },
+  items: { title: "Items", render: itemsPage, needs: "skins" },
   launcher: { title: "Launcher", render: launcherPage, needs: "launcher" },
   testcases: { title: "Test cases", render: testCasesPage, needs: "testcases" },
   challenge: { title: "Weekly challenge", render: challengePage, needs: "content" },
@@ -353,6 +356,7 @@ async function loadRoute() {
   if (key === "skins" && can("skins")) {
     try { ui.skins = await call("GET", "/skins"); } catch (err) { toast(err.message); }
   }
+  if (key === "items" && can("skins")) await loadItems();
   if (key === "giftboxes" && can("skins")) {
     try { ui.giftBoxes = await call("GET", "/giftboxes"); } catch (err) { toast(err.message); }
   }
@@ -1529,7 +1533,7 @@ function drawSkinView() {
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
     }
-    gl.uniformMatrix4fv(u("model"), false, a ? attachmentMatrix(a) : IDENTITY);
+    gl.uniformMatrix4fv(u("model"), false, a ? attachmentMatrix(a) : m.matrix ?? IDENTITY);
     gl.uniform1f(u("lift"), a && a.id === ui.skinPicked ? 0.1 : 0);
     if (a) {
       // an attachment: the skin's texture, its own picture, or one colour
@@ -1541,7 +1545,8 @@ function drawSkinView() {
     } else {
       gl.bindTexture(gl.TEXTURE_2D, skinView.texture);
       // the first group wears the skin's texture; any others are extra materials (glass, glow): shown plain
-      m.groups.forEach((g, i) => { gl.uniform1f(u("look"), i === 0 && skinView.hasTexture ? 0 : 1); gl.drawArrays(gl.TRIANGLES, g.start, g.count); });
+      // (one of the tool's own attachment sets has materials of its own, which aren't the skin's: shown plain too)
+      m.groups.forEach((g, i) => { gl.uniform1f(u("look"), i === 0 && skinView.hasTexture && !m.extra ? 0 : 1); gl.drawArrays(gl.TRIANGLES, g.start, g.count); });
     }
   }
   drawGizmo();
@@ -1699,7 +1704,7 @@ function attachmentAt(at, rect) {
     const a = m.attachment ? scene.attachments.find((x) => x.id === m.attachment) : null;
     if (m.attachment && (!a || !a.visible)) continue;
     for (const [name, buffer, size] of [["p", m.pos, 3], ["t", m.uv, 2], ["n", m.nor, 3]]) { const loc = gl.getAttribLocation(skinView.program, name); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0); }
-    gl.uniformMatrix4fv(u("model"), false, a ? attachmentMatrix(a) : IDENTITY);
+    gl.uniformMatrix4fv(u("model"), false, a ? attachmentMatrix(a) : m.matrix ?? IDENTITY);
     if (a) ids.push(a.id);
     gl.uniform3fv(u("tint"), [a ? ids.length / 255 : 0, 0, 0]);   // the tool itself hides what is behind it, and is nobody
     gl.drawArrays(gl.TRIANGLES, 0, a ? m.count : m.groups.reduce((n, g) => Math.max(n, g.start + g.count), 0));
@@ -1711,8 +1716,11 @@ function attachmentAt(at, rect) {
 }
 
 const skinPartUrl = (s, part) => (s.models[part.name] ? `api/skins/${s.guid}/models/${encodeURIComponent(part.name)}?v=${s.models[part.name]}` : part.model ? `api/skins/game-models/${encodeURIComponent(part.model)}` : null);
-// what the view shows of the tool: every part at its full detail (not the LOD1, LOD2... copies made for far away)
-const skinViewParts = (s) => s.parts.filter((p) => !/LOD[1-9]\d*$/i.test(p.name) && skinPartUrl(s, p));
+// The tool's own attachment sets: on or off as the scene says, else as the base skin leaves them.
+const skinExtraOn = (s, name) => { const mine = sceneOf(s).objects[name] ?? ""; return mine === "on" ? true : mine === "off" ? false : !!(s.extras ?? []).find((e) => e.name === name)?.on; };
+// what the view shows of the tool: every part at its full detail (not the LOD1, LOD2... copies made for far away),
+// but not a part of a set that is switched off (the ball itself, under a skin that swaps it for another model)
+const skinViewParts = (s) => s.parts.filter((p) => !/LOD[1-9]\d*$/i.test(p.name) && skinPartUrl(s, p) && (!p.under || skinExtraOn(s, p.under)));
 const sceneFiles = new Map();   // models already fetched, so a redraw of the page doesn't fetch them again
 const sceneFile = (url) => {
   if (!sceneFiles.has(url)) sceneFiles.set(url, fetch(url, { credentials: "same-origin", headers: { "x-blueprint-panel": "1" } }).then((r) => (r.ok ? r.text() : "")).catch(() => ""));
@@ -1754,20 +1762,32 @@ async function startSkinView() {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([140, 158, 184, 255]));
 
   const parts = skinViewParts(s), scene = sceneOf(s);
-  const [partTexts, attachmentTexts] = await Promise.all([
+  // the sets that are on, less what is already shown as a part
+  const shown = new Set(parts.filter((p) => !s.models[p.name]).map((p) => p.model));
+  const extraMeshes = (s.extras ?? []).filter((e) => skinExtraOn(s, e.name)).flatMap((e) => e.meshes.filter((m) => !shown.has(m.model)).map((m) => ({ ...m, set: e.name })));
+  const [partTexts, attachmentTexts, extraTexts] = await Promise.all([
     Promise.all(parts.map((p) => sceneFile(skinPartUrl(s, p)))),
     Promise.all(scene.attachments.map((a) => (a.model === null ? "" : sceneFile(`api/skins/${s.guid}/attachments/${a.id}/model?v=${a.model}`)))),
+    Promise.all(extraMeshes.map((m) => sceneFile(`api/skins/game-models/${encodeURIComponent(m.model)}`))),
   ]);
   if (token !== skinView.token || !canvas.isConnected) return;
   const buffer = (data) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
   let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity], triangles = 0;
-  for (const text of partTexts) {
+  // a model of the game's, where it sits on the tool (matrix: 16 numbers, column by column; none = as it is)
+  const gameMesh = (text, matrix, extra) => {
     const m = text ? parseObj(text) : null;
-    if (!m || !m.positions.length) continue;
-    for (let i = 0; i < m.positions.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], m.positions[i + k]); max[k] = Math.max(max[k], m.positions[i + k]); }
-    skinView.meshes.push({ pos: buffer(m.positions), uv: buffer(m.uvs), nor: buffer(m.normals), groups: m.groups });
+    if (!m || !m.positions.length) return;
+    const at = matrix && matrix.length === 16 ? matrix : null;
+    for (let i = 0; i < m.positions.length; i += 3) {
+      const x = m.positions[i], y = m.positions[i + 1], z = m.positions[i + 2];
+      const p = at ? [at[0] * x + at[4] * y + at[8] * z + at[12], at[1] * x + at[5] * y + at[9] * z + at[13], at[2] * x + at[6] * y + at[10] * z + at[14]] : [x, y, z];
+      for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], p[k]); max[k] = Math.max(max[k], p[k]); }
+    }
+    skinView.meshes.push({ pos: buffer(m.positions), uv: buffer(m.uvs), nor: buffer(m.normals), groups: m.groups, matrix: at ? new Float32Array(at) : null, extra });
     triangles += m.positions.length / 9;
-  }
+  };
+  partTexts.forEach((text, i) => gameMesh(text, s.models[parts[i].name] ? null : parts[i].matrix, false));
+  extraTexts.forEach((text, i) => gameMesh(text, extraMeshes[i].matrix, true));
   scene.attachments.forEach((a, i) => {
     const m = attachmentTexts[i] ? parseObj(attachmentTexts[i]) : null;
     if (!m || !m.positions.length) return;
@@ -1985,10 +2005,11 @@ function openTextureEditor({ title, url, save }) {
     const size = (q("ss").value / 100) * canvas.width, w = size, h = size * (stamp.height / stamp.width);
     return { x: (q("sx").value / 100) * canvas.width, y: (q("sy").value / 100) * canvas.height, w, h, turn: (q("sr").value * Math.PI) / 180 };
   };
-  const drawStamp = (c) => { const b = stampBox(); c.save(); c.translate(b.x, b.y); c.rotate(b.turn); c.drawImage(stamp, -b.w / 2, -b.h / 2, b.w, b.h); c.restore(); };
+  const drawStamp = (c) => { const b = stampBox(); c.save(); c.imageSmoothingQuality = "high"; c.translate(b.x, b.y); c.rotate(b.turn); c.drawImage(stamp, -b.w / 2, -b.h / 2, b.w, b.h); c.restore(); };
   const redraw = () => {
     if (!base) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingQuality = "high";
     ctx.filter = filter();
     ctx.drawImage(base, 0, 0, canvas.width, canvas.height);
     ctx.filter = "none";
@@ -2069,9 +2090,12 @@ function openTextureEditor({ title, url, save }) {
   dialog.showModal();
   const img = new Image();
   img.onload = () => {
-    const scale = Math.min(1, 2048 / Math.max(img.width, img.height));
+    // 2048 on the long side whatever it started as: a small texture of the game's is enlarged, so what is painted or
+    // placed on it stays sharp in the game
+    const scale = 2048 / Math.max(img.width, img.height);
     canvas.width = paint.width = Math.round(img.width * scale);
     canvas.height = paint.height = Math.round(img.height * scale);
+    ctx.imageSmoothingQuality = pctx.imageSmoothingQuality = "high";
     base = img;
     q("status").textContent = `${canvas.width} x ${canvas.height}. Drag on the texture to paint.`;
     redraw();
@@ -2162,7 +2186,17 @@ function clothingPage() {
   const picked = swatches.find((b) => b.desc === ui.lookPick) ?? null;
   const results = (ui.lookBases ?? []).map((b) => `
     <button class="look-swatch${picked && b.item === picked.item ? " is-on" : ""}" type="button" data-action="look-item" data-item="${esc(b.item)}" data-desc="${esc(b.desc)}">${swatchDots(b.colors)}<span>${esc(b.name)}</span></button>`).join("");
-  const builder = `
+  const open = v.looks.find((l) => l.guid === ui.lookView) ?? v.looks[0] ?? null;
+  const making = ui.lookNew || !v.looks.length;
+  const bar = `
+    <section class="section">
+      <div class="sb-bar look-bar">
+        ${v.looks.length ? `<label class="sb-field sb-grow">Your looks
+          <select class="select" data-action-select="look-pick" aria-label="Which look to work on">${v.looks.map((l) => `<option value="${l.guid}"${l === open ? " selected" : ""}>${esc(l.name)} (${l.kind === "custom" ? "custom" : "recolour"} of ${esc(l.base?.name ?? "a missing item")})</option>`).join("")}</select></label>` : '<span class="hint">No looks yet. Make the first one below.</span>'}
+        ${v.looks.length ? `<button class="btn${making ? "" : " btn-primary"}" type="button" data-action="look-new-toggle">${making ? "Cancel" : "New look"}</button>` : ""}
+      </div>
+    </section>`;
+  const builder = !making ? "" : `
     <section class="section">
       <div class="section-head"><div><h2>New look</h2>
         <p>${kind === "recolor"
@@ -2185,7 +2219,7 @@ function clothingPage() {
         </form>` : ""}
     </section>`;
 
-  const cards = v.looks.map((l) => {
+  const cards = (open && !making ? [open] : []).map((l) => {
     const colours = lookColours(l), base = l.base, model = ui.lookMode !== "texture";
     const dirty = !!ui.lookDraft[l.guid];
     const rows = Object.keys(v.colours).filter((c) => c in colours).map((c) => `
@@ -2239,7 +2273,7 @@ function clothingPage() {
                 ? `<canvas class="look-preview look-model" width="480" height="480" data-look-model="${l.guid}" role="img" aria-label="${esc(l.name)} on the item's model. Drag to turn it."></canvas>
                    <figcaption class="hint">The item's model with these colours. Drag to turn, scroll to zoom.</figcaption>`
                 : `<canvas class="look-preview" width="320" height="320" data-look-preview="${l.guid}" role="img" aria-label="Flat preview of ${esc(l.name)}"></canvas>
-                   <figcaption class="hint">The item's texture laid out flat, with these colours.</figcaption>`}
+                   <figcaption class="hint">The item's texture laid out flat, with these colours${base?.textures.decal || l.textures.decal !== null ? " (its logo in the corner: see Model for where it sits)" : ""}.</figcaption>`}
             </figure>
             <div class="look-colours">${rows}${extras}</div>
           </div>
@@ -2248,7 +2282,7 @@ function clothingPage() {
         <p class="hint">Item id: <code>${esc(l.desc)}</code> · made by ${esc(l.createdBy || "?")} ${when(l.createdAt)}.${l.kind === "custom" ? " Textures follow the item's layout: download the item's own and paint over it. 1024 x 1024 works best." : ""}</p>
       </article>`;
   }).join("");
-  return head + builder + (cards || '<section class="section"><p class="hint">No custom looks yet.</p></section>');
+  return head + bar + builder + cards;
 }
 
 // The flat previews. A mask's pixels are kept per card, so dragging a colour only re-mixes them.
@@ -2298,10 +2332,11 @@ async function paintLook(canvas) {
   ctx.putImageData(out, 0, 0);
   const decal = decalUrl ? await lookImage(decalUrl) : null;
   if (!decal || !canvas.isConnected) return;
-  // the logo's scale and offset are in texture space (0-1, up is up): scale 1.2 shows it smaller, offset moves it
-  const st = [0, 1, 2, 3].map((i) => Number(card.querySelector(`[data-look-decal="${i}"]`)?.value ?? (l.decal ?? l.base?.decal ?? [1, 1, 0, 0])[i]));
-  if (!st.every(Number.isFinite) || !st[0] || !st[1]) return;
-  const w = size / st[0], h = size / st[1], x = (-st[2] / st[0]) * size, y = size - (-st[3] / st[1]) * size - h;
+  // the logo sits on the model by a layout of its own (not this texture's), so here it is a picture in the corner:
+  // the Model view shows where it lands
+  const w = size * 0.34, h = w * (decal.height / decal.width), x = size - w - 8, y = size - h - 8;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+  ctx.fillRect(x - 4, y - 4, w + 8, h + 8);
   const tint = colour("_DecalColor") ?? [255, 255, 255];
   const layer = document.createElement("canvas");
   layer.width = layer.height = size;
@@ -2471,6 +2506,52 @@ async function lookPickItem(item, desc) {
 const lookSaved = (v, message) => { ui.looks = v; render(); toast(message); };
 const uploadLookTexture = (guid, slot, blob) =>
   panelUpload(`api/looks/${guid}/textures/${slot}`, new Blob([blob], { type: "application/octet-stream" })).then((v) => { lookImages.clear(); lookGl.textures.clear(); ui.looks = v; render(); });
+
+// ---- Items: the whole items database (GET /items): look through it, take things out, put them back ----
+const ITEM_TABS = [["avatar", "Clothing"], ["equipment", "Skins"], ["consumable", "Consumables"]];
+let itemsTimer = null;
+async function loadItems() {
+  const q = new URLSearchParams({ kind: ui.itemsKind, q: ui.itemsSearch, offset: String(ui.itemsOffset) });
+  try { ui.items = await call("GET", "/items?" + q); } catch (err) { toast(err.message); }
+}
+const itemsReload = () => loadItems().then(() => render());
+function itemsPage() {
+  const v = ui.items;
+  const head = `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Items</h1>
+      <p class="lede">Every item the game has: clothing, equipment skins and consumables. Delete one and it is gone from the game for everyone (gifting, the store's pickers, inventories). Nothing is erased: a deleted item waits at the bottom of this page and can be put back.</p>
+    </header>`;
+  if (!v) return head + '<section class="section"><p class="hint">Loading...</p></section>';
+  const last = Math.min(v.offset + v.items.length, v.total);
+  return head + `
+    <section class="section">
+      <div class="sb-bar items-bar">
+        <div class="look-tabs" role="tablist" aria-label="Kind of item">${ITEM_TABS.map(([key, label]) => `<button class="btn${key === v.kind ? " btn-primary" : " btn-quiet"}" type="button" role="tab" aria-selected="${key === v.kind}" data-action="items-kind" data-kind="${key}">${label} <span class="count">${v.counts[key]}</span></button>`).join("")}</div>
+        <label class="sb-field sb-grow">Search <input class="input" data-input="items-search" value="${esc(ui.itemsSearch)}" placeholder="A name, an id, or a tool like MakerPen" autocomplete="off"></label>
+      </div>
+      ${v.items.length ? `<ul class="items-list">${v.items.map((i) => `
+        <li class="items-row">
+          <div class="items-main"><strong>${esc(i.name)}</strong>${i.tool ? ` <span class="chip">${esc(toolLabel(i.tool))}</span>` : ""}<code>${esc(i.key)}</code></div>
+          <button class="btn btn-quiet" type="button" data-action="item-remove" data-kind="${i.kind}" data-key="${esc(i.key)}" data-name="${esc(i.name)}">Delete</button>
+        </li>`).join("")}</ul>` : '<p class="hint">Nothing matches that.</p>'}
+      <div class="items-pager">
+        <button class="btn btn-quiet" type="button" data-action="items-page" data-step="-60"${v.offset > 0 ? "" : " disabled"}>Previous</button>
+        <span class="hint">${v.total ? `${v.offset + 1} to ${last} of ${v.total}` : "0 items"}</span>
+        <button class="btn btn-quiet" type="button" data-action="items-page" data-step="60"${last < v.total ? "" : " disabled"}>Next</button>
+      </div>
+    </section>
+    <section class="section">
+      <div class="section-head"><div><h2>Deleted <span class="count">${v.removed.length}</span></h2><p>Out of the game. Put one back and everyone who had it has it again.</p></div></div>
+      ${v.removed.length ? `<ul class="items-list">${v.removed.map((i) => `
+        <li class="items-row">
+          <div class="items-main"><strong>${esc(i.name)}</strong> <span class="chip">${esc(ITEM_TABS.find(([k]) => k === i.kind)?.[1] ?? i.kind)}</span><code>${esc(i.key)}</code><span class="hint">deleted by ${esc(i.removedBy || "?")} ${when(i.removedAt)}</span></div>
+          <button class="btn" type="button" data-action="item-restore" data-kind="${i.kind}" data-key="${esc(i.key)}">Put back</button>
+        </li>`).join("")}</ul>` : '<p class="hint">Nothing has been deleted.</p>'}
+    </section>`;
+}
 
 // ---- Gift boxes: custom box types (GET /giftboxes). The game side is in kb/systems/gift-boxes.md ----
 // A gift carries a number that picks its box; a custom type is a new number with its own wrap and text.
@@ -3439,7 +3520,7 @@ function fieldKeys() {
   for (const el of $app.querySelectorAll("input, textarea, select")) {
     if (el.type === "hidden" || el.type === "file" || el.dataset.input) continue;
     const scope = el.closest("form, fieldset, [data-id]");
-    const where = scope ? [scope.dataset.form, scope.dataset.id, scope.querySelector("legend, h2")?.textContent].join("|") : "";
+    const where = scope ? [scope.dataset.form, scope.dataset.id, scope.dataset.guid, scope.querySelector("legend, h2")?.textContent].join("|") : "";
     const base = el.id ? "#" + el.id : where + "|" + (el.name || el.dataset.gift || el.getAttribute("aria-label") || el.placeholder || el.tagName);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
@@ -3831,7 +3912,7 @@ document.addEventListener("submit", async (event) => {
   }
   if (kind === "look-new") {
     return call("POST", "/looks", { name: form.name.value, kind: ui.lookKind === "custom" ? "custom" : "recolor", baseDesc: ui.lookPick })
-      .then((v) => { ui.lookPick = ""; ui.lookSwatches = null; lookSaved(v, "Look made. Set its colours below."); document.querySelector(`[data-look="${v.made}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }); })
+      .then((v) => { ui.lookPick = ""; ui.lookSwatches = null; ui.lookView = v.made; ui.lookNew = false; lookSaved(v, "Look made. Set its colours below."); document.querySelector(`[data-look="${v.made}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }); })
       .catch((err) => toast(err.message));
   }
   if (kind === "look-edit") {
@@ -4362,6 +4443,14 @@ document.addEventListener("click", async (event) => {
     (ui.lookDraft[look.guid] ??= {})[el.dataset.key] = look.base.colors[el.dataset.key];
     return render();
   }
+  if (action === "items-kind") { ui.itemsKind = el.dataset.kind; ui.itemsOffset = 0; return itemsReload(); }
+  if (action === "items-page") { ui.itemsOffset = Math.max(0, ui.itemsOffset + Number(el.dataset.step)); return itemsReload(); }
+  if (action === "item-remove") {
+    if (!await ask(`Delete "${el.dataset.name}" from the game? Nobody will have it or be able to get it until it is put back (from the Deleted list on this page).`, { yes: "Delete" })) return;
+    return call("DELETE", `/items/${el.dataset.kind}/${encodeURIComponent(el.dataset.key)}`).then(() => { toast("Deleted. It is in the Deleted list below."); return itemsReload(); }).catch((err) => toast(err.message));
+  }
+  if (action === "item-restore") return call("POST", `/items/${el.dataset.kind}/${encodeURIComponent(el.dataset.key)}/restore`).then(() => { toast("Put back"); return itemsReload(); }).catch((err) => toast(err.message));
+  if (action === "look-new-toggle") { ui.lookNew = !ui.lookNew; return render(); }
   if (action === "look-delete") {
     if (!await ask("Delete this look and its textures? Players who own it keep the entry, but it will look like the item's default.")) return;
     return call("DELETE", "/looks/" + el.dataset.guid).then((v) => { delete ui.lookDraft[el.dataset.guid]; lookSaved(v, "Deleted"); }).catch((err) => toast(err.message));
@@ -4610,6 +4699,7 @@ document.addEventListener("input", (event) => {
     return;
   }
   if (el.dataset.gift === "search") return giftSearch(el.closest("fieldset"));
+  if (el.dataset.input === "items-search") { ui.itemsSearch = el.value; ui.itemsOffset = 0; clearTimeout(itemsTimer); itemsTimer = setTimeout(() => loadItems().then(() => render('[data-input="items-search"]')), 220); return; }
   if (el.dataset.input === "look-search") { ui.lookSearch = el.value; return lookSearch(); }
   if (el.dataset.sceneField) {
     const a = pickedAttachment(), value = Number(el.value);
@@ -4689,7 +4779,7 @@ document.addEventListener("change", (event) => {
     return;
   }
   if (el.dataset.sceneLook !== undefined) { const a = pickedAttachment(); if (a) { sceneRemember(); a.look = el.value; sceneOf(viewedSkin()).dirty = true; render(); } return; }
-  if (el.dataset.sceneObject) { const s = viewedSkin(); if (s) { sceneRemember(); sceneOf(s).objects[el.dataset.sceneObject] = el.value; sceneChanged(); } return; }
+  if (el.dataset.sceneObject) { const s = viewedSkin(); if (s) { sceneRemember(); sceneOf(s).objects[el.dataset.sceneObject] = el.value; sceneChanged(); startSkinView(); } return; }
   if (el.dataset.sceneVisible) { const s = viewedSkin(), a = s && sceneOf(s).attachments.find((x) => x.id === el.dataset.sceneVisible); if (a) { sceneRemember(); a.visible = el.checked; sceneChanged(); } return; }
   if (el.dataset.actionFile === "scene-add" && el.files?.[0]) {
     const file = el.files[0], guid = el.dataset.guid;
@@ -4717,12 +4807,18 @@ document.addEventListener("change", (event) => {
     return;
   }
   if (el.dataset.actionSelect === "giftbox-start") { ui.giftBoxStart[el.dataset.context] = el.value; render(); return; }
+  if (el.dataset.actionSelect === "look-pick") { ui.lookView = el.value; ui.lookNew = false; return render(); }
   if (el.dataset.actionSelect === "skin-pick") { ui.skinView = el.value; ui.skinPicked = null; return render(); }
   if (el.dataset.actionSelect === "skin-item" || el.dataset.actionSelect === "skin-base") {
     // the item the skin is for, or the game skin it starts from: changed at once (the view and the textures follow)
     const guid = el.closest("form").dataset.guid, item = el.dataset.actionSelect === "skin-item";
-    saveSkinScene(guid).then(() => call("PATCH", "/skins/" + guid, item ? { prefabName: el.value } : { baseGuid: el.value }))
-      .then((v) => { ui.skins = v; delete ui.skinScene[guid]; ui.skinPicked = null; render(); toast(item ? "Now a skin for the " + toolLabel(el.value) : "Base skin changed: its textures are the starting point"); })
+    const skin = ui.skins.skins.find((x) => x.guid === guid);
+    // a skin with work in it, moved to another item: its base skin and built-in extras start over, and its textures
+    // were painted for the old item. Asked first: "New skin" is how a second skin is made
+    const worked = item && skin && (Object.values(skin.textures).some((t) => t !== null) || skin.attachments.length > 0 || Object.keys(skin.models).length > 0);
+    const sure = worked ? ask(`Turn "${skin.name}" into a skin for the ${toolLabel(el.value)}? It stops being a ${toolLabel(skin.prefabName)} skin: its textures and models stay but were made for that item, and its base skin starts over. To make a separate skin, press New skin instead.`, { yes: "Change the item", danger: false }) : Promise.resolve(true);
+    sure.then((yes) => { if (!yes) { el.value = skin.prefabName; render(); return null; } return saveSkinScene(guid).then(() => call("PATCH", "/skins/" + guid, item ? { prefabName: el.value } : { baseGuid: el.value }))
+      .then((v) => { ui.skins = v; delete ui.skinScene[guid]; ui.skinPicked = null; render(); toast(item ? "Now a skin for the " + toolLabel(el.value) : "Base skin changed: its textures are the starting point"); }); })
       .catch((err) => { toast(err.message); render(); });
     return;
   }
@@ -4884,3 +4980,129 @@ window.addEventListener("hashchange", () => {
   if (ui.playerUnsaved) { ui.playerUnsaved = false; clearTimeout(unsavedTimer); toast("Your changes to that player weren't saved."); }
 });
 window.addEventListener("beforeunload", (event) => { if (ui.playerUnsaved) event.preventDefault(); });
+
+// ---------------------------------------------------------------- the panel's own colour picker
+// Every colour box in the panel (<input type="color">) opens this instead of the browser's (on Windows that is the old
+// system dialog). A square for how strong and how bright, a strip for the hue, a box for the value, and swatches:
+// Blueprint's own colours and the last ones used. The box it belongs to gets the colour as it changes ("input"
+// events, as the browser's picker would send), so nothing else in the panel knows the difference.
+const COLOUR_PRESETS = ["#ffffff", "#c8cede", "#6b7388", "#000000", "#ff3b3b", "#ff8a00", "#ffd400", "#2fd35f",
+  "#00ffff", "#00c8ff", "#0a6cff", "#0000ff", "#8b5cf6", "#ff5cc8", "#101936", "#060914"];
+const colourPop = { el: null, input: null, find: null, h: 0, s: 0, v: 1, first: "" };
+const hsvHex = (h, s, v) => {
+  const f = (n) => { const k = (n + h / 60) % 6; return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))); };
+  return "#" + [f(5), f(3), f(1)].map((x) => x.toString(16).padStart(2, "0")).join("");
+};
+const hexHsv = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  let h = 0;
+  if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, max ? d / max : 0, max];
+};
+function recentColours() { try { return JSON.parse(localStorage.getItem("bp-colours") ?? "[]").filter((c) => /^#[0-9a-f]{6}$/.test(c)).slice(0, 8); } catch { return []; } }
+function rememberColour(hex) { try { localStorage.setItem("bp-colours", JSON.stringify([hex, ...recentColours().filter((c) => c !== hex)].slice(0, 8))); } catch { /* private window: no list */ } }
+
+// the box as it is now: a redraw of the page can replace the one the picker was opened from
+function colourBox() {
+  if (colourPop.input?.isConnected) return colourPop.input;
+  const again = colourPop.find ? document.querySelector(colourPop.find) : null;
+  if (again) colourPop.input = again;
+  return again;
+}
+function colourSend(hex, done = false) {
+  const box = colourBox();
+  if (!box) return;
+  if (box.value !== hex) { box.value = hex; box.dispatchEvent(new Event("input", { bubbles: true })); }
+  if (done) box.dispatchEvent(new Event("change", { bubbles: true }));
+}
+function colourPaint(fromHex = false) {
+  const p = colourPop.el, hex = hsvHex(colourPop.h, colourPop.s, colourPop.v);
+  p.querySelector(".cp-area").style.background = `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${colourPop.h} 100% 50%))`;
+  const dot = p.querySelector(".cp-dot");
+  dot.style.left = colourPop.s * 100 + "%"; dot.style.top = (1 - colourPop.v) * 100 + "%"; dot.style.background = hex;
+  p.querySelector(".cp-hue").value = colourPop.h;
+  p.querySelector(".cp-now").style.background = hex;
+  if (!fromHex) p.querySelector(".cp-hex").value = hex;
+  return hex;
+}
+function closeColourPicker() {
+  if (!colourPop.el) return;
+  const hex = hsvHex(colourPop.h, colourPop.s, colourPop.v);
+  if (hex !== colourPop.first) rememberColour(hex);
+  colourPop.el.remove();
+  colourPop.el = null;
+  colourSend(hex, true);
+  colourPop.input = null;
+}
+function openColourPicker(input) {
+  closeColourPicker();
+  const start = /^#[0-9a-f]{6}$/i.test(input.value) ? input.value.toLowerCase() : "#ffffff";
+  // how to find the box again: its own data-* marks, inside the card or form it sits in
+  const scope = input.closest("[data-look], [data-skin], form[data-guid]");
+  const marks = Object.keys(input.dataset).map((k) => `[data-${k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())}="${CSS.escape(input.dataset[k])}"]`).join("");
+  const within = scope ? (scope.dataset.look !== undefined ? `[data-look="${CSS.escape(scope.dataset.look)}"] ` : scope.dataset.skin !== undefined ? `[data-skin="${CSS.escape(scope.dataset.skin)}"] ` : `form[data-guid="${CSS.escape(scope.dataset.guid)}"] `) : "";
+  Object.assign(colourPop, { input, first: start, find: marks ? within + 'input[type="color"]' + marks : null });
+  [colourPop.h, colourPop.s, colourPop.v] = hexHsv(start);
+  const pop = document.createElement("div");
+  pop.className = "colour-pop";
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "Pick a colour");
+  const swatch = (c) => `<button class="cp-swatch" type="button" data-cp-swatch="${c}" style="background:${c}" title="${c}" aria-label="${c}"></button>`;
+  const recent = recentColours();
+  pop.innerHTML = `
+    <div class="cp-area" data-cp="area"><div class="cp-dot"></div></div>
+    <input class="cp-hue" type="range" min="0" max="360" step="1" data-cp="hue" aria-label="Hue">
+    <div class="cp-row"><span class="cp-now"></span><input class="input cp-hex" maxlength="7" spellcheck="false" autocomplete="off" data-cp="hex" aria-label="Colour value, like #0a6cff"><button class="btn btn-quiet cp-done" type="button" data-cp="done">Done</button></div>
+    <div class="cp-swatches">${COLOUR_PRESETS.map(swatch).join("")}</div>
+    ${recent.length ? `<div class="cp-label">Used lately</div><div class="cp-swatches">${recent.map(swatch).join("")}</div>` : ""}`;
+  (input.closest("dialog") ?? document.body).append(pop);   // (inside an open dialog, or it would sit under it)
+  colourPop.el = pop;
+  const box = input.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(box.left, innerWidth - w - 8)) + "px";
+  pop.style.top = (box.bottom + 8 + h <= innerHeight ? box.bottom + 8 : Math.max(8, box.top - h - 8)) + "px";
+  colourPaint();
+
+  const area = pop.querySelector(".cp-area");
+  const pick = (event) => {
+    const r = area.getBoundingClientRect();
+    colourPop.s = Math.max(0, Math.min(1, (event.clientX - r.left) / r.width));
+    colourPop.v = 1 - Math.max(0, Math.min(1, (event.clientY - r.top) / r.height));
+    colourSend(colourPaint());
+  };
+  area.addEventListener("pointerdown", (event) => { area.setPointerCapture(event.pointerId); pick(event); });
+  area.addEventListener("pointermove", (event) => { if (event.buttons) pick(event); });
+  pop.addEventListener("input", (event) => {
+    event.stopPropagation();   // these are the picker's own boxes, not the page's
+    const t = event.target.dataset.cp;
+    if (t === "hue") { colourPop.h = Number(event.target.value); colourSend(colourPaint()); }
+    if (t === "hex") {
+      const text = event.target.value.trim().toLowerCase(), hex = /^#?[0-9a-f]{6}$/.test(text) ? "#" + text.replace("#", "") : /^#?[0-9a-f]{3}$/.test(text) ? "#" + text.replace("#", "").replace(/./g, "$&$&") : null;
+      if (hex) { [colourPop.h, colourPop.s, colourPop.v] = hexHsv(hex); colourPaint(true); colourSend(hex); }
+    }
+  });
+  pop.addEventListener("change", (event) => event.stopPropagation());
+  pop.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const c = event.target.closest("[data-cp-swatch]")?.dataset.cpSwatch;
+    if (c) { [colourPop.h, colourPop.s, colourPop.v] = hexHsv(c); colourSend(colourPaint()); }
+    if (event.target.dataset.cp === "done") closeColourPicker();
+  });
+  pop.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" || (event.key === "Enter" && event.target.dataset.cp === "hex")) { event.preventDefault(); event.stopPropagation(); closeColourPicker(); }
+  });
+  pop.querySelector(".cp-hex").focus({ preventScroll: true });
+  pop.querySelector(".cp-hex").select();
+}
+// a colour box is clicked (or Enter/Space on it): ours, not the browser's
+document.addEventListener("click", (event) => {
+  const box = event.target.closest?.('input[type="color"]');
+  if (!box || box.disabled) return;
+  event.preventDefault();
+  if (colourPop.el && colourPop.input === box) return closeColourPicker();
+  openColourPicker(box);
+}, true);
+document.addEventListener("pointerdown", (event) => {
+  if (colourPop.el && !colourPop.el.contains(event.target) && !event.target.closest?.('input[type="color"]')) closeColourPicker();
+}, true);
+window.addEventListener("resize", closeColourPicker);

@@ -830,6 +830,19 @@ const MIGRATIONS = [
 		updated_at TEXT NOT NULL
 	);
 	`,
+	`
+	-- Items taken out of the game in the panel (Items page): kind is avatar, equipment or consumable, key the item's
+	-- id (AvatarItemDesc, ModificationGuid, ConsumableItemDesc), data the catalogue entry as it was, to put it back.
+	CREATE TABLE removed_items (
+		kind       TEXT NOT NULL,
+		key        TEXT NOT NULL,
+		name       TEXT NOT NULL,
+		data       TEXT NOT NULL,
+		removed_by TEXT NOT NULL DEFAULT '',
+		removed_at TEXT NOT NULL,
+		PRIMARY KEY (kind, key)
+	);
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')

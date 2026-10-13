@@ -22,7 +22,7 @@ import { WATCH_PRESETS, setDefaultWatchPreset } from '../watchstyle.js'
 import { GIFTBOX_SHAPES, GIFTBOX_TEMPLATE_DIR, createGiftBox, deleteGiftBox, deleteGiftBoxWrap, getGiftBox, listGiftBoxes, saveGiftBoxWrap, sendGiftBoxWrap, updateGiftBox } from '../giftboxes.js'
 import { LOOK_COLOURS, LOOK_SLOTS, LOOK_TEMPLATE_DIR, createLook, deleteLook, deleteLookTexture, getLook, listLooks, saveLookTexture, searchLookBases, sendLookTexture, updateLook } from '../looks.js'
 import { addSkinAttachment, deleteSkinAttachment, duplicateSkinAttachment, saveSkinAttachmentTexture, sendSkinAttachmentFile, setSkinObjects, skinObjectNames, updateSkinAttachments } from '../skins.js'
-import { SKIN_MODEL_DIR, SKIN_SLOTS, skinTemplateKey, builtInSkins, createSkin, deleteSkin, deleteSkinModel, deleteSkinTexture, getSkin, listSkins, saveSkinModel, saveSkinTexture, sendSkinModel, sendSkinTexture, skinParts, updateSkin } from '../skins.js'
+import { SKIN_MODEL_DIR, SKIN_SLOTS, skinTemplateKey, builtInSkins, createSkin, deleteSkin, deleteSkinModel, deleteSkinTexture, getSkin, listSkins, saveSkinModel, saveSkinTexture, sendSkinModel, sendSkinTexture, skinExtras, skinParts, updateSkin } from '../skins.js'
 import { allSettings, db, getBlob, now, setBlob, setSetting } from '../db.js'
 import { GAME_ROLES } from '../jwt.js'
 import { clearUnanswered, recentRequests, unansweredRequests, uptimeSeconds } from '../log.js'
@@ -42,7 +42,8 @@ import { sendDirectChat } from '../recnet/chat.js'
 import { acceptLatestInvite, joinPlayerInstance } from '../recnet/match.js'
 import { balanceOf, credit, pushGift, setBalance } from '../recnet/wallet.js'
 import { grantGiftDrop, receiverOwns } from '../recnet/store.js'
-import { catalog, searchCatalog } from '../recnet/catalog.js'
+import { GAME_ROOM_VERSION, importBases, importPath, importUpload } from '../roomimport.js'
+import { ITEM_KINDS, catalog, listItems, removeItem, removedItems, restoreItem, searchCatalog } from '../recnet/catalog.js'
 import * as tcm from '../testcases.js'
 import { STOREFRONT_NAMES, isEdited, resetStorefront, saveStorefront, storefront, storefrontTypes } from '../storefronts.js'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -906,6 +907,35 @@ adminApi.patch('/rooms/:id', need('rooms'), (req, res) => {
 
 // A new room picture, as raw PNG or JPEG bytes (the panel converts anything else). It's also kept as a room
 // photo, so it can be picked again later.
+// ---- importing rooms (src/roomimport.js): Rec Room's data export, or a .room / .binpb save ----
+const importOwner = (text) => {
+	const t = String(text ?? '').trim()
+	if (!t) return getAccount(2) ?? getAccount(COACH_ID)
+	return /^\d+$/.test(t) ? getAccount(Number(t)) : getAccountByUsername(t.replace(/^@/, ''))
+}
+const importDone = (req, res, how, done) => {
+	for (const room of done.rooms) audit('admin', `imported the room ${room.name} (${how}; ${room.subRooms.length} subroom(s))`, { actor: req.login.username, data: { roomId: room.id } })
+	res.json({ ...done, rooms: done.rooms })
+}
+adminApi.get('/rooms/import', need('rooms'), (_req, res) => res.json({ bases: importBases(), gameVersion: GAME_ROOM_VERSION }))
+// an uploaded zip of a room's folder, or one save
+adminApi.post('/rooms/import', need('rooms'), (req, res) => {
+	const bytes = req.body
+	if (!Buffer.isBuffer(bytes) || bytes.length === 0) return fail(res, 400, 'Choose a file first.')
+	const owner = importOwner(req.query.owner)
+	if (!owner) return fail(res, 400, 'Nobody is called that: use a username or an account id for the owner.')
+	try { importDone(req, res, 'uploaded ' + String(req.query.filename ?? 'file'), importUpload(bytes, String(req.query.filename ?? 'room.room'), { accountId: owner.id, baseRoomId: req.query.base || null, name: req.query.name || null, credit: String(req.query.credit ?? '') })) }
+	catch (err) { fail(res, 400, err.message) }
+})
+// from a folder or a file on the server's own PC (where a data export usually is already)
+adminApi.post('/rooms/import/path', need('server'), (req, res) => {
+	const body = req.body ?? {}
+	const owner = importOwner(body.owner)
+	if (!owner) return fail(res, 400, 'Nobody is called that: use a username or an account id for the owner.')
+	try { importDone(req, res, 'from ' + body.path, importPath(body.path, { accountId: owner.id, baseRoomId: body.base || null, name: body.name || null, credit: String(body.credit ?? '') })) }
+	catch (err) { fail(res, 400, err.message) }
+})
+
 adminApi.post('/rooms/:id/image', need('rooms'), (req, res) => {
 	const room = getRoomById(Number(req.params.id))
 	if (!room) return fail(res, 404, 'No such room.')
@@ -1203,7 +1233,7 @@ const templatesOf = (prefabName, guid, name) => {
 const skinsView = () => ({
 	// each with its tool's parts: what a model can be uploaded for, and the game's own model of each
 	// (and the tool's own attachment sets, which the skin can switch on or off)
-	skins: listSkins().map((s) => ({ ...s, parts: skinParts(s.prefabName, s.baseGuid), objectNames: skinObjectNames(s.prefabName) })),
+	skins: listSkins().map((s) => ({ ...s, parts: skinParts(s.prefabName, s.baseGuid), extras: skinExtras(s.prefabName, s.baseGuid), objectNames: skinObjectNames(s.prefabName) })),
 	slots: SKIN_SLOTS,
 	// the game's own skins by tool: what a new skin can be modelled on, and whether its textures were exported to paint over
 	// (each tool's first entry, guid '', is the default item: the tool with no skin on)
@@ -1625,6 +1655,25 @@ adminApi.post('/store/:type/reset', need('store'), (req, res) => {
 })
 
 // ---- gifts: an item (or tokens) in a gift box, opened in game like any other ----
+
+// ---- Items: the whole items database, to look through and take things out of ----
+adminApi.get('/items', need('skins'), (req, res) => {
+	const kind = ITEM_KINDS.includes(req.query.kind) ? req.query.kind : 'avatar'
+	const offset = Math.max(0, Number(req.query.offset) || 0)
+	res.json({ kind, offset, ...listItems(kind, req.query.q, offset, 60), removed: removedItems(), counts: Object.fromEntries(ITEM_KINDS.map((k) => [k, listItems(k, '', 0, 0).total])) })
+})
+adminApi.delete('/items/:kind/:key', need('skins'), (req, res) => {
+	const done = removeItem(req.params.kind, req.params.key, req.login.username)
+	if (done.error) return fail(res, 400, done.error)
+	audit('admin', `took the item "${done.item.FriendlyName || req.params.key}" (${req.params.kind}) out of the game`, { actor: req.login.username })
+	res.json({ ok: true })
+})
+adminApi.post('/items/:kind/:key/restore', need('skins'), (req, res) => {
+	const done = restoreItem(req.params.kind, req.params.key)
+	if (done.error) return fail(res, 400, done.error)
+	audit('admin', `put the item "${done.item.FriendlyName || req.params.key}" (${req.params.kind}) back in the game`, { actor: req.login.username })
+	res.json({ ok: true })
+})
 
 adminApi.get('/catalog', need('gifts'), (req, res) => {
 	const kind = ['avatar', 'equipment', 'consumable'].includes(req.query.kind) ? req.query.kind : 'avatar'

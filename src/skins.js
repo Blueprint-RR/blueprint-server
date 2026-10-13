@@ -72,8 +72,20 @@ export function skinParts(prefabName, baseGuid) {
 		const mesh = own[p.name] ?? p.mesh
 		// an animated part's rig (which bone each point follows): the base skin's model's, else the tool's own
 		return { index, name: p.name, skinned: p.skinned, materials: p.materials, model: mesh && existsSync(join(SKIN_MODEL_DIR, mesh)) ? mesh : null,
-			rig: p.skinned ? rigOf(mesh) ?? rigOf(p.mesh) : null }
+			rig: p.skinned ? rigOf(mesh) ?? rigOf(p.mesh) : null,
+			matrix: p.matrix ?? null, under: p.under ?? null } // where it sits on the tool, and the attachment set it belongs to (if any)
 	})
+}
+
+/** The tool's own attachment sets (a ball's cat ears, a pen's gears) as the builder draws them: which are on under
+ *  this base skin, and each one's models with where they sit. */
+export function skinExtras(prefabName, baseGuid) {
+	const actions = skinTools.actions?.[baseGuid] ?? {}
+	return Object.entries(skinTools.extras?.[prefabName] ?? {}).map(([name, set]) => ({
+		name,
+		on: actions[name] === 1 ? true : actions[name] === 2 ? false : set.active !== false,
+		meshes: (set.meshes ?? []).filter((m) => m.mesh && existsSync(join(SKIN_MODEL_DIR, m.mesh))).map((m) => ({ model: m.mesh, matrix: m.matrix ?? null })),
+	}))
 }
 
 function toSkin(row) {

@@ -657,3 +657,51 @@ export function moveSubRoom(roomId, subRoomId, newRoomId) {
 		return getRoomById(roomId)
 	})
 }
+
+/**
+ * A room brought in from outside (src/roomimport.js): a new private room owned by accountId, shaped like `like` (a
+ * room of the game's whose scene the first subroom uses), with one subroom per entry of subRooms:
+ * { name, unitySceneId, maxPlayers, dataBlob (a file already in the CDN's room folder), persistenceVersion }.
+ */
+export function importRoom({ name, description = '', accountId, like, subRooms, credit = '' }) {
+	return transaction(() => {
+		const roomId = nextId('lastRoomId', FIRST_PLAYER_ROOM_ID, 'SELECT MAX(id) AS id FROM rooms')
+		const createdAt = now()
+		const template = (like.SubRooms ?? [])[0] ?? {}
+		const room = {
+			...like,
+			RoomId: roomId,
+			Name: name,
+			Description: description,
+			CreatorAccountId: accountId,
+			IsDorm: false,
+			Tags: (like.Tags ?? []).filter((t) => t.Type === TAG_TYPE.auto && String(t.Tag).toLowerCase() !== 'base').map((t) => ({ Tag: t.Tag, Type: TAG_TYPE.auto })),
+			IsRRO: false,
+			IsDeveloperOwned: false,
+			CloningAllowed: false,
+			Accessibility: ACCESSIBILITY.Private,
+			Roles: [{ AccountId: accountId, Role: ROLE.Creator, LastChangedByAccountId: null, InvitedRole: ROLE.None }],
+			Stats: { ...ZERO_STATS },
+			CreatedAt: createdAt,
+			ImportedFrom: credit,
+		}
+		room.SubRooms = subRooms.map((sub, index) => {
+			const subRoomId = nextSubRoomId()
+			const entry = { ...template, SubRoomId: subRoomId, RoomId: roomId, Name: sub.name || (index === 0 ? 'Home' : 'Subroom ' + (index + 1)), UnitySceneId: sub.unitySceneId || template.UnitySceneId,
+				CreatorAccountId: accountId, CurrentSave: null, StagedSubRoomDataSaveId: null }
+			if (Number.isInteger(sub.maxPlayers) && sub.maxPlayers > 0) entry.MaxPlayers = Math.min(sub.maxPlayers, 40)
+			if (sub.dataBlob) {
+				const id = Number(db.prepare('INSERT INTO subroom_saves (room_id, sub_room_id, data, created_at) VALUES (?, ?, ?, ?)').run(roomId, subRoomId, '{}', createdAt).lastInsertRowid)
+				const save = { UnitySubAssets: [], ReferencedUnityAssets: [], SubRoomId: subRoomId, DataBlob: sub.dataBlob, DataBlobHash: null, ReferencedUnityAssetIds: [],
+					PersistenceVersion: sub.persistenceVersion ?? 0, OMVersion: 0, UgcSubVersion: 0, SavedByAccountId: accountId, SavedOnPlatform: 0, SavedOnDeviceClass: 0,
+					Description: 'Imported', Tags: [], ModerationState: 0, CreatedAt: createdAt, SubRoomDataSaveId: id }
+				db.prepare('UPDATE subroom_saves SET data = ? WHERE id = ?').run(JSON.stringify(save), id)
+				entry.CurrentSave = save
+			}
+			return entry
+		})
+		db.prepare('INSERT INTO rooms (id, name, creator_id, is_dorm, data, created_at) VALUES (?, ?, ?, 0, ?, ?)')
+			.run(roomId, name, accountId, JSON.stringify({ ...room, Stats: undefined }), createdAt)
+		return getRoomById(roomId)
+	})
+}
