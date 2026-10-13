@@ -102,6 +102,13 @@ test('a skin made in the panel reaches the patch and can be owned', async () => 
 	assert.equal(scene.Attachments.length, 1)
 	assert.deepEqual({ ...scene.Attachments[0], Model: null }, { Id: att, Name: 'Star', Model: null, Look: 'color', Texture: null, Color: [1, 0.5333, 0], Position: [0.01, 0.05, -0.02], Rotation: [0, 90, 0], Scale: [2, 2, 2] })
 	assert.deepEqual(Buffer.from(await (await fetch(scene.Attachments[0].Model)).arrayBuffer()), CUBE)
+	// a copy of it: its own model, a little to the side
+	const dup = await panel('POST', '/skins/' + guid + '/attachments/' + att + '/duplicate')
+	assert.equal(dup.status, 200, JSON.stringify(dup.body))
+	const copies = dup.body.skins.find((s) => s.guid === guid).attachments
+	assert.deepEqual(copies.map((a) => a.name), ['Star', 'Star copy'])
+	assert.ok(copies[1].position[0] > copies[0].position[0] && copies[1].model !== null)
+	assert.equal((await panel('DELETE', '/skins/' + guid + '/attachments/' + dup.body.made)).status, 200)
 	// its own picture: worn at once
 	assert.equal((await panel.upload('/skins/' + guid + '/attachments/' + att + '/texture', PNG, 'image/png')).status, 200)
 	scene = (await feed())[0]
@@ -120,6 +127,16 @@ test('a skin made in the panel reaches the patch and can be owned', async () => 
 	const gift = await panel('POST', '/players/' + p.id + '/gift', { kind: 'equipment', key: guid, message: 'a pen' })
 	assert.equal(gift.status, 200, JSON.stringify(gift.body)) // a gift box with the custom skin in it
 
+	// the item it is for can be changed: it then starts from that item's default look
+	assert.equal((await panel('PATCH', '/skins/' + guid, { prefabName: '[NoSuchTool]' })).status, 400)
+	assert.equal((await panel('PATCH', '/skins/' + guid, { prefabName: '[Bucket]' })).status, 200)
+	assert.deepEqual({ tool: (await feed())[0].PrefabName, base: (await feed())[0].BaseGuid }, { tool: '[Bucket]', base: '' })
+	// whoever already owns it has it as it is now (the game files a skin under its item, by name), not as it was when gifted
+	await panel('PATCH', '/skins/' + guid, { name: 'Blueprint Bucket' })
+	const mine = (await (await p.call('GET', '/svc/econ/api/equipment/v2/getUnlocked')).json()).find((e) => e.ModificationGuid === guid)
+	assert.deepEqual({ tool: mine.PrefabName, name: mine.FriendlyName }, { tool: '[Bucket]', name: 'Blueprint Bucket' })
+	assert.equal((await panel('PATCH', '/skins/' + guid, { prefabName: '[MakerPen]', baseGuid: builtIn.guid })).status, 200)
+	assert.equal((await feed())[0].BaseGuid, builtIn.guid)
 	// renamed, switched off (gone from the patch's list and the catalogue), deleted
 	assert.equal((await panel('PATCH', '/skins/' + guid, { name: 'Blueprint Pen 2' })).status, 200)
 	assert.equal((await feed())[0].Name, 'Blueprint Pen 2')

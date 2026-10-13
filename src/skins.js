@@ -25,7 +25,7 @@
 // kept as its own grey picture (white = tinted) and the patch puts it into the colour texture's transparency. A skin
 // with its own colour texture and no area of its own gets the one of what it starts from.
 import { randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Router } from 'express'
 import { DATA_DIR, staticJson } from './config.js'
@@ -58,6 +58,9 @@ export const skinTemplateKey = (prefabName, baseGuid) => (baseGuid ? baseGuid : 
 
 const texturePath = (guid, slot) => join(dir, guid, slot + '.png')
 const modelPath = (guid, index) => join(dir, guid, 'mesh-' + index + '.obj')
+// (these two are used while the module is still loading, by the catalogue sync below: they have to be up here)
+const attachmentModelPath = (guid, id) => join(dir, guid, 'att-' + id + '.obj')
+const attachmentTexturePath = (guid, id) => join(dir, guid, 'att-' + id + '.png')
 const rigPath = (guid, index) => join(dir, guid, 'mesh-' + index + '.rig.json')
 const rigOf = (mesh) => (mesh && existsSync(join(SKIN_MODEL_DIR, mesh.slice(0, -4) + '.rig.json')) ? mesh.slice(0, -4) + '.rig.json' : null)
 
@@ -136,11 +139,20 @@ export function createSkin({ name, baseGuid = '', prefabName, createdBy = '' }) 
 	return { skin: getSkin(guid) }
 }
 
-export function updateSkin(guid, { name, baseGuid, rarity, enabled }) {
-	const skin = getSkin(guid)
+/** prefabName: the item the skin is for. Changing it starts the skin from that item's default look (its textures and
+ *  attachments stay; a replacement of the old item's own model goes, since it was for that shape). */
+export function updateSkin(guid, { name, baseGuid, rarity, enabled, prefabName }) {
+	let skin = getSkin(guid)
 	if (!skin) return { error: 'No such skin.' }
 	const error = check({ name, baseGuid })
 	if (error) return { error }
+	if (prefabName !== undefined && prefabName !== skin.prefabName) {
+		if (!toolNames.has(prefabName)) return { error: 'Pick the item the skin is for.' }
+		;(skinTools.tools[skin.prefabName] ?? []).forEach((_, index) => { rmSync(modelPath(guid, index), { force: true }); rmSync(rigPath(guid, index), { force: true }) })
+		db.prepare("UPDATE custom_skins SET prefab_name = ?, base_guid = '', objects = '{}', updated_at = ? WHERE guid = ?").run(prefabName, new Date().toISOString(), guid)
+		skin = getSkin(guid)
+		if (baseGuid !== undefined && baseGuid !== '' && builtInByGuid.get(baseGuid)?.PrefabName !== prefabName) baseGuid = ''
+	}
 	if (baseGuid && builtInByGuid.get(baseGuid).PrefabName !== skin.prefabName) return { error: 'That skin is for a different tool.' }
 	if (rarity !== undefined && !Number.isInteger(rarity)) return { error: 'Rarity is a whole number.' }
 	db.prepare('UPDATE custom_skins SET name = ?, base_guid = ?, rarity = ?, enabled = ?, updated_at = ? WHERE guid = ?').run(
@@ -212,9 +224,53 @@ function transferRig(objText, rig) {
 	return { bindposes: rig.bindposes, bones, weights }
 }
 
+/** The box a model fills: { min, max, size } of its "v" lines, or null. */
+function objBox(text) {
+	const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity]
+	for (const line of text.split('\n')) {
+		if (!line.startsWith('v ')) continue
+		const p = line.trim().split(/\s+/).slice(1, 4).map(Number)
+		for (let k = 0; k < 3; k++) { if (p[k] < min[k]) min[k] = p[k]; if (p[k] > max[k]) max[k] = p[k] }
+	}
+	return Number.isFinite(min[0]) ? { min, max, size: max.map((x, k) => x - min[k]) } : null
+}
+
+/** A model made to sit where the game's does: turned in quarter turns so its longest side runs along the game model's
+ *  longest side (and so on), sized so it is as long as the game's, and moved so the two share a middle. Models come at
+ *  any size (a shipping container is metres long, a Maker Pen a hand's length); unfitted, one is drawn at its own. */
+function fitObj(text, target) {
+	const own = objBox(text)
+	if (!own || !target) return text
+	const order = (size) => [0, 1, 2].sort((a, b) => size[b] - size[a]) // axes, longest first
+	const from = order(own.size), to = order(target.size)
+	// which of the model's axes each of ours takes, and with what sign: a rotation, never a mirror image
+	const source = [0, 0, 0], sign = [1, 1, 1]
+	for (let i = 0; i < 3; i++) source[to[i]] = from[i]
+	const parity = (p) => ((p[0] > p[1]) + (p[0] > p[2]) + (p[1] > p[2])) % 2
+	if (parity(source) === 1) sign[to[2]] = -1 // an odd swap alone would mirror it: flip its shortest side to make it a turn
+	const turn = (p) => [0, 1, 2].map((k) => p[source[k]] * sign[k])
+	const longest = Math.max(...own.size) || 1
+	const scale = Math.max(...target.size) / longest
+	const centre = turn(own.min.map((x, k) => (x + own.max[k]) / 2)), goal = target.min.map((x, k) => (x + target.max[k]) / 2)
+	const num = (x) => String(Math.round(x * 1e6) / 1e6)
+	return text.split('\n').map((line) => {
+		if (line.startsWith('v ')) {
+			const parts = line.trim().split(/\s+/), p = turn(parts.slice(1, 4).map(Number))
+			return 'v ' + p.map((x, k) => num((x - centre[k]) * scale + goal[k])).join(' ')
+		}
+		if (line.startsWith('vn ')) return 'vn ' + turn(line.trim().split(/\s+/).slice(1, 4).map(Number)).map(num).join(' ')
+		return line
+	}).join('\n')
+}
+
+const gameModelBox = (file) => {
+	try { return file ? objBox(readFileSync(join(SKIN_MODEL_DIR, file), 'utf8')) : null } catch { return null }
+}
+
 /** Stores a model (Wavefront OBJ) for one part of the skin's tool. allLods: also for the part's other detail levels
- *  ("Bucket_LOD0" -> LOD1, LOD2), so the tool doesn't turn back into the old shape from a distance. Returns an error or null. */
-export function saveSkinModel(guid, partName, bytes, { allLods = false } = {}) {
+ *  ("Bucket_LOD0" -> LOD1, LOD2), so the tool doesn't turn back into the old shape from a distance. fit: turn, size and
+ *  place it like the game's own model of that part. Returns an error or null. */
+export function saveSkinModel(guid, partName, bytes, { allLods = false, fit = false } = {}) {
 	const skin = getSkin(guid)
 	if (!skin) return 'No such skin.'
 	const parts = skinParts(skin.prefabName, skin.baseGuid)
@@ -226,6 +282,11 @@ export function saveSkinModel(guid, partName, bytes, { allLods = false } = {}) {
 	const counts = bytes.includes(0) ? null : objCounts(bytes.toString('utf8'))
 	if (!counts) return 'That has to be a Wavefront OBJ model (export it as .obj from Blender or any modelling program).'
 	if (counts.vertices > MAX_VERTICES) return 'That model has ' + counts.vertices + ' points; keep it under ' + MAX_VERTICES + '.'
+	if (fit) {
+		const target = gameModelBox(part.model)
+		if (!target) return "The game's model of that part hasn't been exported on the server's PC, so there is nothing to fit yours to. Import it without fitting."
+		bytes = Buffer.from(fitObj(bytes.toString('utf8'), target), 'utf8')
+	}
 	const stem = (name) => name.replace(/_?LOD\d+$/i, '')
 	const targets = allLods ? parts.filter((p) => (!p.skinned || p.rig) && stem(p.name) === stem(part.name) && (p === part || /LOD\d+$/i.test(p.name))) : [part]
 	mkdirSync(join(dir, guid), { recursive: true })
@@ -288,8 +349,6 @@ export function sendSkinTexture(res, guid, slot, { inherit = false } = {}) {
 // with a position, rotation and scale in the tool's own space: the same space its exported model is in, so what the
 // panel's preview shows is where it sits in game.
 
-const attachmentModelPath = (guid, id) => join(dir, guid, 'att-' + id + '.obj')
-const attachmentTexturePath = (guid, id) => join(dir, guid, 'att-' + id + '.png')
 const MAX_ATTACHMENTS = 24
 const LOOKS = ['skin', 'own', 'color'] // wears the skin's colour texture / its own picture / one flat colour
 
@@ -328,7 +387,15 @@ export function addSkinAttachment(guid, bytes, name) {
 	mkdirSync(join(dir, guid), { recursive: true })
 	writeFileSync(attachmentModelPath(guid, id), bytes)
 	const label = String(name ?? '').replace(/\.obj$/i, '').trim().slice(0, 40) || 'Attachment ' + (scene.list.length + 1)
-	scene.list.push({ id, name: label, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], look: 'color', color: '#c8ccd4', visible: true })
+	// a model far bigger or smaller than the tool starts about a third of the tool's size, sitting at its middle
+	let scale = 1, position = [0, 0, 0]
+	const own = objBox(bytes.toString('utf8')), tool = gameModelBox(skinParts(scene.prefabName, '').find((p) => p.model)?.model)
+	if (own && tool) {
+		const mine = Math.max(...own.size) || 1, theirs = Math.max(...tool.size) || 1
+		if (mine > theirs * 1.5 || mine < theirs / 40) scale = Math.round((theirs / 3 / mine) * 1e5) / 1e5
+		if (scale !== 1) position = own.min.map((x, k) => Math.round(((tool.min[k] + tool.max[k]) / 2 - ((x + own.max[k]) / 2) * scale) * 1e5) / 1e5)
+	}
+	scene.list.push({ id, name: label, position, rotation: [0, 0, 0], scale: [scale, scale, scale], look: 'color', color: '#c8ccd4', visible: true })
 	writeAttachments(guid, scene.list)
 	return { id }
 }
@@ -354,6 +421,21 @@ export function updateSkinAttachments(guid, changes) {
 	}
 	writeAttachments(guid, scene.list)
 	return null
+}
+
+/** A copy of an attachment (its model and picture too), a little to the side of the original. -> { id } or { error } */
+export function duplicateSkinAttachment(guid, id) {
+	const scene = readAttachments(guid)
+	const from = scene?.list.find((a) => a.id === id)
+	if (!from) return { error: 'That skin has no such attachment.' }
+	if (scene.list.length >= MAX_ATTACHMENTS) return { error: 'A skin can have up to ' + MAX_ATTACHMENTS + ' attachments.' }
+	const copy = randomUUID().slice(0, 8)
+	if (existsSync(attachmentModelPath(guid, id))) copyFileSync(attachmentModelPath(guid, id), attachmentModelPath(guid, copy))
+	if (existsSync(attachmentTexturePath(guid, id))) copyFileSync(attachmentTexturePath(guid, id), attachmentTexturePath(guid, copy))
+	const step = Math.max(0.01, Math.abs(from.scale[0]) * 0.02)
+	scene.list.push({ ...from, id: copy, name: (from.name.replace(/ copy( \d+)?$/, '') + ' copy').slice(0, 40), position: [Math.round((from.position[0] + step) * 1e5) / 1e5, from.position[1], from.position[2]], rotation: [...from.rotation], scale: [...from.scale] })
+	writeAttachments(guid, scene.list)
+	return { id: copy }
 }
 
 export function deleteSkinAttachment(guid, id) {

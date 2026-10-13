@@ -821,6 +821,15 @@ const MIGRATIONS = [
 	ALTER TABLE custom_skins ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]';
 	ALTER TABLE custom_skins ADD COLUMN objects TEXT NOT NULL DEFAULT '{}';
 	`,
+	`
+	-- Each player's own watch style (src/watchstyle.js): the colours and layout they chose for their menus, as JSON.
+	-- No row: the server's default preset.
+	CREATE TABLE watch_styles (
+		account_id INTEGER PRIMARY KEY,
+		style      TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	);
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
@@ -868,6 +877,8 @@ export function transaction(fn) {
 // ---- settings: small server-wide switches the admin panel can flip ----
 
 const DEFAULTS = {
+	// The watch style (src/watchstyle.js) a player who never chose one gets: one of its presets.
+	watchStylePreset: 'blueprint',
 	// Off: any Steam account that reaches the server gets a game account made for it on the spot.
 	// On: only the Steam accounts on the whitelist do.
 	whitelistOn: false,

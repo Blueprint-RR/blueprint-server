@@ -84,8 +84,16 @@ export function grantItem(accountId, item) {
 		ON CONFLICT(account_id, avatar_item_desc) DO UPDATE SET data = excluded.data`).run(accountId, item.AvatarItemDesc, JSON.stringify(item))
 }
 
-export const ownedEquipment = (accountId) =>
-	db.prepare('SELECT data FROM owned_equipment WHERE account_id = ? ORDER BY modification_guid').all(accountId).map((r) => JSON.parse(r.data))
+// What a player owns is saved as it was when they got it. A skin can change afterwards (a custom skin renamed or
+// moved to another item in the panel), so what the catalogue says now wins: otherwise the game files it under the
+// old item with the old name.
+export function ownedEquipment(accountId) {
+	const now = new Map(catalog.equipment.map((e) => [e.ModificationGuid, e]))
+	return db.prepare('SELECT data FROM owned_equipment WHERE account_id = ? ORDER BY modification_guid').all(accountId).map((r) => {
+		const owned = JSON.parse(r.data), live = now.get(owned.ModificationGuid)
+		return live ? { ...owned, PrefabName: live.PrefabName, FriendlyName: live.FriendlyName, Tooltip: live.Tooltip ?? owned.Tooltip, Rarity: live.Rarity ?? owned.Rarity } : owned
+	})
+}
 
 /** Grants an equipment skin, keeping whether the player had it favourited. */
 export function grantEquipment(accountId, equipment) {

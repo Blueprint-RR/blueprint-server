@@ -498,3 +498,52 @@ Open when he comes back to it (reported by him, not investigated):
   Ctrl snapping", "feel like the Unity tools"): attachments + the game's attachment sets + Unity-style gizmos. Migration 33.
   Server `src/skins.js` (scene section), panel scene code in `admin.js` ("the skin builder's scene"), patch `Skins.cs`
   (`AfterSkinSet`, `MaterialFor`). Not seen in game yet. Needs server + game restart.
+- 2026-10-13, skin card simplified after lunar's feedback ("two save buttons", "hierarchy on the side with an add model button",
+  keep replacing the whole tool model, "add ctrl z undo"): ONE Save per skin (settings + scene); the Hierarchy panel has Add model at
+  the top, the tool's own parts (pick one -> the inspector replaces its model; the old separate Models block is gone), your models,
+  and the game's "Built-in extras" folded away; texture slots show Upload/Replace + Edit, the rest under More; Undo/Redo
+  (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z) for moves, typed numbers, colours, looks, renames, extras (not for adding/deleting a model).
+  lunar's preferences here: fewer buttons, Unity-like scene tools.
+- 2026-10-13: watch style. lunar: "spice up the watch ui ... customization in settings ... that save for people", "more blueprint
+  style", "put all of the watch customization in the visuals tab in settings at the bottom". Built: server `src/watchstyle.js`
+  (migration 34, setting `watchStylePreset`, presets), patch `WatchPalette.cs` + `WatchTheme.cs` (palette restyle, section at the
+  bottom of Settings > Visuals, F7 window). Default look = the Blueprint preset for everyone who hasn't chosen. The server default
+  preset can be changed with `PUT /admin/api/settings { watchStylePreset }`; there is no panel control for it yet.
+  NOT seen in game: expect a round of fixes after lunar's first try (see kb/systems/rrui.md "BUILT: the watch style").
+- 2026-10-13, after lunar's first look at the watch style (screenshots): it restyled every menu (the dorm mirror too: "it shouldn't"),
+  the home page kept a peach top (a UIGradient with colours baked into the page, outside the palette), switching to "Rec Room"
+  barely changed back, and the palette read as "a little weird". Changes: the palette is now the override of the WATCH's PaletteTheme
+  only; repaint goes through the game's own theme-changed call (PaletteTheme.EDJOMJEDODO -> PaletteChangeEvent) because calling
+  Apply() on parts through the abstract base type did not repaint them; page gradients that no theme part owns are restyled
+  (WatchTheme.Loose); dark solids are a lifted panel instead of saturated blue; presets retuned; button says "Reset to default".
+  The palette override, the gradient sweep and the new look are NOT seen in game yet.
+- Same day, skin editor: lunar thought every skin was the Maker Pen (the page kept showing an older skin's scene after "Create")
+  and his imported model "didn't work" (a 6.6 m shipping container on a 0.33 m pen). Now one skin is open at a time (picker above,
+  a new skin opens itself), importing a model has "Fit it to the game's model" (quarter turns + uniform size + same middle,
+  `fitObj` in src/skins.js, on by default), and an attachment far off the tool's size starts at about a third of it.
+  Models already imported are stored unfitted: import again.
+- 2026-10-13 evening. Skin builder rebuilt as ONE section after lunar's sketch ("why is there so much different stuff"): a bar
+  (skin picker, New skin, Name, Item, Base skin, In the game, one Save, Delete), then hierarchy with "Import model" | 3D view |
+  inspector (textures, normal map generator with sliders, or the picked model's place/texture/Duplicate). Replacing the whole
+  tool's model is no longer in the builder (he wants attachments). Texture editor Undo (and Ctrl+Z) now also undoes the colour
+  sliders: a step is the paint layer and the four sliders, one slider drag is one step.
+- STARTUP CRASH fixed in src/skins.js: `attachmentModelPath`/`attachmentTexturePath` were declared below the module-load
+  `syncCatalog()`, so the server would not start once any skin had an attachment (ReferenceError, TDZ). No test starts a
+  server with data already in it: worth one.
+- Clothing preview has Model | Texture. The logo is drawn with the mesh's SECOND UV set (the game's AG/Avatar-Decal does the
+  same): `tools/kb/export_look_meshes.py` now also writes `<item>.uv1` (163 of 926 meshes have one), served at
+  `/looks/models/:item/uv1`. Avatar meshes are stored lying down (z up): the view stands them upright.
+- Owned skins are stored as they were when gifted. A custom skin renamed or moved to another item afterwards was still sent
+  to the game under the OLD item and name (lunar's "Bucket" skin showed under Maker Pen as "hi"), and gifting it again is
+  refused because he owns it. `ownedEquipment()` now overlays what the catalogue says now (test in skins.test.js).
+- Gift audit lines now name the gift box when it isn't the default (500), to tell "sent in another box" from "the game drew
+  the wrong one". The form's box choice defaults to Store gift box (A): a custom box has to be picked.
+- Patch (deployed 2026-10-13 ~21:15, NOT seen in game yet): custom looks on the item itself (held, shelf, wardrobe picture) via
+  a postfix on `OutfitRenderSetup.BMMEELCCBCK.AJILICGELOA()`; looks are re-copied from the live base material every time an
+  item is built (a one-time copy lost its logo: the game unloads a look's textures); watch "Rec Room" preset restores page
+  gradients by their place in the page, not by instance (pages are copied from ones already restyled); Blueprint preset is the
+  launcher's colours (#070b1a / #101936 / #0a6cff / #00c8ff) and page bands run accent -> accent 2; the title screen gets its
+  own brighter style (found by its pages: names containing TitleScreen/TitleLoading); the scrolling logo tiles are Blueprint's
+  mark (patch/res/blueprint-tile.png, white + alpha from the launcher's mark). New log lines to read next time:
+  "[Looks] built ... logo <name>" / "NO logo texture", "[Looks] ... is on the item itself too", "[Watch] a menu of the game's: <name>",
+  "[Watch] the title screen (<root>) wears Blueprint's title style", "[GiftBoxes] the game asked for box number N".

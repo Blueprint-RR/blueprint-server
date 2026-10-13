@@ -42,6 +42,7 @@ import { launcher } from './launcher.js'
 import { skinsFeed } from './skins.js'
 import { looksFeed } from './looks.js'
 import { giftBoxesFeed } from './giftboxes.js'
+import { watchStyleFeed } from './watchstyle.js'
 import { rooms } from './recnet/rooms.js'
 import { social } from './recnet/social.js'
 import { nameServer } from './recnet/ns.js'
@@ -91,6 +92,7 @@ app.use('/launcher', launcher)
 app.use('/blueprint/skins', skinsFeed)
 app.use('/blueprint/looks', looksFeed)
 app.use('/blueprint/giftboxes', giftBoxesFeed)
+app.use('/blueprint/watchstyle', watchStyleFeed)
 app.use('/admin', express.static(join(ROOT, 'admin'), { etag: false, lastModified: false, setHeaders: (res) => res.setHeader('Cache-Control', 'no-store') }))
 
 // ---- RecNet ----

@@ -18,9 +18,10 @@ import {
 } from '../accounts.js'
 import { DATA_DIR, GAME_VERSION, ROOT, config, savePhoton } from '../config.js'
 import { LAUNCHER_FILE, installPath, launcherManifest, publishFile, setLauncherInfo, unpublishFile } from '../launcher.js'
+import { WATCH_PRESETS, setDefaultWatchPreset } from '../watchstyle.js'
 import { GIFTBOX_SHAPES, GIFTBOX_TEMPLATE_DIR, createGiftBox, deleteGiftBox, deleteGiftBoxWrap, getGiftBox, listGiftBoxes, saveGiftBoxWrap, sendGiftBoxWrap, updateGiftBox } from '../giftboxes.js'
 import { LOOK_COLOURS, LOOK_SLOTS, LOOK_TEMPLATE_DIR, createLook, deleteLook, deleteLookTexture, getLook, listLooks, saveLookTexture, searchLookBases, sendLookTexture, updateLook } from '../looks.js'
-import { addSkinAttachment, deleteSkinAttachment, saveSkinAttachmentTexture, sendSkinAttachmentFile, setSkinObjects, skinObjectNames, updateSkinAttachments } from '../skins.js'
+import { addSkinAttachment, deleteSkinAttachment, duplicateSkinAttachment, saveSkinAttachmentTexture, sendSkinAttachmentFile, setSkinObjects, skinObjectNames, updateSkinAttachments } from '../skins.js'
 import { SKIN_MODEL_DIR, SKIN_SLOTS, skinTemplateKey, builtInSkins, createSkin, deleteSkin, deleteSkinModel, deleteSkinTexture, getSkin, listSkins, saveSkinModel, saveSkinTexture, sendSkinModel, sendSkinTexture, skinParts, updateSkin } from '../skins.js'
 import { allSettings, db, getBlob, now, setBlob, setSetting } from '../db.js'
 import { GAME_ROLES } from '../jwt.js'
@@ -291,6 +292,7 @@ function state(login) {
 	out.whitelist = can('whitelist') ? whitelistRows() : []
 	out.turnedAway = can('whitelist') ? turnedAway() : []
 	out.players = playerRows()
+	out.watchPresets = Object.entries(WATCH_PRESETS).map(([key, p]) => ({ key, label: p.label, colors: p.colors }))
 	out.giftBoxes = listGiftBoxes().filter((b) => b.enabled).map((b) => ({ context: b.context, name: b.name })) // for the gift forms' "Gift box" choice
 	out.openCases = can('cases') ? openCaseCount() : 0
 	out.ipBans = can('playerAdmin') ? allIpBans() : []
@@ -403,6 +405,12 @@ adminApi.put('/settings', (req, res) => {
 		if (value && !/^[\w-]{8,64}$/.test(value)) return fail(res, 400, "That isn't a colour id.")
 		setSetting(key, value)
 		audit('admin', `set the black avatar's ${key === 'blackAvatarSkinColor' ? 'skin' : 'hair'} colour to ${value || 'the default'}`, { actor: req.login.username })
+	}
+	if (body.watchStylePreset !== undefined) {
+		// the watch look a player who never chose one gets
+		if (!req.login.can.includes('skins')) return fail(res, 403, "You can't change the default watch style.")
+		if (!setDefaultWatchPreset(body.watchStylePreset)) return fail(res, 400, 'Pick one of the presets.')
+		audit('admin', 'set the default watch style to ' + WATCH_PRESETS[body.watchStylePreset].label, { actor: req.login.username })
 	}
 	if (body.requireSteamTicket !== undefined || body.ownerSteamId !== undefined) {
 		if (!req.login.can.includes('settings')) return fail(res, 403, 'Only the owner can change server settings.')
@@ -1217,7 +1225,7 @@ adminApi.post('/skins', need('skins'), (req, res) => {
 
 adminApi.patch('/skins/:guid', need('skins'), (req, res) => {
 	const body = req.body ?? {}
-	const changed = updateSkin(req.params.guid, { name: body.name, baseGuid: body.baseGuid, rarity: body.rarity, enabled: body.enabled })
+	const changed = updateSkin(req.params.guid, { name: body.name, baseGuid: body.baseGuid, rarity: body.rarity, enabled: body.enabled, prefabName: body.prefabName })
 	if (changed.error) return fail(res, changed.error === 'No such skin.' ? 404 : 400, changed.error)
 	audit('admin', 'changed the equipment skin "' + changed.skin.name + '"', { actor: req.login.username })
 	res.json(skinsView())
@@ -1247,7 +1255,7 @@ adminApi.get('/skins/:guid/textures/:slot', need('skins'), (req, res) => sendSki
 
 // One model of a skin: a Wavefront OBJ for one part of its tool (?lods=1: for that part's other detail levels too).
 adminApi.post('/skins/:guid/models/:part', need('skins'), (req, res) => {
-	const error = saveSkinModel(req.params.guid, req.params.part, req.body, { allLods: req.query.lods === '1' })
+	const error = saveSkinModel(req.params.guid, req.params.part, req.body, { allLods: req.query.lods === '1', fit: req.query.fit === '1' })
 	if (error) return fail(res, error === 'No such skin.' ? 404 : 400, error)
 	audit('admin', 'set the model of ' + req.params.part + ' on the equipment skin "' + getSkin(req.params.guid).name + '"', { actor: req.login.username })
 	res.json(skinsView())
@@ -1277,6 +1285,12 @@ adminApi.patch('/skins/:guid/scene', need('skins'), (req, res) => {
 	if (error) return fail(res, error === 'No such skin.' ? 404 : 400, error)
 	if (!getSkin(req.params.guid)) return fail(res, 404, 'No such skin.')
 	res.json(skinsView())
+})
+
+adminApi.post('/skins/:guid/attachments/:id/duplicate', need('skins'), (req, res) => {
+	const made = duplicateSkinAttachment(req.params.guid, req.params.id)
+	if (made.error) return fail(res, 400, made.error)
+	res.json({ ...skinsView(), made: made.id })
 })
 
 adminApi.delete('/skins/:guid/attachments/:id', need('skins'), (req, res) => {
@@ -1325,6 +1339,20 @@ adminApi.get('/looks/templates/:name', need('skins'), (req, res) => {
 	const path = join(LOOK_TEMPLATE_DIR, name + '.png')
 	if (!/^[\w .()&+,'-]+$/.test(name) || !existsSync(path)) return fail(res, 404, "That texture hasn't been exported on the server's PC.")
 	res.sendFile(path)
+})
+
+// An item's own model, for the 3D preview (there once tools/kb/export_look_meshes.py has been run on this PC).
+adminApi.get('/looks/models/:item', need('skins'), (req, res) => {
+	const path = join(LOOK_TEMPLATE_DIR, 'meshes', String(req.params.item).replace(/[^\w-]/g, '_') + '.obj')
+	if (!existsSync(path)) return fail(res, 404, "That item's model hasn't been exported on the server's PC.")
+	res.type('text/plain').sendFile(path)
+})
+
+// Its second UV set (where a logo sits), one "u v" line per point of the model.
+adminApi.get('/looks/models/:item/uv1', need('skins'), (req, res) => {
+	const path = join(LOOK_TEMPLATE_DIR, 'meshes', String(req.params.item).replace(/[^\w-]/g, '_') + '.uv1')
+	if (!existsSync(path)) return fail(res, 404, 'That model has no second UV set.')
+	res.type('text/plain').sendFile(path)
 })
 
 adminApi.post('/looks', need('skins'), (req, res) => {
@@ -1654,7 +1682,7 @@ function giftHandler(req, res) {
 	pushGift(account.id, granted.id, granted.content)
 	let levels = []
 	if (body.kind === 'xp') levels = addXp(account.id, drop.Xp).levelsReached
-	audit('admin', `gifted ${account.username} ${what}${count > 1 && body.kind === 'consumable' ? ' x' + count : ''}${from !== COACH_ID ? ' from ' + getAccount(from).username : ''}`, { actor: req.login.username, accountId: account.id })
+	audit('admin', `gifted ${account.username} ${what}${count > 1 && body.kind === 'consumable' ? ' x' + count : ''}${from !== COACH_ID ? ' from ' + getAccount(from).username : ''}${giftContext !== 500 ? ' (gift box ' + (listGiftBoxes().find((b) => b.context === giftContext)?.name ?? giftContext) + ')' : ''}`, { actor: req.login.username, accountId: account.id })
 	res.json({ ok: true, giftId: granted.id, ...(body.kind === 'xp' ? { level: getAccount(account.id).level, levelsReached: levels } : {}) })
 }
 adminApi.post('/players/:id/gift', need('gifts'), giftHandler)
