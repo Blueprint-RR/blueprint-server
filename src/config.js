@@ -75,7 +75,7 @@ export const config = {
 		/** localhost only: this server <-> Minecraft */
 		linkPort: Number(process.env.BLUEPRINT_MC_LINK_PORT ?? file.minecraft?.linkPort ?? 25612),
 		/** Minecraft's own port (nothing connects to it; it only has to be free) */
-		gamePort: Number(file.minecraft?.gamePort ?? 25611),
+		gamePort: Number(process.env.BLUEPRINT_MC_GAME_PORT ?? file.minecraft?.gamePort ?? 25611),
 	},
 }
 

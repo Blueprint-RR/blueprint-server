@@ -12,7 +12,7 @@ import { adminApi } from './admin/api.js'
 import { CONFIG_PATH, ROOT, config, configCreated, GAME_VERSION } from './config.js'
 import './db.js'
 import { accountIdFromRequest } from './jwt.js'
-import { recordRequest, say } from './log.js'
+import { recordRequest, say, toLogFile } from './log.js'
 import { touchPresence } from './presence.js'
 import { accounts } from './recnet/accounts.js'
 import { api } from './recnet/api.js'
@@ -60,10 +60,21 @@ app.use((req, res, next) => {
 		if (req.headers['x-blueprint-stress'] === '1' && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return
 		const stub = res.locals.unanswered === true
 		recordRequest({ method: req.method, path: req.originalUrl, status: res.statusCode, ms: Date.now() - started, stub, account: req.accountId })
-		say(stub ? 'STUB' : String(res.statusCode), req.method + ' ' + req.originalUrl)
+		const ms = Date.now() - started
+		say(stub ? 'STUB' : String(res.statusCode), req.method + ' ' + req.originalUrl + (ms >= 250 ? '   (' + ms + ' ms)' : ''))
 	})
 	next()
 })
+
+// The server does one thing at a time: anything slow holds up every player's every request (their games sit there
+// waiting, which looks like the game freezing). This says so when it happens, and the request lines above show
+// what took the time.
+let lastBeat = Date.now()
+setInterval(() => {
+	const late = Date.now() - lastBeat - 500
+	if (late > 750) say('SLOW', 'the server was stuck for ' + late + ' ms')
+	lastBeat = Date.now()
+}, 500).unref()
 
 // The game is not consistent about how it sends things: JSON, forms, bare text and raw uploads all turn up.
 app.use(express.json({ limit: '10mb' }))
@@ -125,6 +136,17 @@ app.use((err, req, res, _next) => {
 	say('ERROR', req.method + ' ' + req.originalUrl + ': ' + (err.stack ?? err))
 	if (!res.headersSent) res.status(500).json({ error: 'The server hit an error handling that.' })
 })
+
+// An error nothing caught (a websocket handler, a timer) used to end the process: the game froze for everyone and
+// the reason scrolled away with the console. Now it is written down and the server keeps serving; whatever request
+// hit it fails, the next one doesn't.
+process.on('uncaughtException', (err) => {
+	say('ERROR', 'uncaught: ' + (err?.stack ?? err))
+})
+process.on('unhandledRejection', (err) => {
+	say('ERROR', 'unhandled rejection: ' + (err?.stack ?? err))
+})
+toLogFile('---- server starting ----')
 
 // ---- listening ----
 

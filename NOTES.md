@@ -388,3 +388,66 @@ become [REDACTED] the same way. Watch settings tab for Minecraft waits until the
     sounds+particles .., Steve .., gui .., ALL .." is logged every 10 s (RrHooks.cs CostReport). READ IT before
     optimising anything else: nothing in the C# has been profiled yet, this is the first measurement.
 - Options > Max Framerate (Ui.cs FpsTick): 10..250 fps or Unlimited, saved as maxFps in BepInEx\Blueprint\craft\options.txt. Sets Application.targetFrameRate with vsync off, restores Rec Room's own values on Unlimited. Untested in game.
+- Rec Room enemy spawn eggs without being master: RrSpawnEggItem now tells every game in the user's room
+  (Bridge.pushRoom, by Ctx.group); Ents.cs SpawnRrEnemy only hatches in the game that is the room's master
+  (Helpers.cs IsRoomMaster: Player.KAHKBOBKOHE = get_PhotonPlayer, .JFPICALLGCC = IsMasterClient). The master needs
+  the patch and a connection to the shared world. Explosions hurt Rec Room enemies from the master's game only (was
+  once per game in the room). STILL per game, so possibly multiplied: Rec Room bullets/melee hurting Minecraft mobs
+  (Ents.cs scans every bullet in the room, not just yours).
+- TNT is one world's TNT: tools\mc-check.mjs now checks the watcher gets the explosion + destroyed blocks, and the egg
+  announcement (29 checks, all pass). It uses its own free Minecraft port (BLUEPRINT_MC_GAME_PORT) so it can run
+  while the real server's Minecraft is up. Rebuilding the Java while the real one runs: restart it after.
+- FIRST REAL FRAME MEASUREMENT (lunar's log, 2026-10-12 ~18:20): ALL ~20 ms/frame, of which "gui" 15-19 ms, "Steve"
+  ~2 ms with 80-650 ms spikes, entities ~0.5 ms with 20-100 ms spikes, world ~0.1. The GUI cost was Upload():
+  Texture2D.SetPixels32(managed Color32[]) makes Il2CppInterop copy the array into the game one element at a time (a
+  call per pixel, two full-screen layers). Now LoadRawTextureData with a pinned pointer (one copy). RULE: never hand
+  a big managed array to an interop method, and never index an Il2Cpp array in a loop; use the pointer APIs.
+  The log line now ends "; gui redraws N" (per 10 s). Not yet looked at: what in SteveTick spikes (blocking server
+  questions on the main thread: spawn, room, block names) and why the GUI redraws so often.
+- Click delay on a shared world: the game thread sent each command and waited for its answer, then asked for the
+  inventory and waited again. Now only respawn/recipes/advancements/map/wipe wait; everything else is sent and
+  forgotten (NetRpcAsync) and the inventory is asked for without waiting. Server: Link calls run as server tasks
+  between ticks (Link.inCall + a 2-line MinecraftServer.scheduleExecutables patch) instead of once per tick.
+  Still inherent: Steve's swing/movement is what the server sends back (ping + a tick). Prediction not built.
+- Lookup mode forgot the grass/foliage colour maps (Bridge.attach did them): grass tops were black. Fixed in Lookup.
+- Crouch: poses were blended across the crouch change; now a tick where [18] flips is taken as is.
+- Corner picture (PiP live view): camera offset is taken between upright heads (yaw only), so looking down no
+  longer swings it onto Steve's legs.
+- F3+F4 is Minecraft's switcher now (Gui.cs GameModeSwitcherTick/DrawGameModeSwitcher: hold F3, tap F4, release F3;
+  creative, survival, adventure, spectator; gamemode_switcher.png from the player's jar).
+- lunar 18:25: "froze because the server froze in the rec center, blocks nowhere to be seen, so buggy". That session
+  ran the build BEFORE the GUI/async fixes. What the game log shows: 18:21:56 "room changed" -> 18:21:59 "room
+  'reccenter'": RoomAnchor waited the full 3 s on the main thread for the room question (the freeze), got nothing,
+  and fell back to the scene name = an area no other player uses. WHY the server didn't answer is NOT known (no
+  server log existed). Changes:
+  - The room question never blocks: World.cs RoomKeyTick asks without waiting, again every second (30 tries) until
+    the server names the room, then re-anchors there; Steve isn't spawned until then (RoomKnown, 10 s cap). The
+    floor proposal is async too (FloorArrived). NetSpawn waits 1.5 s at most (was 5).
+  - Server now writes everything to data\server.log (5 MB, .old kept), times requests over 250 ms, logs "[SLOW] the
+    server was stuck for N ms" when its event loop stalls, and survives uncaught errors (logged as [ERROR]) instead
+    of dying. minecraft.js handlers are wrapped. NEXT TIME "the server froze": read data\server.log first.
+  - Every use/rclick/destroy answer is logged in the game log again (async path): "-> PASS" with a block in hand
+    means the server saw an empty hand or a miss; "-> CONSUME" means it placed.
+  - Open: "conflict between Rec Room functions and Minecraft ones" (lunar didn't say which; Rec Room's screen-mode
+    HUD and key hints are still drawn while Steve). Blocks not showing in the Rec Center is unconfirmed after
+    these fixes.
+
+## RecCraft: PARKED by lunar 2026-10-12 evening ("lets put this off for now and work on other shit")
+Open when he comes back to it (reported by him, not investigated):
+- Jack can't see the items lunar holds as Steve. Expected: the server sends each other Steve's main/off-hand item
+  ids and armour (TICK "others"), but Others.cs only draws the body and the name tag. Never built.
+- A friend still can't become Steve with F4. Check, in order: his game log line "can't play as Steve: ..." (says
+  whether it's no Minecraft 1.20.1 jar on his PC or the server not allowing the account), the "Owns Minecraft"
+  switch on his player page, and "connected (watching)" in data\minecraft\logs\latest.log.
+- Allays showed up in the Rec Center when the friend joined that weren't there for lunar alone. Not looked at
+  (per-game entity snapshot / frame rationing / the watcher's chunk ticket are the places to start).
+- Still unconfirmed in game after the last fixes: blocks showing in the Rec Center, the 3 s freeze on room change,
+  frame rate with the GUI fix, the F3+F4 switcher, black grass, the corner camera. Rec Room vs Minecraft key
+  conflicts: lunar hasn't said which.
+
+## 2026-10-12: the modding mission started (lunar: reverse engineer everything, mod anything, all synced)
+- Read `Blueprint\kb\README.md` FIRST: the mission, the index (`kb\rr.db`, query with `python tools/kb/rr.py`), the
+  method, the order of work. First system map: `kb\systems\equipment-skins.md` (EquipmentSkin / ToolSkinMapper:
+  the game already supports mesh, material and attachment skins; open questions listed there).
+- Not done: bulk export of decompiled code for all classes (stopped by a safety check in October; told lunar).
+- Next: asset index (prefabs/meshes/materials/textures via UnityPy) into rr.db; decompile the skin guid lookup.

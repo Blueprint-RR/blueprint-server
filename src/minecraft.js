@@ -112,7 +112,10 @@ function connectLink() {
 					say('mc', 'connected to Minecraft')
 					for (const game of games.values()) openGame(game) // games that were waiting for it
 					resolve(true)
-				} else fromLink(op, who, req, payload)
+				} else {
+					try { fromLink(op, who, req, payload) }
+					catch (err) { say('mc', 'a message from Minecraft was dropped: ' + err.message) }
+				}
 			}
 		})
 		const gone = () => {
@@ -288,7 +291,11 @@ export function attachMinecraft(server) {
 				&& !req.headers['x-forwarded-for'] && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-host']
 			const game = { ws, account, canPlay: canPlayMinecraft(account), op: account.role === 'Developer', local }
 			games.set(account.id, game)
-			ws.on('message', (data) => fromGame(game, Buffer.isBuffer(data) ? data : Buffer.concat(data)))
+			// nothing a game sends may take the whole Blueprint server down with it
+			ws.on('message', (data) => {
+				try { fromGame(game, Buffer.isBuffer(data) ? data : Buffer.concat(data)) }
+				catch (err) { say('mc', 'a message from @' + account.username + ' was dropped: ' + err.message) }
+			})
 			ws.on('close', () => dropGame(game))
 			ws.on('error', () => dropGame(game))
 			const head = Buffer.alloc(5)

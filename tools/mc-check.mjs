@@ -18,10 +18,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const freePort = () => Number(execFileSync(process.execPath, ['-e',
 	"const s = require('net').createServer().listen(0, '127.0.0.1', () => { process.stdout.write(String(s.address().port)); s.close() })"]))
 
-const port = freePort(), linkPort = freePort()
+const port = freePort(), linkPort = freePort(), gamePort = freePort() // its own ports: the real server's Minecraft may be running
 const dataDir = mkdtempSync(join(tmpdir(), 'blueprint-mc-check-'))
 const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('../src/index.js', import.meta.url))], {
-	env: { ...process.env, BLUEPRINT_PORT: String(port), BLUEPRINT_DATA: dataDir, BLUEPRINT_BIND: '127.0.0.1', BLUEPRINT_MINECRAFT: '1', BLUEPRINT_MC_EMBED: embed, BLUEPRINT_MC_LINK_PORT: String(linkPort) },
+	env: { ...process.env, BLUEPRINT_PORT: String(port), BLUEPRINT_DATA: dataDir, BLUEPRINT_BIND: '127.0.0.1', BLUEPRINT_MINECRAFT: '1', BLUEPRINT_MC_EMBED: embed, BLUEPRINT_MC_LINK_PORT: String(linkPort), BLUEPRINT_MC_GAME_PORT: String(gamePort) },
 	stdio: ['ignore', 'pipe', 'inherit'],
 })
 let connected = false
