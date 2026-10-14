@@ -19,7 +19,7 @@ import { inflateRawSync } from 'node:zlib'
 import { staticJson } from './config.js'
 import { CDN_DIR } from './recnet/files.js'
 import { IMAGE_TYPE, gameImageExtension, saveImage } from './recnet/images.js'
-import { baseRooms, editRoom, getRoomById, getRoomByName, importRoom, roomNameRejection } from './rooms.js'
+import { baseRooms, editRoom, getRoomById, getRoomByName, importRoom, officialRooms, roomNameRejection } from './rooms.js'
 
 export const GAME_ROOM_VERSION = 53
 const knownPrefabs = staticJson('room-prefabs.json')
@@ -167,8 +167,8 @@ function freeName(wanted) {
 
 /** The base room (one of the game's own) that uses a scene, or the plain maker room. */
 function baseFor(sceneId) {
-	const bases = baseRooms()
-	return bases.find((r) => (r.SubRooms ?? []).some((s) => s.UnitySceneId === sceneId)) ?? null
+	const has = (r) => (r.SubRooms ?? []).some((s) => s.UnitySceneId === sceneId)
+	return baseRooms().find(has) ?? officialRooms().find(has) ?? null   // (a base room if one uses it; else any of the game's rooms that does, like the dorm)
 }
 export const importBases = () => baseRooms().map((r) => ({ id: r.RoomId, name: r.Name, sceneId: r.SubRooms?.[0]?.UnitySceneId ?? '' }))
 
@@ -185,7 +185,9 @@ export function importFiles(files, { accountId, baseRoomId = null, name = null, 
 	for (const detailPath of detailPaths) {
 		const root = detailPath.slice(0, detailPath.length - 'RoomDetails.json'.length)
 		let details
-		try { details = json(files.get(detailPath)) } catch { out.skipped.push(detailPath + ': not readable'); continue }
+		// (newer rooms have ids too big for a JavaScript number: kept as text, so they still match their folders' names)
+		try { details = JSON.parse(files.get(detailPath).toString('utf8').replace(/^﻿/, '').replace(/("(?:SubRoomId|RoomId)"\s*:\s*)(\d{16,})/g, '$1"$2"')) }
+		catch { out.skipped.push(detailPath + ': not readable'); continue }
 		const notes = [], subs = []
 		for (const sub of details.SubRooms ?? []) {
 			// the save: as it was stored (closest to this game's version) rather than brought forward to the newest
@@ -215,7 +217,7 @@ export function importFiles(files, { accountId, baseRoomId = null, name = null, 
 		}
 		const inventions = paths.filter((p) => p.startsWith(root + 'Inventions/')).length
 		if (inventions) notes.push(`${inventions} invention(s) in the export were not imported (what was placed in the room is in its save already).`)
-		out.rooms.push({ id: room.RoomId, name: room.Name, wasCalled: details.Name, subRooms: subs.map((s) => ({ name: s.name, ...(s.report ?? { empty: true }) })), notes })
+		out.rooms.push({ id: room.RoomId, name: room.Name, wasCalled: details.Name, subRooms: subs.map((s) => ({ name: s.name, dataBlob: s.dataBlob, ...(s.report ?? { empty: true }) })), notes })
 	}
 	// loose saves: each becomes a one-subroom room on the chosen base room
 	for (const p of paths) {
@@ -225,9 +227,10 @@ export function importFiles(files, { accountId, baseRoomId = null, name = null, 
 		if (!like) { out.skipped.push(p + ': this server has no base rooms to put it in'); continue }
 		try {
 			const done = downgradeSave(files.get(p))
+			const dataBlob = storeSave(done.bytes)
 			const room = importRoom({ name: freeName(name ?? basename(p).replace(/\.(room|binpb)$/i, '').replace(/^persisted_room_data.*/, 'ImportedRoom')), accountId, like, credit,
-				subRooms: [{ name: 'Home', unitySceneId: like.SubRooms?.[0]?.UnitySceneId, dataBlob: storeSave(done.bytes), persistenceVersion: GAME_ROOM_VERSION }] })
-			out.rooms.push({ id: room.RoomId, name: room.Name, subRooms: [{ name: 'Home', ...done.report }], notes: ['Put on the base room ' + like.Name + ': a save by itself does not say which room it was built in.'] })
+				subRooms: [{ name: 'Home', unitySceneId: like.SubRooms?.[0]?.UnitySceneId, dataBlob, persistenceVersion: GAME_ROOM_VERSION }] })
+			out.rooms.push({ id: room.RoomId, name: room.Name, subRooms: [{ name: 'Home', dataBlob, ...done.report }], notes: ['Put on the base room ' + like.Name + ': a save by itself does not say which room it was built in.'] })
 		} catch (err) { out.skipped.push(p + ': ' + err.message) }
 	}
 	return out

@@ -705,3 +705,6 @@ export function importRoom({ name, description = '', accountId, like, subRooms, 
 		return getRoomById(roomId)
 	})
 }
+
+/** The game's own rooms (everything below the first player room id), dorm template included: what scenes exist. */
+export const officialRooms = () => db.prepare('SELECT * FROM rooms WHERE id < ? AND is_dorm = 0 ORDER BY id').all(FIRST_PLAYER_ROOM_ID).map(hydrate)

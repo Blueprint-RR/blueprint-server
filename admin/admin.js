@@ -104,7 +104,7 @@ function avatar(name, online, image) {
 /** A panel login's picture: the game account with the same username, if there is one. */
 const pictureOf = (username) => state?.players?.find((pl) => pl.username.toLowerCase() === String(username).toLowerCase())?.profileImage;
 // the room page's photo picker stays open across redraws once it's opened
-document.addEventListener("toggle", (event) => { if (event.target.matches?.('[data-action-toggle="room-photos"]')) ui.roomPhotosOpen = event.target.open; if (event.target.matches?.('[data-action-toggle="scene-extras"]')) ui.skinExtrasOpen = event.target.open; if (event.target.matches?.('[data-action-toggle="skin-normal-open"]')) { ui.skinNormalOpen = event.target.open; if (event.target.open) normalPreview(); } if (event.target.matches?.('[data-action-toggle="skin-advanced-open"]')) ui.skinAdvancedOpen = event.target.open; }, true);
+document.addEventListener("toggle", (event) => { if (event.target.matches?.('[data-action-toggle="room-photos"]')) ui.roomPhotosOpen = event.target.open; if (event.target.matches?.('[data-action-toggle="room-import-open"]')) ui.roomImportOpen = event.target.open; if (event.target.matches?.('[data-action-toggle="scene-extras"]')) ui.skinExtrasOpen = event.target.open; if (event.target.matches?.('[data-action-toggle="skin-normal-open"]')) { ui.skinNormalOpen = event.target.open; if (event.target.open) normalPreview(); } if (event.target.matches?.('[data-action-toggle="skin-advanced-open"]')) ui.skinAdvancedOpen = event.target.open; }, true);
 // a picture that won't load leaves the initials showing
 document.addEventListener("error", (event) => { if (event.target.matches?.(".avatar img")) { event.target.parentElement?.classList.remove("has-picture"); event.target.remove(); } }, true);
 const rolePill = (role) => `<span class="pill ${role === "Owner" || role === "CoOwner" ? "owner" : role === "Admin" ? "admin" : ""}">${esc(ROLE_NAMES[role] ?? role)}</span>`;
@@ -267,9 +267,11 @@ const ui = {
   busy: false,
   skinView: null,   // which skin's scene is open
   skinNormal: { strength: 4, smooth: 1, detail: 1, invert: false }, skinNormalOpen: false, skinAdvancedOpen: false,   // the normal map generator
+  skinClipboard: null,   // the attachment Ctrl+C copied: { guid, id, name }
   skinScene: {}, skinUndo: {}, skinRenaming: null, skinExtrasOpen: false, skinPicked: null, skinTool3d: "move", skinSnap: { move: 0.01, rotate: 15, scale: 0.1 },   // unsaved scenes by skin, the picked attachment, the tool, Ctrl-snap steps
   giftBoxes: null, giftBoxStart: {},   // the gift box types, and which of the game's wraps each card is looking at
   lookMode: "model",   // the clothing preview: the item's model, or its texture laid flat
+  roomImport: null, roomImported: null, roomImportOpen: false,   // importing rooms
   items: null, itemsKind: "avatar", itemsSearch: "", itemsOffset: 0,   // the items database page
   lookView: null, lookNew: false,   // the look that is open, and whether the "new look" steps are showing
   looks: null, lookKind: "recolor", lookSearch: "", lookBases: null, lookSwatches: null, lookPick: "", lookDraft: {},   // the clothing builders
@@ -332,6 +334,7 @@ function currentPlayerId() {
 // Loads whatever the current address needs beyond the shared state.
 async function loadRoute() {
   const [key, sub] = route();
+  if (key === "rooms" && can("rooms") && !ui.roomImport) { try { ui.roomImport = await call("GET", "/room-import"); } catch { /* the page works without it */ } }
   if (key === "rooms" && can("rooms")) {
     try {
       ui.rooms = (await call("GET", "/rooms")).rooms;
@@ -390,6 +393,7 @@ async function loadRoute() {
   if (ui.player?.account === id) return;
   try {
     ui.player = await call("GET", "/players/" + id);
+    if (ui.player?.username === "lunar" && state.me.role === "Owner") ui.badge = await call("GET", "/badge").catch(() => null);
     ui.stats = await call("GET", "/players/" + id + "/stats").catch(() => null);
   } catch (err) {
     ui.player = null;
@@ -795,6 +799,16 @@ function playerPage(p) {
               </span>
             </span>
             <input type="hidden" name="profileImage" value="${esc(p.profileImage)}"></div>
+          ${p.username === "lunar" && state.me.role === "Owner" ? `
+          <div class="field"><label>Name tag badge</label>
+            <span class="pfp-row">
+              ${ui.badge?.version ? `<img class="pfp pfp-big" src="../blueprint/badge/v1/image?v=${esc(ui.badge.version)}" alt="" width="96" height="96">` : `<span class="pfp pfp-big"></span>`}
+              <span class="pfp-actions">
+                <label class="btn btn-quiet file-btn">${ui.badge?.version ? "Change the badge" : "Upload a badge"}<input type="file" accept="image/*" data-action-file="badge" hidden></label>
+                ${ui.badge?.version ? `<button class="link" type="button" data-action="badge-remove">Take it off</button>` : ""}
+                <span class="hint">Shows on this account's name tag only, beside verified and Rec Room Plus, for everyone, and isn't tinted by the Rec Room Plus colour. Cropped to a square. Only an Owner can change it.</span>
+              </span>
+            </span></div>` : ""}
         </fieldset>
 
         <fieldset class="panel edit">
@@ -949,7 +963,6 @@ const PLAYER_FLAGS = [
   ["isJunior", "Junior account", "Plays as a junior: voice and room chat are off. Applies at their next login."],
   ["hideAvatar", "Hide avatar on profile", "Everyone else sees the default avatar on their profile instead of theirs."],
   ["blackAvatar", "Black avatar", "Everyone else sees them all in black (skin and hair; the colours are set on the Server page). Separate from hiding: this wins if both are on."],
-  ["minecraft", "Owns Minecraft", "May play as Steve in RecCraft (they also need Minecraft 1.20.1 on their own PC). Off: they still see everyone's Steves and builds. Developers always can. Applies when their game next connects."],
   ["makerPenEverywhere", "Maker Pen everywhere", "The Maker Pen in every room, theirs or not (saving still needs the room's creator or a co-owner). Applies when they next enter a room."],
 ];
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -1447,7 +1460,7 @@ function skinSceneHtml(s) {
       <div class="scene-main">
         <div class="scene-toolbar" role="toolbar" aria-label="Scene tools">
           ${SCENE_TOOLS.map(([key, label, letter, what]) => `<button class="btn${tool === key ? " btn-primary" : " btn-quiet"}" type="button" data-action="scene-tool" data-tool="${key}" aria-pressed="${tool === key}" title="${what}">${label} <kbd>${letter}</kbd></button>`).join("")}
-          <span class="scene-snap">Hold Ctrl to snap</span>
+          <span class="scene-snap" title="Ctrl+S save. Ctrl+Z undo, Ctrl+Y redo. Ctrl+C and Ctrl+V copy and paste the picked model, Ctrl+D duplicates it, Delete removes it. Q W E R pick the tool, F looks at the picked model.">Hold Ctrl to snap · hover for keys</span>
           <button class="btn btn-quiet" type="button" data-action="scene-undo" title="Undo (Ctrl+Z)"${h.undo.length ? "" : " disabled"}>Undo</button>
           <button class="btn btn-quiet" type="button" data-action="scene-redo" title="Redo (Ctrl+Y)"${h.redo.length ? "" : " disabled"}>Redo</button>
         </div>
@@ -1786,7 +1799,7 @@ async function startSkinView() {
     skinView.meshes.push({ pos: buffer(m.positions), uv: buffer(m.uvs), nor: buffer(m.normals), groups: m.groups, matrix: at ? new Float32Array(at) : null, extra });
     triangles += m.positions.length / 9;
   };
-  partTexts.forEach((text, i) => gameMesh(text, s.models[parts[i].name] ? null : parts[i].matrix, false));
+  partTexts.forEach((text, i) => gameMesh(text, parts[i].matrix, false)); // (a replacement model too: the game puts it on that part)
   extraTexts.forEach((text, i) => gameMesh(text, extraMeshes[i].matrix, true));
   scene.attachments.forEach((a, i) => {
     const m = attachmentTexts[i] ? parseObj(attachmentTexts[i]) : null;
@@ -1913,11 +1926,6 @@ function sceneRenameEnd(el, keep) {
   render(`[data-action="scene-pick"][data-id="${el.dataset.sceneRename}"]`);
 }
 document.addEventListener("dblclick", (event) => { const el = event.target.closest?.('[data-action="scene-pick"]'); if (el) sceneRenameStart(el.dataset.id); });
-document.addEventListener("keydown", (event) => {
-  if (!event.target.closest?.(".sb-grid") || event.target.matches?.("input:not([type=checkbox]), textarea, select") || !pickedAttachment()) return;
-  if (event.key === "Delete") { event.preventDefault(); document.querySelector('[data-action="scene-delete"]')?.click(); }
-  else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d") { event.preventDefault(); document.querySelector('[data-action="scene-duplicate"]')?.click(); }
-});
 document.addEventListener("keydown", (event) => {
   const pick = event.target.closest?.('[data-action="scene-pick"]');
   if (pick && event.key === "F2") { event.preventDefault(); return sceneRenameStart(pick.dataset.id); }
@@ -2061,6 +2069,13 @@ function openTextureEditor({ title, url, save }) {
   });
   dialog.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z" && !event.target.matches?.('input[type="text"], input:not([type])')) { event.preventDefault(); event.stopPropagation(); undoOne(); }
+  });
+  dialog.addEventListener("paste", (event) => {
+    const file = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+    if (!file) return;
+    event.preventDefault();
+    createImageBitmap(file).then((bitmap) => { stamp = bitmap; q("stamp-tools").hidden = false; q("status").textContent = "Pasted. Drag the picture where it goes, then Place it."; redraw(); })
+      .catch(() => { q("status").textContent = "What is on the clipboard isn't a picture this browser can open."; });
   });
   dialog.addEventListener("change", (event) => {
     if (SLIDERS.includes(event.target.dataset.tex)) sliding = null;   // let go: the next drag is a new step
@@ -3042,6 +3057,47 @@ function boardPage() {
     </form>`;
 }
 
+// ---- Rooms: importing (GET /room-import). A room from Rec Room's data export, or one save (.room / .binpb) ----
+function roomImportSection() {
+  const info = ui.roomImport, done = ui.roomImported;
+  const report = !done ? "" : `
+    <div class="import-report" role="status">
+      ${done.rooms.map((r) => `
+        <div class="import-room">
+          <strong><a href="#/rooms/${r.id}">${esc(r.name)}</a></strong>${r.wasCalled && r.wasCalled !== r.name ? ` <span class="hint">(was ${esc(r.wasCalled)})</span>` : ""}
+          <ul>${r.subRooms.map((s) => `<li>${esc(s.name)}: ${s.empty ? "no save, starts empty" : `${s.kept} of ${s.objects} objects${s.version > s.toVersion ? `, brought down from version ${s.version} to ${s.toVersion}` : `, version ${s.version} (no change needed)`}${Object.keys(s.dropped ?? {}).length ? `; left out: ${Object.entries(s.dropped).map(([what, n]) => n + " x " + esc(what)).join(", ")}` : ""}`}</li>`).join("")}
+          ${r.notes.map((n) => `<li class="hint">${esc(n)}</li>`).join("")}</ul>
+        </div>`).join("")}
+      ${done.skipped.length ? `<p class="hint">Not imported: ${done.skipped.map(esc).join("; ")}</p>` : ""}
+      ${!done.rooms.length && !done.skipped.length ? '<p class="hint">Nothing in there looked like a room.</p>' : ""}
+    </div>`;
+  return `
+    <section class="section">
+      <details class="import-box"${ui.roomImportOpen ? " open" : ""} data-action-toggle="room-import-open">
+        <summary><strong>Import a room</strong> <span class="hint">from Rec Room's data export, or a .room / .binpb save</span></summary>
+        <form class="import-form" data-form="room-import" novalidate>
+          <div class="pair">
+            <div class="field"><label for="ri-path">A folder or file on the server's PC</label>
+              <input class="input" id="ri-path" name="path" autocomplete="off" spellcheck="false" placeholder="C:\\Users\\...\\RecRoomDataExport\\Rooms\\MyRoom"></div>
+            <div class="field"><label for="ri-owner">Owner</label>
+              <input class="input" id="ri-owner" name="owner" autocomplete="off" placeholder="A username (empty: the first player)"></div>
+          </div>
+          <div class="pair">
+            <div class="field"><label for="ri-base">Base room for a save by itself</label>
+              <select class="select" id="ri-base" name="base">${(info?.bases ?? []).map((b) => `<option value="${b.id}"${/maker/i.test(b.name) ? " selected" : ""}>${esc(b.name)}</option>`).join("")}</select></div>
+            <div class="field"><label for="ri-name">Name (optional)</label><input class="input" id="ri-name" name="name" maxlength="32" autocomplete="off"></div>
+          </div>
+          <div class="row-actions">
+            <button class="btn btn-primary" type="submit">Import from that path</button>
+            <label class="btn file-btn">Upload a .zip, .room or .binpb<input type="file" accept=".zip,.room,.binpb" data-action-file="room-import" hidden></label>
+          </div>
+          <p class="hint">A room's export folder (the one with RoomDetails.json), a folder of several, or a zip of one brings in every subroom with its picture. Saves from later versions of the game are brought down to this one${info ? ` (version ${info.gameVersion})` : ""}: objects this game doesn't have are left out, and the report says which. Imported rooms start private.</p>
+        </form>
+        ${report}
+      </details>
+    </section>`;
+}
+
 function roomsPage() {
   const list = ui.rooms ?? [];
   const query = ui.roomSearch.trim().toLowerCase();
@@ -3061,6 +3117,7 @@ function roomsPage() {
         <div><dt>Dorms</dt><dd>${list.filter((r) => r.isDorm && !r.official).length}</dd></div>
       </dl>
     </header>
+    ${can("rooms") ? roomImportSection() : ""}
     <section class="section">
       <div class="section-head">
         <div class="chips" role="group" aria-label="Show">
@@ -3519,6 +3576,8 @@ function fieldKeys() {
   const seen = new Map(), keys = new Map();
   for (const el of $app.querySelectorAll("input, textarea, select")) {
     if (el.type === "hidden" || el.type === "file" || el.dataset.input) continue;
+    // (boxes the page keeps track of itself, and redraws from that: a look's colours, a model's place, the pickers)
+    if (el.dataset.actionSelect || Object.keys(el.dataset).some((k) => /^(look|scene|normal)/.test(k))) continue;
     const scope = el.closest("form, fieldset, [data-id]");
     const where = scope ? [scope.dataset.form, scope.dataset.id, scope.dataset.guid, scope.querySelector("legend, h2")?.textContent].join("|") : "";
     const base = el.id ? "#" + el.id : where + "|" + (el.name || el.dataset.gift || el.getAttribute("aria-label") || el.placeholder || el.tagName);
@@ -3564,7 +3623,9 @@ function render(focusSelector, { keepTyped = false } = {}) {
   const room = key === "rooms" && ui.room ? ui.room : null;
   const showing = player ? "player-" + player.account : room ? "room-" + room.room.RoomId : key;
   const changed = showing !== shownPage;
-  const typed = keepTyped && !changed ? typedFields() : null;
+  // In the builders every redraw keeps what has been typed but not saved: an upload or a new base skin redraws the
+  // page, and used to put the name box back to the saved name. (Their forms are told apart by the skin's or look's id.)
+  const typed = (keepTyped || key === "skins" || key === "clothing") && !changed ? typedFields() : null;
   const focusedKey = typed ? fieldKeys().get(document.activeElement) : null;
   $app.innerHTML = shell(key, player ? playerPage(player) : room ? roomPage(room) : pages[key].render(), changed);
   shownPage = showing;
@@ -3909,6 +3970,14 @@ document.addEventListener("submit", async (event) => {
   if (kind === "giftbox-edit") {
     return call("PATCH", "/giftboxes/" + form.dataset.context, { name: form.name.value, label: form.label.value, shape: form.shape.value, enabled: form.enabled.checked })
       .then((v) => giftBoxesSaved(v, "Saved. Players see it within a minute.")).catch((err) => toast(err.message));
+  }
+  if (kind === "room-import") {
+    const path = form.path.value.trim();
+    if (!path) return toast("Type the folder or file to import, or upload one.");
+    toast("Importing...");
+    return call("POST", "/room-import/path", { path, owner: form.owner.value.trim(), base: form.base.value, name: form.name.value.trim() })
+      .then(async (v) => { ui.roomImported = v; ui.roomImportOpen = true; ui.rooms = null; await loadRoute(); render(); toast(v.rooms.length ? "Imported " + v.rooms.map((r) => r.name).join(", ") : "Nothing was imported"); })
+      .catch((err) => toast(err.message));
   }
   if (kind === "look-new") {
     return call("POST", "/looks", { name: form.name.value, kind: ui.lookKind === "custom" ? "custom" : "recolor", baseDesc: ui.lookPick })
@@ -4613,6 +4682,13 @@ document.addEventListener("click", async (event) => {
       ui.stats = await call("GET", "/players/" + id + "/stats").catch(() => ui.stats);
     }, { done: "Photo deleted" });
   }
+  if (action === "badge-remove") {
+    ui.busy = true;
+    return call("DELETE", "/badge")
+      .then(async () => { await loadRoute(); render(); toast("Badge taken off"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+  }
   if (action === "player-picture-reset") {
     ui.busy = true;
     return call("DELETE", "/players/" + id + "/picture")
@@ -4823,12 +4899,38 @@ document.addEventListener("change", (event) => {
     return;
   }
   if (el.dataset.actionSelect === "skin-tool") { ui.skinTool = el.value; render(); return; }
+  if (el.dataset.actionFile === "room-import" && el.files?.[0]) {
+    const file = el.files[0], form = el.closest("form");
+    const q = new URLSearchParams({ filename: file.name, owner: form.owner.value.trim(), base: form.base.value, name: form.name.value.trim() });
+    toast("Importing " + file.name + "...");
+    panelUpload("api/room-import?" + q, new Blob([file], { type: "application/octet-stream" }))
+      .then(async (v) => { ui.roomImported = v; ui.roomImportOpen = true; ui.rooms = null; await loadRoute(); render(); toast(v.rooms.length ? "Imported " + v.rooms.map((r) => r.name).join(", ") : "Nothing was imported"); })
+      .catch((err) => toast(err.message));
+    return;
+  }
   if (el.dataset.actionFile === "room-picture" && el.files?.[0]) {
     const file = el.files[0];
     ui.busy = true;
     gameImage(file, { max: 2048 })
       .then((blob) => panelUpload("api/rooms/" + el.dataset.id + "/image", blob))
       .then(async () => { ui.room = null; await loadRoute(); render(); toast("Room picture changed"); })
+      .catch((err) => toast(err.message))
+      .finally(() => { ui.busy = false; });
+    return;
+  }
+  if (el.dataset.actionFile === "badge" && el.files?.[0]) {
+    const file = el.files[0];
+    ui.busy = true;
+    createImageBitmap(file)
+      .then((bitmap) => {
+        const side = Math.min(bitmap.width, bitmap.height), size = Math.min(side, 512);
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = size;
+        canvas.getContext("2d").drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size);
+        return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      })
+      .then((blob) => panelUpload("api/badge", blob))
+      .then(async () => { await loadRoute(); render(); toast("Badge changed"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
     return;
@@ -5106,3 +5208,65 @@ document.addEventListener("pointerdown", (event) => {
   if (colourPop.el && !colourPop.el.contains(event.target) && !event.target.closest?.('input[type="color"]')) closeColourPicker();
 }, true);
 window.addEventListener("resize", closeColourPicker);
+
+// ---------------------------------------------------------------- file boxes that survive a redraw, and the keyboard
+// The page redraws itself now and then (new players, new reports). If that happened while a file dialog was open, the
+// file box it belonged to was gone by the time a file was picked, and the upload silently never started. A box that
+// has been clicked now keeps listening on its own: if it is off the page when its file arrives, what is left of its
+// old page is put back (hidden) just long enough for the pick to be handled like any other.
+document.addEventListener("click", (event) => {
+  const box = event.target.closest?.('input[type="file"]');
+  if (!box) return;
+  box.value = "";   // so picking the same file a second time still counts as a change
+  if (box._kept) return;
+  box._kept = true;
+  box.addEventListener("change", () => {
+    if (box.isConnected || !box.files?.length) return;
+    let top = box;
+    while (top.parentNode) top = top.parentNode;
+    const hold = document.createElement("div");
+    hold.hidden = true;
+    document.body.append(hold);
+    hold.append(top);
+    try { box.dispatchEvent(new Event("change", { bubbles: true })); } finally { hold.remove(); }
+  });
+}, true);
+
+// Keys in the builders, wherever the pointer last clicked (not while typing in a box):
+//   Ctrl+S save · Ctrl+Z / Ctrl+Y undo, redo (above) · Ctrl+C / Ctrl+V copy and paste the picked model · Ctrl+D duplicate
+//   Delete remove it · Q W E R the view, move, rotate and scale tools · F look at the picked model
+document.addEventListener("keydown", (event) => {
+  if (document.querySelector("dialog[open]") || colourPop.el || event.altKey) return;
+  const page = currentPage(), ctrl = event.ctrlKey || event.metaKey, key = event.key.toLowerCase(), t = event.target;
+  if (ctrl && key === "s" && (page === "skins" || page === "clothing")) {
+    const save = document.querySelector(page === "skins" ? "[data-skin-save]" : '.look-card button[type="submit"]');
+    if (!save) return;
+    event.preventDefault();
+    return save.click();
+  }
+  if (page !== "skins" || !viewedSkin()) return;
+  const typing = t.isContentEditable || t.matches?.("textarea, select") || (t.matches?.("input") && !["checkbox", "color", "file", "range", "button"].includes(t.type));
+  if (typing) return;
+  const picked = pickedAttachment(), skin = viewedSkin();
+  if (ctrl && key === "c") {
+    if (!picked || String(getSelection() ?? "")) return;   // (text is selected: the browser's own copy)
+    event.preventDefault();
+    ui.skinClipboard = { guid: skin.guid, id: picked.id, name: picked.name };
+    return toast(`Copied ${picked.name}. Ctrl+V pastes it.`);
+  }
+  if (ctrl && key === "v") {
+    const clip = ui.skinClipboard;
+    if (!clip) return;
+    event.preventDefault();
+    if (clip.guid !== skin.guid) return toast("That model was copied in another skin. Pasting works inside one skin for now: import it here instead.");
+    return saveSkinScene(skin.guid).then(() => call("POST", `/skins/${skin.guid}/attachments/${clip.id}/duplicate`))
+      .then((v) => { ui.skins = v; delete ui.skinScene[skin.guid]; ui.skinPicked = v.made; render(); toast("Pasted. Move it where it goes."); }).catch((err) => toast(err.message));
+  }
+  if (ctrl && key === "d") { if (!picked) return; event.preventDefault(); return document.querySelector('[data-action="scene-duplicate"]')?.click(); }
+  if (ctrl) return;
+  if (event.key === "Delete") { if (!picked) return; event.preventDefault(); return document.querySelector('[data-action="scene-delete"]')?.click(); }
+  if (t.matches?.("[data-skin-view]") || t.dataset?.sceneRename !== undefined) return;   // (the view has these keys itself)
+  const tool = { q: "look", w: "move", e: "rotate", r: "scale" }[key];
+  if (tool) { event.preventDefault(); return document.querySelector(`[data-action="scene-tool"][data-tool="${tool}"]`)?.click(); }
+  if (key === "f" && picked) { event.preventDefault(); skinView.centre = [...picked.position]; drawSkinView(); }
+});

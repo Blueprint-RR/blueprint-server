@@ -37,12 +37,14 @@ import { images } from './recnet/images.js'
 import { moderation } from './recnet/moderation.js'
 import { match } from './recnet/match.js'
 import { attachHub, notify } from './recnet/notify.js'
-import { attachMinecraft, startMinecraft } from './minecraft.js'
 import { launcher } from './launcher.js'
 import { skinsFeed } from './skins.js'
 import { looksFeed } from './looks.js'
 import { giftBoxesFeed } from './giftboxes.js'
 import { watchStyleFeed } from './watchstyle.js'
+import { badgeFeed } from './badge.js'
+import { attachMario } from './mario.js'
+import { redlineFeed } from './redline.js'
 import { rooms } from './recnet/rooms.js'
 import { social } from './recnet/social.js'
 import { nameServer } from './recnet/ns.js'
@@ -93,6 +95,8 @@ app.use('/blueprint/skins', skinsFeed)
 app.use('/blueprint/looks', looksFeed)
 app.use('/blueprint/giftboxes', giftBoxesFeed)
 app.use('/blueprint/watchstyle', watchStyleFeed)
+app.use('/blueprint/redline', redlineFeed)
+app.use('/blueprint/badge', badgeFeed)
 app.use('/admin', express.static(join(ROOT, 'admin'), { etag: false, lastModified: false, setHeaders: (res) => res.setHeader('Cache-Control', 'no-store') }))
 
 // ---- RecNet ----
@@ -160,7 +164,7 @@ toLogFile('---- server starting ----')
 
 const secure = https.createServer(certificate(), app)
 attachHub(secure)
-attachMinecraft(secure)
+attachMario(secure)
 const plain = http.createServer(app)
 
 const listener = net.createServer((socket) => {
@@ -197,6 +201,5 @@ listener.listen(config.port, config.bind, () => {
 		say('config', 'Set them on the admin panel\'s Server page, or fill them in in ' + CONFIG_PATH + ' and restart.')
 		say('config', 'Free app ids: https://dashboard.photonengine.com (make a PUN app and a Voice app).')
 	} else if (!config.photon.chatAppId) say('config', 'photonChatAppId is empty: optional, the game runs without Photon Chat')
-	startMinecraft()
 
 })

@@ -61,22 +61,6 @@ export const config = {
 		chatAppId: String(pick('BLUEPRINT_PHOTON_CHAT', 'photonChatAppId', '')),
 		region: String(pick('BLUEPRINT_PHOTON_REGION', 'photonRegion', 'us')),
 	},
-	/**
-	 * RecCraft: the shared Minecraft world that runs next to this server (src/minecraft.js). Off until
-	 * data/config.json has "minecraft": { "enabled": true, "embedConfig": "...\\reccraft-embed.json" }.
-	 */
-	minecraft: {
-		enabled: process.env.BLUEPRINT_MINECRAFT ? process.env.BLUEPRINT_MINECRAFT === '1' : file.minecraft?.enabled === true,
-		/** the launch file lunar's MCP-Reborn build writes: its classpath and arguments */
-		embedConfig: String(process.env.BLUEPRINT_MC_EMBED ?? file.minecraft?.embedConfig ?? ''),
-		/** java.exe; empty = JAVA_HOME, then the JDK 21 default */
-		java: String(file.minecraft?.java ?? ''),
-		maxHeap: String(file.minecraft?.maxHeap ?? '2G'),
-		/** localhost only: this server <-> Minecraft */
-		linkPort: Number(process.env.BLUEPRINT_MC_LINK_PORT ?? file.minecraft?.linkPort ?? 25612),
-		/** Minecraft's own port (nothing connects to it; it only has to be free) */
-		gamePort: Number(process.env.BLUEPRINT_MC_GAME_PORT ?? file.minecraft?.gamePort ?? 25611),
-	},
 }
 
 /**

@@ -1082,3 +1082,11 @@ input[type="color"] { cursor: pointer; }
 .items-pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 12px; }
 
 .look-tabs .count { margin-left: 6px; opacity: 0.75; }
+
+/* Rooms: importing */
+.import-box > summary { cursor: pointer; }
+.import-form { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+.import-form .hint { margin: 0; }
+.import-report { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.import-room + .import-room { margin-top: 10px; }
+.import-room ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }

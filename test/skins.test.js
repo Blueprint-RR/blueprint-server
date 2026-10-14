@@ -98,7 +98,7 @@ test('a skin made in the panel reaches the patch and can be owned', async () => 
 	const placed = await panel('PATCH', '/skins/' + guid + '/scene', { attachments: [{ id: att, name: 'Star', position: [0.01, 0.05, -0.02], rotation: [0, 90, 0], scale: [2, 2, 2], look: 'color', color: '#ff8800' }], objects: { SteampunkGears: 'on', Carnival_Bits: 'off', Folklore_Bits: '' } })
 	assert.equal(placed.status, 200, JSON.stringify(placed.body))
 	let scene = (await feed())[0]
-	assert.deepEqual(scene.Objects, { SteampunkGears: 1, Carnival_Bits: 2 })
+	assert.deepEqual(scene.Objects, { SteampunkGears: 1 })
 	assert.equal(scene.Attachments.length, 1)
 	assert.deepEqual({ ...scene.Attachments[0], Model: null }, { Id: att, Name: 'Star', Model: null, Look: 'color', Texture: null, Color: [1, 0.5333, 0], Position: [0.01, 0.05, -0.02], Rotation: [0, 90, 0], Scale: [2, 2, 2] })
 	assert.deepEqual(Buffer.from(await (await fetch(scene.Attachments[0].Model)).arrayBuffer()), CUBE)
@@ -145,6 +145,29 @@ test('a skin made in the panel reaches the patch and can be owned', async () => 
 	await panel('PATCH', '/skins/' + guid, { enabled: true })
 	assert.equal((await panel('DELETE', '/skins/' + guid + '/textures/normal')).status, 200)
 	assert.deepEqual(Object.keys((await feed())[0].Textures).filter((k) => k !== '_BlueprintTint'), ['_BaseMap'])
+	// a model put on the skin stays through everything else that can be done to it: renamed, saved, another base,
+	// another item and back, the scene saved, the server's list read again
+	const kept = (await panel.upload('/skins/' + guid + '/attachments?name=keep.obj', CUBE, 'application/octet-stream')).body.made
+	const stillThere = async (when) => assert.deepEqual((await feed())[0].Attachments.map((a) => a.Id), [kept], when)
+	await stillThere('just added')
+	for (const [what, body] of [['renamed', { name: 'Pen with a model' }], ['saved as the form saves', { name: 'Pen with a model', enabled: true, baseGuid: builtIn.guid }], ['base changed', { baseGuid: '' }],
+		['item changed', { prefabName: '[Bucket]' }], ['item changed back', { prefabName: '[MakerPen]' }], ['switched off and on', { enabled: false }]]) {
+		assert.equal((await panel('PATCH', '/skins/' + guid, body)).status, 200, what)
+		if (body.enabled === false) await panel('PATCH', '/skins/' + guid, { enabled: true })
+		await stillThere(what)
+	}
+	assert.equal((await panel('PATCH', '/skins/' + guid + '/scene', { attachments: [{ id: kept, position: [0.01, 0, 0] }], objects: {} })).status, 200)
+	await stillThere('scene saved')
+	// the tool's own extras: only what really changes from how the tool starts is sent to the game (it undoes a skin's
+	// switches when the skin comes off: "off" for something already off would switch it ON then)
+	await panel('PATCH', '/skins/' + guid, { prefabName: '[Basketball]' })
+	assert.equal((await panel('PATCH', '/skins/' + guid + '/scene', { objects: { Basketball: 'on', Basketball01: 'off', CuteCat: 'off', Logoman_NBA: 'on' } })).status, 200)
+	assert.deepEqual((await feed())[0].Objects, { Basketball01: 2, Logoman_NBA: 1 })
+	await panel('PATCH', '/skins/' + guid, { prefabName: '[MakerPen]' })
+	await stillThere('to a ball and back')
+	assert.equal((await panel.upload('/skins/' + guid + '/textures/base', PNG, 'image/png')).status, 200)
+	assert.equal((await panel('DELETE', '/skins/' + guid + '/textures/base')).status, 200)
+	await stillThere('a texture set and removed')
 	assert.equal((await panel('DELETE', '/skins/' + guid)).status, 200)
 	assert.deepEqual(await feed(), [])
 	assert.equal((await fetch(game + '/blueprint/skins/v1/' + guid + '/base')).status, 404)

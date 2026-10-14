@@ -524,8 +524,15 @@ skinsFeed.get('/v1', (req, res) => {
 			Color: [1, 3, 5].map((i) => Math.round((parseInt(a.color.slice(i, i + 2), 16) / 255) * 10000) / 10000),
 			Position: a.position, Rotation: a.rotation, Scale: a.scale,
 		})),
-		// the tool's own attachment sets it switches: 1 on, 2 off (the game's own numbers for it)
-		Objects: Object.fromEntries(Object.entries(s.objects).map(([name, state]) => [name, state === 'on' ? 1 : 2])),
+		// The tool's own attachment sets it switches: 1 on, 2 off (the game's own numbers). ONLY the ones it really
+		// changes from how the tool starts. The game undoes a skin's switches when the skin comes off a tool (a ball
+		// left alone resets): told to switch "off" a cat face that was never on, it switched the cat face ON then.
+		// The game's own skins do the same: 2 only for what is on by default (the ball itself, under the cat skin).
+		Objects: Object.fromEntries(Object.entries(s.objects).flatMap(([name, state]) => {
+			const starts = skinTools.extras?.[s.prefabName]?.[name]?.active
+			if (state === 'on') return starts === true ? [] : [[name, 1]]
+			return starts === true ? [[name, 2]] : []
+		})),
 		// its own models, by the tool's part name
 		Models: Object.fromEntries(Object.entries(s.models).map(([part, changed]) => [part, root + s.guid + '/model/' + encodeURIComponent(part) + '?v=' + changed])),
 		// and, for animated parts, which bone each of the model's points follows

@@ -33,12 +33,12 @@ test('files published in the panel are what launchers install', async () => {
 
 	// a version and notes
 	assert.equal((await panel('PATCH', '/launcher', { version: '' })).status, 400)
-	r = await panel('PATCH', '/launcher', { version: '1.2.0', notes: 'RecCraft is in.' })
+	r = await panel('PATCH', '/launcher', { version: '1.2.0', notes: 'Redline is in.' })
 	assert.equal(r.body.version, '1.2.0')
 
 	m = await (await get('/launcher/manifest')).json()
 	assert.equal(m.version, '1.2.0')
-	assert.equal(m.notes, 'RecCraft is in.')
+	assert.equal(m.notes, 'Redline is in.')
 	assert.equal(m.files.length, 1) // the launcher isn't a game file
 	assert.equal(m.files[0].sha256, createHash('sha256').update(patch).digest('hex'))
 	assert.equal(m.launcher.sha256, createHash('sha256').update(exe).digest('hex'))

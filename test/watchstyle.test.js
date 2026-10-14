@@ -41,6 +41,15 @@ test("a player's watch style is saved to their account and comes back", async ()
 	assert.deepEqual((await feed('?hub=' + id)).style, saved.style)
 	// someone else's game doesn't see it
 	assert.equal((await feed('?hub=' + id.replace(/.$/, id.endsWith('0') ? '1' : '0'))).style, null)
+	// the animated background is part of the style: one of the known patterns, and how much of it shows
+	const moving = await (await put({ preset: 'custom', anim: 'ripples', animStrength: 0.85 })).json()
+	assert.deepEqual({ anim: moving.style.anim, strength: moving.style.animStrength }, { anim: 'ripples', strength: 0.85 })
+	const odd = await (await put({ preset: 'custom', anim: 'not-a-pattern', animStrength: 7 })).json()
+	assert.deepEqual({ anim: odd.style.anim, strength: odd.style.animStrength }, { anim: 'none', strength: 1 })
+	// and so is the home page's layout
+	assert.equal((await (await put({ preset: 'custom', layout: 'grid' })).json()).style.layout, 'grid')
+	assert.equal((await (await put({ preset: 'custom', layout: 'sideways' })).json()).style.layout, 'classic')
+	assert.equal((await feed('?hub=' + id)).presets.every((x) => x.style.anim === undefined), true) // (a preset is colours: it doesn't say)
 
 	// back to the default, and the default is the panel's to choose
 	assert.equal((await (await fetch(game + '/blueprint/watchstyle/v1?hub=' + id, { method: 'DELETE' })).json()).style, null)

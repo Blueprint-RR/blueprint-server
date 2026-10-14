@@ -5,6 +5,7 @@
 // claim pays GAME_REWARD_XP, once per reward type and activity an hour. Every level has its own XP
 // cost; crossing one pays a level-up gift (a consumable or a piece of clothing of that level's
 // rarity). The level and XP live on the account row, which the panel's player editor also sets.
+import { BADGE_ACCOUNT, LUNAR_BADGE, badgeInfo } from '../badge.js'
 import { Router } from 'express'
 import { getAccount, onAccountChanged } from '../accounts.js'
 import { staticJson } from '../config.js'
@@ -243,6 +244,8 @@ export const DEV_BADGE = 9000
 /** Null if this player may pin this badge, otherwise why not. */
 export function badgeRefusal(accountId, category) {
 	if (category === NO_CHEER) return null
+	// lunar's own badge: that one account, and only once it has a picture
+	if (category === LUNAR_BADGE) return getAccount(accountId)?.username === BADGE_ACCOUNT && badgeInfo().version ? null : 'That badge is not yours'
 	if (category in CHEER_COLUMN) {
 		const r = db.prepare(`SELECT ${CHEER_COLUMN[category]} AS n FROM reputation WHERE account_id = ?`).get(accountId)
 		return (r?.n ?? 0) > 0 ? null : "You haven't been given that cheer yet"

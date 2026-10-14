@@ -157,8 +157,8 @@ notify.get('/', (_req, res) => res.json({ service: 'notify', status: 'ok' }))
 
 /**
  * Whose live hub connection has this id? The id is a random one this server handed to a signed-in game, and it
- * only counts while that game's hub connection is open. RecCraft's websocket uses it to say who it is: the
- * plugin can see the hub's address go by, but not the game's token.
+ * only counts while that game's hub connection is open. The patch uses it to say who it is (watch styles, Redline):
+ * it can see the hub's address go by, but not the game's token.
  */
 export function hubAccount(connectionId) {
 	if (typeof connectionId !== 'string' || connectionId.length < 16) return null
@@ -171,7 +171,7 @@ export function attachHub(server) {
 	const wss = new WebSocketServer({ noServer: true })
 	server.on('upgrade', (req, socket, head) => {
 		const url = new URL(req.url, 'https://local')
-		if (url.pathname.startsWith('/svc/minecraft/')) return // RecCraft's own websocket (src/minecraft.js)
+		if (url.pathname.startsWith('/svc/mario/')) return // the Marios' own websocket (src/mario.js)
 		if (url.pathname !== HUB_PATH) return socket.destroy()
 		// the token comes as a header, or as ?access_token= (browsers' websockets cannot set headers)
 		if (!req.headers.authorization && url.searchParams.get('access_token')) {
@@ -183,7 +183,7 @@ export function attachHub(server) {
 			return socket.destroy()
 		}
 		wss.handleUpgrade(req, socket, head, (ws) => {
-			// the id the game was handed by /negotiate: RecCraft signs in with it (hubAccount)
+			// the id the game was handed by /negotiate: the patch says who it is with it (hubAccount)
 			const entry = { ws, accountId, subscriptions: new Set(), ready: false, connectionId: url.searchParams.get('id') }
 			sockets.add(entry)
 			ws.on('message', (data) => onMessage(entry, data))

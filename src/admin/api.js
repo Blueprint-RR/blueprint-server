@@ -55,6 +55,7 @@ import { challengeOverview, saveChallengeSettings } from '../challenges.js'
 import { builtInImages, resetTips, saveTips, storeTipImage, tipSettings } from '../tips.js'
 import { AREAS, MAX_PLAYERS, MAX_SECONDS, startStress, stopStress, stressStatus } from '../stress.js'
 import { stressAccounts } from '../stressids.js'
+import { BADGE_ACCOUNT, badgeInfo, deleteBadge, saveBadge } from '../badge.js'
 import { addXp, cheerCategoryOf, cheerCounts, giveCheer, setCheerCounts } from '../recnet/progression.js'
 import { banLength, parseDuration } from '../duration.js'
 import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
@@ -486,7 +487,6 @@ adminApi.get('/players/:id', need('players'), (req, res) => {
 		makerPenEverywhere: accountData(account).makerPenEverywhere === true,
 		hideAvatar: accountData(account).hideAvatar === true, // without this the switch always showed off after a reload
 		blackAvatar: accountData(account).blackAvatar === true,
-		minecraft: accountData(account).minecraft === true,
 		subscribers: { ...subscriberCounts(account.id), fake: Number.isSafeInteger(accountData(account).fakeSubscribers) ? accountData(account).fakeSubscribers : null },
 		ips: ipsOf(account.id),
 		cheers: cheerCounts(account.id),
@@ -575,7 +575,7 @@ adminApi.patch('/players/:id', need('playerAdmin'), (req, res) => {
 	// Per-player flags kept in the account data: Rec Room Plus, influencer (video partner), junior, and a
 	// subscriber count to show instead of the real one (null goes back to the real count).
 	const flags = {}
-	for (const [key, label] of [['hasPlus', 'Rec Room Plus'], ['isInfluencer', 'influencer'], ['isJunior', 'junior'], ['makerPenEverywhere', 'Maker Pen everywhere'], ['hideAvatar', 'avatar hidden'], ['blackAvatar', 'black avatar'], ['minecraft', 'owns Minecraft']]) {
+	for (const [key, label] of [['hasPlus', 'Rec Room Plus'], ['isInfluencer', 'influencer'], ['isJunior', 'junior'], ['makerPenEverywhere', 'Maker Pen everywhere'], ['hideAvatar', 'avatar hidden'], ['blackAvatar', 'black avatar']]) {
 		if (typeof body[key] === 'boolean' && body[key] !== (accountData(account)[key] === true)) {
 			if (builtIn && key === 'isJunior') return fail(res, 400, "The built-in account can't be a junior.")
 			flags[key] = body[key]
@@ -917,9 +917,24 @@ const importDone = (req, res, how, done) => {
 	for (const room of done.rooms) audit('admin', `imported the room ${room.name} (${how}; ${room.subRooms.length} subroom(s))`, { actor: req.login.username, data: { roomId: room.id } })
 	res.json({ ...done, rooms: done.rooms })
 }
-adminApi.get('/rooms/import', need('rooms'), (_req, res) => res.json({ bases: importBases(), gameVersion: GAME_ROOM_VERSION }))
+// lunar's name tag badge: on @lunar's name tag only, and only an Owner of the panel may change it
+adminApi.get('/badge', (req, res) => res.json({ ...badgeInfo(), canChange: isOwner(req) }))
+adminApi.post('/badge', (req, res) => {
+	if (!isOwner(req)) return fail(res, 403, 'Only an Owner can change the badge.')
+	const error = saveBadge(req.body)
+	if (error) return fail(res, 400, error)
+	audit('admin', `changed the name tag badge of @${BADGE_ACCOUNT}`, { actor: req.login.username })
+	res.json(badgeInfo())
+})
+adminApi.delete('/badge', (req, res) => {
+	if (!isOwner(req)) return fail(res, 403, 'Only an Owner can change the badge.')
+	deleteBadge()
+	audit('admin', `took the name tag badge off @${BADGE_ACCOUNT}`, { actor: req.login.username })
+	res.json(badgeInfo())
+})
+adminApi.get('/room-import', need('rooms'), (_req, res) => res.json({ bases: importBases(), gameVersion: GAME_ROOM_VERSION }))
 // an uploaded zip of a room's folder, or one save
-adminApi.post('/rooms/import', need('rooms'), (req, res) => {
+adminApi.post('/room-import', need('rooms'), (req, res) => {
 	const bytes = req.body
 	if (!Buffer.isBuffer(bytes) || bytes.length === 0) return fail(res, 400, 'Choose a file first.')
 	const owner = importOwner(req.query.owner)
@@ -928,7 +943,7 @@ adminApi.post('/rooms/import', need('rooms'), (req, res) => {
 	catch (err) { fail(res, 400, err.message) }
 })
 // from a folder or a file on the server's own PC (where a data export usually is already)
-adminApi.post('/rooms/import/path', need('server'), (req, res) => {
+adminApi.post('/room-import/path', need('server'), (req, res) => {
 	const body = req.body ?? {}
 	const owner = importOwner(body.owner)
 	if (!owner) return fail(res, 400, 'Nobody is called that: use a username or an account id for the owner.')
@@ -1324,7 +1339,10 @@ adminApi.post('/skins/:guid/attachments/:id/duplicate', need('skins'), (req, res
 })
 
 adminApi.delete('/skins/:guid/attachments/:id', need('skins'), (req, res) => {
+	const was = getSkin(req.params.guid)?.attachments.find((a) => a.id === req.params.id)
 	if (!deleteSkinAttachment(req.params.guid, req.params.id)) return fail(res, 404, 'That skin has no such attachment.')
+	// (said in the audit log: a model that is gone from a skin with nothing to say why is hard to explain afterwards)
+	audit('admin', 'removed the model "' + (was?.name ?? req.params.id) + '" from the equipment skin "' + (getSkin(req.params.guid)?.name ?? req.params.guid) + '"', { actor: req.login.username })
 	res.json(skinsView())
 })
 

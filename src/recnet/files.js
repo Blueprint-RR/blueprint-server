@@ -43,7 +43,16 @@ function postedSettings(req) {
 	return key ? [{ key, value: field(req, 'value') }] : []
 }
 
-const getSettings = (req, res) => res.json(readSettings(req.accountId).map((r) => ({ PlayerId: req.accountId, Key: r.key, Value: r.value })))
+const getSettings = (req, res) => {
+	const rows = readSettings(req.accountId).map((r) => ({ PlayerId: req.accountId, Key: r.key, Value: r.value }))
+	// The Maker Pen's "quick tour?" prompt came up every time the pen was taken out, even for players who had ticked
+	// "don't show again" (MakerPenIntroDismissed was saved, and the game asked anyway). It is for new accounts: once a
+	// player has used the pen, or dismissed the prompt, the tour counts as done (TutorialManager's MakerPenIntroCompleted).
+	const value = (key) => rows.find((r) => r.Key === key)?.Value
+	if (value('MakerPenIntroCompleted') === undefined && (value('MakerPenIntroDismissed') === 'True' || Number(value('MakerPenSessionCount')) >= 1))
+		rows.push({ PlayerId: req.accountId, Key: 'MakerPenIntroCompleted', Value: 'True' })
+	res.json(rows)
+}
 const putSettings = (req, res) => {
 	readSettings(req.accountId) // seed first, so one PUT never leaves a player with only that key
 	const upsert = db.prepare('INSERT INTO player_settings (account_id, key, value) VALUES (?, ?, ?) ON CONFLICT(account_id, key) DO UPDATE SET value = excluded.value')

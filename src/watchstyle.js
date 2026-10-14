@@ -10,7 +10,7 @@
 //           watch (Settings > Visuals, at the bottom)
 //
 // The game's requests carry no token the patch can read, so the patch says who it is with the id of the game's own
-// live-updates connection (hubAccount), the same way the Minecraft world does: it is only good while that game is
+// live-updates connection (hubAccount): it is only good while that game is
 // connected, and only the server and that game know it.
 import { Router } from 'express'
 import { db, getSetting, setSetting } from './db.js'
@@ -47,8 +47,14 @@ export function cleanWatchStyle(input) {
 		original: input.original === true, colors,
 		textScale: clamp(input.textScale, 0.8, 1.3, 1), depth: clamp(input.depth, 0, 1.5, 1), menuScale: clamp(input.menuScale, 0.8, 1.2, 1),
 		bold: input.bold === true,
+		// the animated background behind the watch's pages (the patch's WatchAnim): which pattern, and how much of it shows
+		anim: ANIMS.includes(input.anim) ? input.anim : 'none', animStrength: clamp(input.animStrength, 0, 1, 0.4),
+		// how the watch's home page arranges its main buttons (the patch's WatchLayout)
+		layout: LAYOUTS.includes(input.layout) ? input.layout : 'classic',
 	}
 }
+const LAYOUTS = ['classic', 'grid', 'compact']
+const ANIMS = ['none', 'ripples', 'tide', 'blueprint', 'drift', 'circuit', 'beams', 'stars']
 
 /** The preset a player who never chose gets (a panel setting; "blueprint" until someone changes it). */
 export const defaultWatchPreset = () => (getSetting('watchStylePreset') in WATCH_PRESETS ? getSetting('watchStylePreset') : 'blueprint')

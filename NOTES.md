@@ -566,3 +566,199 @@ Open when he comes back to it (reported by him, not investigated):
   (export_skin_bases.py: extras + actions, placed by matrix). Not done: game skins that aren't in the server's catalogue
   (the cat basketballs) can't be picked as a base; attachment sets are drawn untextured.
 - Patch: custom textures are Trilinear + aniso 16 (they were already uncompressed RGBA32).
+- 2026-10-13 night.
+  - Equipped custom skins did not survive a room change or reload: the game empties its skin cache when a room is left
+    (OMFOMKFONLM.FCJHOMOEEPC(Scene)) and the patch believed its skin was still in it. Skins.BeforeLookup now checks the cache
+    and builds the skin again from the base as loaded now (own textures and meshes are kept and reused). Deployed, not seen.
+  - RecCraft (Minecraft) is OUT: lunar asked (buggy for friends, hard to set up, lag). The patch no longer compiles
+    src\craft or embeds rcjvm.dll (902 KB instead of 1.29 MB; `dotnet build -p:RecCraft=true` brings it back), and
+    data/config.json has minecraft.enabled false (the world JVM no longer starts with the server). Source, the world in
+    data/minecraft and the panel's "Owns Minecraft" switch are left in place. lunar would rather have Mario 64 in Rec Room
+    (proper multiplayer, pick Luigi/Waluigi...): "we'll get to that later".
+  - Items page (panel, #/items): the whole catalogue by kind with search; Delete takes an item out of the game for everyone
+    (catalogue, gifting, devlocker, what players are told they own), kept in removed_items (migration 35) and restorable.
+    src/recnet/catalog.js (listItems, removeItem, restoreItem, removedKeys), test/items.test.js.
+  - Room importer v1 (src/roomimport.js, rooms.importRoom, panel Rooms > "Import a room", routes /room-import and
+    /room-import/path; test/roomimport.test.js). Reads Rec Room's data export (a room folder with RoomDetails.json +
+    SubRoom_<id>_<name>/persisted_room_data[.original].binpb + RoomImage.jpg, a folder of several, or a zip) and loose
+    .room/.binpb saves. A save is protobuf PersistedRoomData (definitions ship with the export): field 2 = objects
+    (field 11 spawnable_tool_data, field 1 prefab_id = SpawnableTool.typeId bytes), field 30 = PersistedRoomVersion.
+    This game writes 53; the export goes to 141. Downgrade = say 53 + leave out objects whose prefab id isn't in
+    static/room-prefabs.json (566 ids from kb/data.db, tools/kb/export_room_prefabs.py). Version-0 saves need nothing.
+    Tried on the TEST server with lunar's export (C:\Users\lunar\Documents\RecRoomDataExport\Rooms): MazeInk (9 subrooms,
+    one from v83), slendytubbiestheevilgame, slendytubbiestheevilteam (v141 -> 53, 260/260 objects), Dorm (v70): all
+    import. NOT loaded in the game yet: unknown is what the 2023 game makes of objects whose STORED SHAPE changed after
+    v53 (V54BaseHandleType, V57ConsolidateInteractionFilters, V80PropContainerUpdate, V82ProBuilderOptimization...),
+    circuits, and room-level data (super_room_data.binpb is not imported; inventions are not imported).
+    Subroom ids in newer exports exceed 2^53: read as text.
+  - Splootybean's archive: its NOTICE.txt says "PLEASE STOP SCRAPING MY WEBSITE WITH AI SLOP" and asks crawlers to go easy.
+    I read the index and the notice (2 requests) and stopped. No fetch-by-link was built. Plan: lunar downloads ONE room's
+    folder himself; the importer learns that layout from his copy (Rooms/: every save, thumbnail, room json, datablobs,
+    asset bundles listed in each save's BakedUnityAsset json).
+  - Watch: page band now runs accent -> accent 2 -> the page colour (it ended in a hard line); logo tiles stronger; the
+    style is also worn by the Maker Pen's menus and roots named RRUIRoot*/Customiz*/Wardrobe*/Mirror* (lunar asked for the
+    Maker Pen and the avatar customizer; the customizer's root name is a guess: the log now lists every menu and whether
+    it wears the style).
+- 2026-10-13/14 night, from lunar's reports:
+  - "Basketball turns into the cat ball when left alone": his skin's built-in extras were all set ("CuteCat": "off" ...), the
+    feed sent every "off" as action 2, and the game UNDOES a skin's switches when the skin comes off a tool (a ball left
+    alone resets): 2 on something that starts off switched it ON. The feed now sends only real changes from the tool's
+    starting state (skin-tools.json extras[].active): on -> 1 unless it starts on, off -> 2 only if it starts on. That is
+    how the game's own skins use them (0 for extras, 2 for the ball under the cat skin).
+  - Panel: every redraw in the builders wiped unsaved text (render() only kept typed text for the timed refresh). Skins
+    and Clothing now always keep it; boxes whose state the page holds itself (look colours, scene fields, the pickers)
+    are left out of that, so Reset and the dropdowns still follow the page. Uploads survive a redraw while the file
+    dialog is open, and the same file can be picked twice. Keys: Ctrl+S/C/V/D, Delete, QWER, F page-wide.
+  - "Skin with a custom model has none in game": the server had no model on any skin (added 00:19Z, its file deleted
+    ~00:24Z by the model's own Delete, which was not audited; now it is). A test now proves a model survives rename,
+    save, base and item changes, scene saves and texture changes.
+  - Watch: animated backgrounds (patch/src/WatchAnim.cs; deployed, NOT seen in game). One 96x54 texture redrawn ~30x/s on
+    the CPU, shown by a RawImage placed right after each page's logo pattern (RRUI.UITiler) under [WatchMenuRRUIRoot].
+    Blueprint's own set, not Phoenix Studios' list (lunar: "dont make it the exact same"): ripples (pulsating waves),
+    tide, blueprint (drafting grid + sweep), drift, circuit, rain, stars; Subtle / Strong. Part of the watch style
+    (anim, animStrength; a preset leaves them alone), chosen in Settings > Visuals and the F7 window.
+    Wanted next, not started: a custom watch home layout like Phoenix's (quick-access tiles, tabs) = the custom pages
+    plan in kb/systems/rrui.md.
+  - Watch home layouts (patch/src/WatchLayout.cs; deployed, NOT seen in game): classic / grid ("Big tiles": four across,
+    the old 3D watch's arrangement, flat, in the style's colours, room lists put away) / compact ("Quick row": six
+    across, lists kept). The game's own main-button row on (Explore) is switched off and each tile presses the button
+    it stands for (onClick.Invoke); buttons are found by their labels (also People / This Room / Chat on the bottom
+    bar, Rec Center). Part of the watch style ("layout"). First thing to check in game: the log line
+    "[Watch] home layout ...: N tiles (...) in place of <row>", whether tiles press through, and tile sizes.
+  - First look in game (lunar's screenshots, 2026-10-14): layouts built and pressed nothing wrong, but icons were the
+    buttons' red "[ButtonBorder]" outlines (the picture is "Icon - Change Icon Here" under "Icon - Base"), Play came
+    twice (it has two variants on the page, one hidden), the grid pushed the header off the right edge, and he found the
+    flat blue tiles ugly. Animated layers also landed on every small logo pattern (room cards, backpack item cards) and
+    drew over room pictures; Rain looked like blobs at 96x54. Fixed: named icon, only showing buttons, one tile per name,
+    92% width, dark tiles with the real pictures; layers only on tilers at least 45% the area of the biggest one; Rain
+    replaced by Beams. Deployed, not seen again yet.
+  - Watch band, again (lunar: "see the gradient clipping?"): ending the band on the Background colour left a dark strip over
+    the lighter panel below it. The band now keeps its accent colours to the end and the patch sets its ALPHA keys
+    (solid to 0.4, 0.45 at 0.72, 0 at 1), restoring the game's own alpha keys for the Rec Room look. Assumes gradient
+    time 0 is the top of the band. The style is worn by the watch and the Maker Pen menus ONLY: the dorm mirror's buttons
+    share a menu with the avatar customizer, and lunar does not want the mirror restyled ("just makerpen and watch").
+  - "Everyone gets kicked to their dorms at random": not the server. Player-Blueprint-prev.log: "Timeout-disconnect!
+    Command: CMD(5 ... r#/st/tt:8/...)" -> "[VoiceClient][0][Disconnected] Unexpected disconnect from photon due to
+    ClientTimeout!" -> "Running fallback 0" -> "Attempting to go to dorm" (the server only sees notifydisconnect then
+    matchmake/dorm). Photon gives up after 7 re-sends (~5 s of bad network) and the game goes home on ANY lost Photon
+    connection, voice included. Patch: prefix on PhotonPeer.Connect (both overloads) sets SentCountAllowance 20 and
+    disconnectTimeout 30000. Deployed, not seen. Friends need the new patch too. (Server restarts also send everyone
+    home: rooms' instances live in memory.)
+  - Maker Pen "quick tour?" prompt every time, even with MakerPenIntroDismissed = True saved: GET playersettings now adds
+    MakerPenIntroCompleted = True once a player has used the pen (MakerPenSessionCount >= 1) or dismissed it. A guess at
+    the key the prompt reads (TutorialManager has MakerPenIntroCompleted / Dismissed / CompletionTime); not seen in game.
+- 2026-10-14. REDLINE: the developers' menu (lunar picked the name; "these names SUCK" to Architect/Workbench etc.).
+  Server: src/redline.js, GET /blueprint/redline/v1?hub= -> { allowed } (account.role === 'Developer'), test/redline.test.js.
+  Patch: src/Redline.cs (deployed, NOT seen in game). A "Redline" button in the watch home's "Dev Tools" row (beside
+  Test Case / Bug Report; own icon res/redline-icon.png, drawn with PIL) and F8 open an IMGUI window: Players (list,
+  "Go" = LaserTeleporter.RequestTeleport), Spawn (413 tool prefab names from kb/data.db, res/redline-prefabs.txt,
+  GameSpawnManager.MasterSpawnTool: host only), Cheats (no damage = GameCombatManager.AddSuppressAllDamageToPlayer,
+  rapid fire = RangedWeapon.maximumFiringRate / maximumAutomaticFiringRate raised to 25). No hooks.
+  Asked for, not built: spawning props that aren't tools (CreationManager.RequestSpawnTool), enemies.
+- Next project lunar named: Mario 64 in Rec Room, with a watch button for everyone (character select: Luigi, Waluigi...;
+  metal Mario; spawning goombas). Not started.
+  - Redline spawning no longer needs the host: GameSpawnManager.MasterSpawnTool -> Tool.PhotonInstantiateForRoom (a ROOM's
+    tool: host only). Redline now calls Tool.PhotonInstantiate(prefab, pos, rot, 1, -1, null), the player-owned one that
+    GameSpawnManager.AuthoritySpawnEquipment uses (kb/decomp/game-spawn.c). Nothing about spawning goes to the server.
+    Deployed, not seen in game.
+  - Redline, second pass (lunar: "ts so ass... not like the test case and bug report buttons... doesnt have a custom watch
+    ui"): the button is now a COPY of the game's Bug Report item (Instantiate; *ModelController and Hideable parts removed,
+    onClick replaced, picture on "Icon - Change Icon Here (1)", word on "[Text]/Text"), and the menu is a panel over the
+    watch's home page built from UGUI parts in the watch style (bar with Back / REDLINE / tabs; Players list with
+    "Teleport to"; Spawn by kind, 24 a page; Cheats as two toggles) instead of an IMGUI window. Developer = the game's
+    own Dev Tools row is showing (no server answer needed). He expects Mario 64's watch buttons to blend in the same way:
+    copy the game's own buttons, never hand-build look-alikes.
+  - "My custom disc skin turns into this" (plain disc after being left alone): a room's tool takes its skin off when
+    it resets. With any skin on, Skins.AfterSkinSet now sets ToolSkinMapper.allowSkinResetOnToolReset = false. A guess
+    at the cause from the field's name; not seen in game.
+  - "The model is here in the builder, why is it there in game" (disc: a model stood on top came out flat off the edge):
+    the builder draws in TOOL space (parts carry `matrix`), the patch hung attachments under the first renderer, and
+    the disc's Frisbee_LOD0 is turned -90 about x on its tool. Attachments now hang on ToolSkinMapper's own transform
+    (layer still from the renderer). Builder: a replacement model is drawn with its part's matrix too (the game puts it
+    on that renderer). Any tool whose main model isn't at identity had this; older skins placed by trial in game shift.
+  - Minecraft (RecCraft) REMOVED outright 2026-10-13 ("lets remove all the minecraft shit"). Gone: patch src\craft,
+    native\ (rcjvm), res\rr-tab.png, the RecCraft build switch; server src/minecraft.js + its test + tools/mc-check.mjs,
+    config.minecraft, the /svc/minecraft websocket pass-through, the "Owns Minecraft" account switch; data/config.json's
+    "minecraft" key; the game folder's blueprint.craft.cfg, [Minecraft] settings, BepInEx\Blueprint\craft and the stray
+    ops/whitelist/banned json files. All of it is in git history (patch + server repos) if it is ever wanted.
+    The shared world save was MOVED, not deleted: Blueprint\_removed\minecraft-world-2026-10-13 (lunar can delete it).
+    Not touched: Documents\steveworks (his MineWorks project), accounts' old `minecraft` flag in the database (unused).
+
+## Mario 64 in Rec Room (2026-10-14) — built, NOT seen in game yet
+- Native: libsm64 (github libsm64/libsm64 @fd11813) + our patch/native/sm64/blueprint_ext.inc.c (bp_mario_get_pose /
+  bp_mario_pose: a 64-byte look, drawn on a never-ticked "puppet" Mario). Build: MSYS2 mingw64,
+  `C:\msys64\usr\bin\bash.exe -lc .../patch/native/sm64/build.sh` (MSYSTEM=MINGW64) -> native/sm64/sm64.dll (gitignored,
+  embedded in the patch only if present). libsm64 checkout lives in Blueprint/mario/libsm64 (outside every repo).
+- Offline proof: native/sm64/test_sm64.py <rom> passes (walk, jump, punch, caps, coin sound, pose copy exact to 0.0000).
+  Box winding + x-mirror checked offline too: slab = floor, crate top = floor at 1 m, crate side stops him at 0.5 m.
+- ROM: US .z64, SHA-1 9bef1128...; each player puts their own in game\BepInEx\Blueprint\mario (lunar's copied there).
+- Patch src/mario: Sm64 (function pointers, unpacks dll), MarioWorld (colliders -> triangles every 0.25 s, 14 m round;
+  box exact, mesh colliders exact (94%+ readable per kb/data.db), else bounds box; skips players/tools/enemies/loose
+  physics), MarioBody (mesh; colours baked into our own atlas since no vertex-colour shader; metal = env-map from
+  normals on texture 0), Mario (F6 / watch; screen = our follow camera copied from the game's + URP data; VR = left
+  stick, body teleports after him past 7 m), MarioNet (wss /svc/mario/v1, 30 looks/s; hides their avatar; their real
+  PlayerNameTag moved over Mario via postfix on PlayerNameTag.UpdatePosition), MarioExtras (sound ring buffer, coins,
+  punches via Enemy.AuthorityTryApplyAttack when hasAuthority, else sent to the owner's game), MarioMenu (copy of a
+  "Main Menu" row item + page: become Mario, Mario/Luigi/Wario/Waluigi/Fire Mario recolours, caps, drop coins).
+- Server: src/mario.js relay scoped by presence room instance; test/mario.test.js 2/2. notify.js lets /svc/mario/ through.
+- Not done: picking enemies up (punch only); gamepad in screen mode; others' Mario sounds; characters are recolours.
+- Mario v2 (2026-10-14, after lunar's first in-game look: "inverted and too big"): triangle winding flipped (he was
+  inside out), Scale 100 -> 160 units/m (0.88 m tall). Added: lives (4, game over resets lives+coins, 1-up per 50
+  coins, coin heals a wedge), death -> respawn at spawn; enemy damage (contact + prefix on
+  GameCombatManager.RequestEnemyOnPlayerDamage / MasterRequestEnemyOnPlayerDamage routes hits on a Mario's body to
+  Mario, remote ones via event 4; body damage suppressed while Mario); picking up / throwing enemies (native
+  bp_mario_grab/holding/drop with a stand-in Object; owner moves the enemy, events 6/7); everyone hears every Mario
+  (libsm64 play-sound callback -> event 5 -> sm64_play_sound at that Mario's camera-space position);
+  HUD from the ROM (segment2 MIO0 @0x108A40: glyph 0x200 each, 0-9, x=0x21, coin=0x22, head=0x23, star=0x24);
+  power meter NOT found in the ROM's MIO0 blocks or raw ROM by shape scans -> drawn to match; corner PiP preview
+  (RecRoom.UI.PictureInPictureMenu.rawImage) shows our camera on Mario's face. Native test grows: grab/throw/damage/
+  sounds all pass. Body follows Mario at 4 m in screen mode now (enemies aim at it) - watch for teleport flashes.
+- Mario v3 (2026-10-14, lunar: "dont do that lazy hidden body following mario trick"): no TeleportTo anywhere now.
+  The Rec Room body is placed with PlayerMovement.RequestMoveTo(pos, forward, false) (decompiled: it only stores a
+  request at +0xD0..+0xE8 that AuthorityUpdateMovement carries out FIRST, before the freeze checks; no fade).
+  Screen mode: every frame onto Mario's feet (forward = the current view's, so mouse look isn't reset). VR: glides
+  2.5 m behind him once he's > 3.5 m away, at his pace, never turning you. Name tags: MarioNet.PinNames() every frame
+  (Mario.Run) plus the UpdatePosition postfix, both via Pin() -> PlayerNameTag.nametagHeightOffset over Mario's head.
+  kb/decomp/player-movement-move.c and player-movement-update.c saved.
+- Mario v4 (2026-10-14, first good in-game screenshot): watch open (GameObject.Find("[WatchMenuRRUIRoot]") active)
+  -> the game's own camera comes back (body stands on Mario) and Mario gets neutral input until it closes. HUD moved
+  to the top middle (lives right-aligned left of the meter, coins right of it), sortingOrder 32767: top left is the
+  game's chat/room buttons, top right its PiP + buttons. Preview framed wider (head to belt, 0.62/tan(fov/2)).
+- Watch pages for real (2026-10-14, lunar: "should open new watch pages ... not lazy overlays"): src/WatchPages.cs.
+  Our page ids are added to RRUI.Navigation.RoutesConfig._viewMap (+ the shell config's views) with the prefab of
+  "(BuildInformationPage)"; the cloned buttons KEEP their BrowserModelController and get their LinkButtonImpl.route /
+  LinkUriButtonImpl.uri re-pointed (WatchPages.Link); postfix on PageWrapper.Initialize(GameObject, Transform, Route)
+  turns the shell into ours (title, its [ToggleChip]s as our tabs via ToggleTheme.IsActive, its column filled with
+  copies of its [ParagraphText] and chips). Redline: Players/Spawn/Cheats tabs; Mario 64 page. Icons: Redline.Matched
+  gives our sprite the original's pixels-per-unit scaled, so the layout sizes it the same.
+- Real power meter: US ROM MIO0 0x201410 (actors/power_meter, offsets from n64decomp assets.json): left 144352,
+  right 148448 (32x64 each), fills 8..1 = 152544,154592,...,166880 (32x32), fill centred on the dial.
+- Characters: sm64coopdx has actors/luigi, wario, waluigi, toad_player (decomp format, Mario's skeleton) but NO
+  licence file; voices credited to Andrat (Luigi), Dark the Eagle (Wario)... Not used: needs their OK first.
+- lunar's name tag badge (2026-10-14): server src/badge.js (BADGE_ACCOUNT = 'lunar', data/badges/lunar.png, seeded
+  from the picture lunar gave: E:\guymansirman - Copy - Copy - Copy.png), feed /blueprint/badge/v1 (+ /image), panel
+  GET/POST/DELETE /admin/api/badge - POST/DELETE Owner only (isOwner), square PNG only; panel box on @lunar's player
+  page for an Owner; test/badge.test.js. Patch src/Badge.cs: copy of the name tag's "Verified" icon in
+  ExtraIconContainer (Hideable + *ModelController stripped), first, our sprite, white.
+- Disc skin "lunar Select" not loading: the patch never built it this session (no lookup for its guid);
+  allowSkinResetOnToolReset=false (2026-10-13 guess) reverted as the likely cause. Its attachments are [] now.
+- Watch pages: lunar rejected the borrowed-shell approach ("you add a page thats already in game and just make it
+  override"). Proper route, NOT built yet: the game is Unity 2020.3.33f1 and that editor is installed (Hub) -> build
+  our own page prefabs into an asset bundle and register it with the game's Addressables so the router loads OUR
+  prefab for our page id. Router internals: Route.HIPEBCIKMMA -> AssetReference; ONACIONKMAJ.EFFDEGLHNCL<Transform>
+  (pool) loads it; prefilled pages list Router+0x90 (Route, IJJAFFCLICB<Transform>, PageWrapper); NGBNCMGECJK wraps.
+  Interim (deployed): our ids still borrow the Build Information prefab (guid read fixed: SerializedGuid._value).
+- Mario camera v3 (2026-10-14): "watch open" is now Cursor.lockState != Locked (screen mode). The watch root stays
+  active after closing, so the old check was stuck true: RR camera on (body head looking down at Mario's cap) and
+  inputs ignored. The camera's spherecast ignores colliders under a Player (your body stands on Mario).
+- Badge v2: a real cheer badge. Number 9064 (game's: 0,10,20,30,40,9000). Server badgeRefusal: 9064 only for
+  @lunar with a picture set. Patch Badge.cs: picture into RRUI.CheersBadgeConfig.Instance (CheerBadgeImageMappings +
+  cheerBadgeImageDictionary); for lunar only, a copy of the Developer option in Choose Your Profile Badge with
+  CheerBadgeToggleImpl.category / CheerBadgeOpacityImpl.category / HideIfCheerNotEqualImpl.cheer = 9064; images
+  showing it kept white (RR+ tint). The verified-icon copy is gone.
+- Mario v5 (2026-10-14): body's hands held while Mario (Player.AddToolInteractionRestriction + PlayerHand.Add
+  Interactable/ToolManualPickup/HeldToolUse Restriction, one token, removed on Stop); the screen crosshair hidden
+  (names reticle/crosshair/aimdot, or a tiny graphic dead centre); textured decal triangles (eyes, M, buttons)
+  lifted 3 mm along their normals (z-fighting); third person held off via RecRoom.LocalPlayerController
+  .NABALAOHCKE (ScreenPlayerControllerInstance).isThirdPersonRequested = false; unreadable mesh colliders and
+  terrain are now ray-probed around Mario (MarioWorld.Probe) instead of a room-sized AABB (walked through walls).
