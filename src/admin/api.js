@@ -55,7 +55,6 @@ import { challengeOverview, saveChallengeSettings } from '../challenges.js'
 import { builtInImages, resetTips, saveTips, storeTipImage, tipSettings } from '../tips.js'
 import { AREAS, MAX_PLAYERS, MAX_SECONDS, startStress, stopStress, stressStatus } from '../stress.js'
 import { stressAccounts } from '../stressids.js'
-import { BADGE_ACCOUNT, badgeInfo, deleteBadge, saveBadge } from '../badge.js'
 import { addXp, cheerCategoryOf, cheerCounts, giveCheer, setCheerCounts } from '../recnet/progression.js'
 import { banLength, parseDuration } from '../duration.js'
 import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
@@ -917,21 +916,6 @@ const importDone = (req, res, how, done) => {
 	for (const room of done.rooms) audit('admin', `imported the room ${room.name} (${how}; ${room.subRooms.length} subroom(s))`, { actor: req.login.username, data: { roomId: room.id } })
 	res.json({ ...done, rooms: done.rooms })
 }
-// lunar's name tag badge: on @lunar's name tag only, and only an Owner of the panel may change it
-adminApi.get('/badge', (req, res) => res.json({ ...badgeInfo(), canChange: isOwner(req) }))
-adminApi.post('/badge', (req, res) => {
-	if (!isOwner(req)) return fail(res, 403, 'Only an Owner can change the badge.')
-	const error = saveBadge(req.body)
-	if (error) return fail(res, 400, error)
-	audit('admin', `changed the name tag badge of @${BADGE_ACCOUNT}`, { actor: req.login.username })
-	res.json(badgeInfo())
-})
-adminApi.delete('/badge', (req, res) => {
-	if (!isOwner(req)) return fail(res, 403, 'Only an Owner can change the badge.')
-	deleteBadge()
-	audit('admin', `took the name tag badge off @${BADGE_ACCOUNT}`, { actor: req.login.username })
-	res.json(badgeInfo())
-})
 adminApi.get('/room-import', need('rooms'), (_req, res) => res.json({ bases: importBases(), gameVersion: GAME_ROOM_VERSION }))
 // an uploaded zip of a room's folder, or one save
 adminApi.post('/room-import', need('rooms'), (req, res) => {

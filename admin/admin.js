@@ -393,7 +393,6 @@ async function loadRoute() {
   if (ui.player?.account === id) return;
   try {
     ui.player = await call("GET", "/players/" + id);
-    if (ui.player?.username === "lunar" && state.me.role === "Owner") ui.badge = await call("GET", "/badge").catch(() => null);
     ui.stats = await call("GET", "/players/" + id + "/stats").catch(() => null);
   } catch (err) {
     ui.player = null;
@@ -799,16 +798,6 @@ function playerPage(p) {
               </span>
             </span>
             <input type="hidden" name="profileImage" value="${esc(p.profileImage)}"></div>
-          ${p.username === "lunar" && state.me.role === "Owner" ? `
-          <div class="field"><label>Name tag badge</label>
-            <span class="pfp-row">
-              ${ui.badge?.version ? `<img class="pfp pfp-big" src="../blueprint/badge/v1/image?v=${esc(ui.badge.version)}" alt="" width="96" height="96">` : `<span class="pfp pfp-big"></span>`}
-              <span class="pfp-actions">
-                <label class="btn btn-quiet file-btn">${ui.badge?.version ? "Change the badge" : "Upload a badge"}<input type="file" accept="image/*" data-action-file="badge" hidden></label>
-                ${ui.badge?.version ? `<button class="link" type="button" data-action="badge-remove">Take it off</button>` : ""}
-                <span class="hint">Shows on this account's name tag only, beside verified and Rec Room Plus, for everyone, and isn't tinted by the Rec Room Plus colour. Cropped to a square. Only an Owner can change it.</span>
-              </span>
-            </span></div>` : ""}
         </fieldset>
 
         <fieldset class="panel edit">
@@ -4682,13 +4671,6 @@ document.addEventListener("click", async (event) => {
       ui.stats = await call("GET", "/players/" + id + "/stats").catch(() => ui.stats);
     }, { done: "Photo deleted" });
   }
-  if (action === "badge-remove") {
-    ui.busy = true;
-    return call("DELETE", "/badge")
-      .then(async () => { await loadRoute(); render(); toast("Badge taken off"); })
-      .catch((err) => toast(err.message))
-      .finally(() => { ui.busy = false; });
-  }
   if (action === "player-picture-reset") {
     ui.busy = true;
     return call("DELETE", "/players/" + id + "/picture")
@@ -4914,23 +4896,6 @@ document.addEventListener("change", (event) => {
     gameImage(file, { max: 2048 })
       .then((blob) => panelUpload("api/rooms/" + el.dataset.id + "/image", blob))
       .then(async () => { ui.room = null; await loadRoute(); render(); toast("Room picture changed"); })
-      .catch((err) => toast(err.message))
-      .finally(() => { ui.busy = false; });
-    return;
-  }
-  if (el.dataset.actionFile === "badge" && el.files?.[0]) {
-    const file = el.files[0];
-    ui.busy = true;
-    createImageBitmap(file)
-      .then((bitmap) => {
-        const side = Math.min(bitmap.width, bitmap.height), size = Math.min(side, 512);
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = size;
-        canvas.getContext("2d").drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size);
-        return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-      })
-      .then((blob) => panelUpload("api/badge", blob))
-      .then(async () => { await loadRoute(); render(); toast("Badge changed"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
     return;

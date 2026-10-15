@@ -42,7 +42,6 @@ import { skinsFeed } from './skins.js'
 import { looksFeed } from './looks.js'
 import { giftBoxesFeed } from './giftboxes.js'
 import { watchStyleFeed } from './watchstyle.js'
-import { badgeFeed } from './badge.js'
 import { attachMario } from './mario.js'
 import { redlineFeed } from './redline.js'
 import { rooms } from './recnet/rooms.js'
@@ -96,7 +95,6 @@ app.use('/blueprint/looks', looksFeed)
 app.use('/blueprint/giftboxes', giftBoxesFeed)
 app.use('/blueprint/watchstyle', watchStyleFeed)
 app.use('/blueprint/redline', redlineFeed)
-app.use('/blueprint/badge', badgeFeed)
 app.use('/admin', express.static(join(ROOT, 'admin'), { etag: false, lastModified: false, setHeaders: (res) => res.setHeader('Cache-Control', 'no-store') }))
 
 // ---- RecNet ----

@@ -762,3 +762,60 @@ Open when he comes back to it (reported by him, not investigated):
   lifted 3 mm along their normals (z-fighting); third person held off via RecRoom.LocalPlayerController
   .NABALAOHCKE (ScreenPlayerControllerInstance).isThirdPersonRequested = false; unreadable mesh colliders and
   terrain are now ray-probed around Mario (MarioWorld.Probe) instead of a room-sized AABB (walked through walls).
+- Badge v3 (2026-10-14): earned only when granted. Panel chip "lunar's badge" (Owner only, @lunar's page) ->
+  POST /admin/api/badge/grant {granted}; stored as account blob 'lunarBadge'; taking it away unpins it
+  (progression.unpinBadge). Feed gives accountId only when granted + picture; badgeRefusal(9064) needs badgeWorn().
+  Patch: postfix BaseAccountModel.HasEarnedCheer(cheer) -> true for 9064 only on the feed's account (the picker
+  dimmed it and wouldn't pin it: CheerBadgeOpacityImpl asks HasEarnedCheer; decomp kb/decomp/cheer-badges.c).
+  The dialog widening crashed on a C# cast (Transform -> RectTransform): use TryCast in interop code.
+- Mario first-person lock v2: postfixes on ScreenPlayerController.get_IsThirdPersonModeAvailable/Restricted/Camera.
+  (v1 referenced RecRoom.LocalPlayerController: TypeLoadException at JIT - generic base constraint - which threw
+  from Run every frame and stopped Mario right after starting.)
+- Badge v4 (2026-10-14): the name tag shows badges as fixed icons per kind ((NameTag)/Info Container/Name, Badge/
+  CheerBadges/{General,Helpful,Sportmanship,GreatHost,Creative,IsDeveloper}, each HideIfCheerNotEqualImpl), not
+  by number: Badge.NameTags() adds "Blueprint Badge" (copy of Creative, cheer = 9064, our sprite,
+  PlayerColorModelController + UIGradient removed) to every tag. Panel chip refetches (ui.player = null).
+  Mario's hidden body also gets PlayerHand.AddPointAtWorldUIRestriction + AddLaserButtonPropsRestriction.
+- Characters (in progress): sm64coopdx actors/{luigi,wario,waluigi} sparse-cloned to Blueprint/mario/coopdx/src
+  (commit 8cd6e59). Models use gsSPCopyLightsPlayerPart / gsSPCopyLightEXT / geo_mario_set_player_colors /
+  geo_load_body (coopdx-only) + their own rgba16 textures; voices sound/samples/sfx_custom_{luigi,wario}/NN_*.aiff
+  numbered like Mario's voice bank (00..1A); HUD heads textures/segment2/custom_*_head.rgba16.png; palettes/*.ini.
+- Characters done (2026-10-14): patch/native/sm64/characters.py builds them into sm64.dll. Gotchas: libsm64's
+  gsSPVertex has no brackets round its pointer (coopdx's "verts + 16" became +16 BYTES) -> redefined; coopdx relies
+  on the N64 vertex cache -> gfx_adapter.c gets one; Waluigi's root GEO_SCALE is 0.5 (not 0.25) -> read per
+  character; decals (emblem, sideburns) are two passes of two textures each through the colour combiner -> baked
+  into one texture per decal at build time (bake_decals). C#: Sm64.Tiles from bp_texture_tiles (atlas 52+ tiles:
+  an old 11-tile buffer crashes), BpTickAs/BpPoseAs with Sm64.Model(character) (Fire Mario = Mario recoloured),
+  MarioVoice (voices-*.bin; voice drop on for the whole frame, caps speak outside the tick), HUD heads mario-heads.bin.
+- Mario fixes: no death check before his first tick (State held 0 power -> lost a life 3 s after starting);
+  sharp turns skip interpolation (squish); camera aim per character (Waluigi higher).
+- Maker Pen objects sit under a Tool (log: "Collision, layer DynamicPhysics ... left out as a tool's") -> kept
+  when a CreationObject is a parent; physics bodies only left out while moving.
+- Mario punches props: Tool.ApplyAttackAndTryTakeOwnership(me, PMNHPBKLCGH.PHYSICS, point, push, true,
+  VelocityChange) (decomp kb/decomp/tool-attack-ownership.c); other bodies: PhotonView.RequestOwnership + velocity.
+- Badge v5: the cloned nametag icon was never bound (tags bind their icons once); Badge.Follow copies the Creative
+  icon's data source (Controller<T>.NNIMPCNDJFH) and shows it while model.IsSelectedCheer(9064).
+- Wings: "no cut-out shader" in the log (AG/Standard-Cutout not found by Shader.Find): wings drawn solid. Open.
+- Voices v3 (2026-10-14): voice table read from coopdx include/seq_{luigi,wario}.inc (+ the *_peach sample banks:
+  hoohoo, waaaooow, punches, mama mia, dying, on fire). A punch script switches to bank 0 for the whoosh after the
+  voice: take the FIRST instrument set in a voice bank. Note lengths matter (tempo 120 x 48 ticks = 96/s): Mario's
+  "haha" is cut to 0.8 s, Wario's runs 3.6 s -> clips are cut at the note length (SetScheduledEndTime), and the
+  characters' haha on ACT_BACKFLIP_LAND(_STOP) is skipped (lunar: it shouldn't play after a backflip).
+- Mario HUD fades out while the watch is open (CanvasGroup), like the game's own HUD.
+- Custom cheer badge REMOVED at lunar's ask (2026-10-14): server badge.js, /blueprint/badge feed, panel /badge
+  endpoints + player-page box + chip, test/badge.test.js, patch Badge.cs. Cheer rule now refuses any badge number
+  that isn't a cheer or 9000; a leftover pin of 9064 is cleared at server start. data/badges/lunar.png and the
+  'lunarBadge' blob are left in data (not code).
+- Watch pages v2: WatchKit loads the backpack's real item card ([BackpackCard], cell prefab of
+  (Backpack_Skins_Page)Variant's RecyclingGridScrollRect: _Params._Grid._CellPrefab, via Addressables) and its
+  [TextButton]. Builder.Cards / Buttons / Row / Gap. Mario page: cards for the 5 characters and 4 caps with live
+  renders (MarioCards: posed idle via the puppet, own camera + light on a spare layer, RT per card, post off),
+  headings and lives/coins line in the ROM's HUD lettering (letters A-I K-P R-U W Y). Redline: buttons for actions.
+  Page text/chip patterns are taken fresh from each page copy (after a room change the page came up empty).
+  NOT seen in game yet.
+- Login music: this build's title track is "TitleScreen_Loop4" (log), not "RecRoomTheme2": the AudioSource.Play prefix only
+  knew the latter, so the game's theme played ~10 s every launch until the by-ear fallback. Music.IsLogin now knows both
+  and every "TitleScreen_Loop*".
+- Clothing UI themed (lunar 2026-10-14): IsWatch also takes RRUIRoot under [MirrorUIRoot] (dorm mirror: where clothing is
+  changed) and [ClothingCustomizerUIRoot]. The mirror's own buttons (MirrorButtons*) keep the game's look: a PaletteTheme of
+  their own with the root's old palette, and their PaletteThemeReference.paletteTheme (cached root, offset 0x18) re-pointed.
