@@ -819,3 +819,12 @@ Open when he comes back to it (reported by him, not investigated):
 - Clothing UI themed (lunar 2026-10-14): IsWatch also takes RRUIRoot under [MirrorUIRoot] (dorm mirror: where clothing is
   changed) and [ClothingCustomizerUIRoot]. The mirror's own buttons (MirrorButtons*) keep the game's look: a PaletteTheme of
   their own with the root's old palette, and their PaletteThemeReference.paletteTheme (cached root, offset 0x18) re-pointed.
+- ROM: also found in BepInEx\plugins (Sm64.RomFolders: plugins, then BepInEx\Blueprint\mario). lunar's own US ROM now
+  lives at game\BepInEx\plugins\Super Mario 64 (US).z64 (native tests take that path). Don't ship his plugins folder as-is.
+- Voices: the note-length cut (SetScheduledEndTime) is OFF again: it clipped hoohoo, waaaooow, mama mia, punches, jumps
+  (the game rings on past a note with a release fade). Lines play to their end; the length stays in voices-*.bin unused.
+- Vanish cap crash: wing + vanish on together crashes libsm64 (drawing mario_cap_wings_transparent; reproduced offline:
+  interact_cap 8 then 2). Mario.Frame went straight from one cap to another without clearing; now always SetState(normal)
+  first. Wings: no named cut-out shader exists in this build -> MarioAtlas.Cutout scans loaded shaders (AG/* cut-out
+  first, logs the list), else Sprites/Default (mesh gets white vertex colours). Title: "MARIO 64" in ROM HUD lettering
+  (Page.Dressed hook).
