@@ -94,6 +94,30 @@ const dayLabel = (at) => {
 const clock = (at) => new Date(at).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" });
 
 const initials = (name) => esc(name.trim().slice(0, 2).toLowerCase());
+/**
+ * The player form's unsaved edits (fields and switches), put back after the page is drawn again: a picture is saved
+ * on its own at once, and redrawing the page for it threw away what hadn't been saved yet (a Devlocker switch, say).
+ * Returns the function that puts them back.
+ */
+function keepUnsaved(inside) {
+  const form = inside.closest("form") ?? document.querySelector("main form");
+  if (!form) return () => {};
+  const fields = [...form.querySelectorAll("input[name], textarea[name], select[name]")].filter((f) => f.type !== "file")
+    .map((f) => [f.name, f.type === "checkbox" || f.type === "radio" ? f.checked : f.value, f.type]);
+  const switches = [...form.querySelectorAll('[role="switch"][data-action]')].map((b) => [b.dataset.action, b.getAttribute("aria-checked")]);
+  const formKind = form.dataset.form;
+  return () => {
+    const again = (formKind && document.querySelector(`form[data-form="${formKind}"]`)) || document.querySelector("main form");
+    if (!again) return;
+    for (const [name, value, type] of fields) {
+      const f = again.querySelector(`[name="${CSS.escape(name)}"]`);
+      if (!f) continue;
+      if (type === "checkbox" || type === "radio") f.checked = value; else f.value = value;
+    }
+    for (const [action, checked] of switches) again.querySelector(`[role="switch"][data-action="${CSS.escape(action)}"]`)?.setAttribute("aria-checked", checked);
+  };
+}
+
 /** A player's square: their profile picture (or a room's picture), over their initials should it not load. */
 function avatar(name, online, image) {
   let hash = 0;
@@ -4681,8 +4705,9 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "player-picture-reset") {
     ui.busy = true;
+    const unsaved = keepUnsaved(el);
     return call("DELETE", "/players/" + id + "/picture")
-      .then(async () => { ui.player = null; await loadRoute(); render(); toast("Profile picture is the Blueprint logo again"); })
+      .then(async () => { ui.player = null; await loadRoute(); render(); unsaved(); toast("Profile picture is the Blueprint logo again"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
   }
@@ -4911,9 +4936,10 @@ document.addEventListener("change", (event) => {
   if (el.dataset.actionFile === "player-picture" && el.files?.[0]) {
     const file = el.files[0];
     ui.busy = true;
+    const unsaved = keepUnsaved(el);
     gameImage(file, { square: true, max: 1024 })
       .then((blob) => panelUpload("api/players/" + el.dataset.id + "/picture", blob))
-      .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); toast("Profile picture changed"); })
+      .then(async () => { ui.player = null; await refresh(); await loadRoute(); render(); unsaved(); toast("Profile picture changed"); })
       .catch((err) => toast(err.message))
       .finally(() => { ui.busy = false; });
     return;
