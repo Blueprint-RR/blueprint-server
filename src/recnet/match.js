@@ -10,7 +10,7 @@ import { audit } from '../audit.js'
 import { say } from '../log.js'
 import { COACH_ID, getAccount, steamIdsOf } from '../accounts.js'
 import { GAME_VERSION, config } from '../config.js'
-import { db, now } from '../db.js'
+import { db, getSetting, now } from '../db.js'
 import { accountIdFromRequest, signClaims, verify } from '../jwt.js'
 import { isConnected, notifyPlayer, notifyPlayers, onHubDisconnect } from './notify.js'
 import {
@@ -563,6 +563,13 @@ match.get('/blueprint/photon-apps', (_req, res) => res.json({
 	chatAppId: config.photon.chatAppId,
 	region: config.photon.region,
 }))
+
+// Who holds the Owner role (Owner of Blueprint tag): the patch asks once a session.
+match.get('/blueprint/owners', (_req, res) => {
+	const owners = getSetting('ownerAccounts')
+	res.setHeader('Cache-Control', 'no-store')
+	res.json(Array.isArray(owners) ? owners.filter((id) => Number.isInteger(id)) : [])
+})
 
 match.get('/player/qos', (_req, res) => res.json(QOS_REGIONS))
 match.put(['/player/photonregionpings', '/player/gameserverregionpings'], (_req, res) => res.status(200).end())

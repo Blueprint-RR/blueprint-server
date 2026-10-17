@@ -918,6 +918,9 @@ const DEFAULTS = {
 	// The colour ids a black avatar (panel switch) is drawn in; empty: the last skin / hair colour in the game's lists.
 	blackAvatarSkinColor: '',
 	blackAvatarHairColor: '',
+	// The "Owner of Blueprint" role: accounts that may show that tag over their head (the patch adds it to the game's
+	// Developer Display slider for them, and draws it only for accounts in this list). Coach (1) and lunar (2).
+	ownerAccounts: [1, 2],
 }
 
 export function getSetting(key) {

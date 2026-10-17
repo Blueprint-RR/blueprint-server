@@ -915,3 +915,129 @@ Open when he comes back to it (reported by him, not investigated):
 - Launcher motion: window opens with a scale/fade, band marks drift, a light sweeps the band, logo floats + glow
   breathes, title slides in, panels slide in/out, buttons grow and light up on hover, progress bar eases and glints,
   Play/Update glows while waiting.
+
+## 2026-10-17: Owner tag, watch polish backlog
+- Owner role: setting ownerAccounts (default [1, 2]); GET /svc/match/blueprint/owners (test/owners.test.js).
+  Patch src/Owner.cs: owners get a 5th step (4) on the game's Developer Display slider ([SliderBase_Discrete] with
+  DeveloperDisplaySliderImpl, found by a "Developer Display" caption); any player with DeveloperDisplayMode 4 shows
+  "OWNER OF BLUEPRINT" in blue in DevLabel ((PlayerIdentity)/.../RoleLabelsCanvas/DevLabel), only if the server lists
+  them. UNTESTED: whether SettingsModel keeps 4, whether the caption text matches, and the value label.
+- Mint: accent 2 #0f9f7a (was blue #5aa9ff); bright accents are darkened more in the band (the "fog").
+- Watch backlog (lunar 2026-10-17, goal: better than Phoenix's watch): one animated background across the whole watch
+  (no band edge, section panels see-through), animations layered BEHIND content (the Menu page's waves drew over its
+  buttons), scanlines from the old watch UI, more animations; rebuild the style section from the Settings page's own
+  parts (sliders, chips, swatches: click sounds, theme), a watch font picker (a few fonts), home layouts (big tiles,
+  coloured quick access); Customize menu: the login screen's scrolling logos + gradient, its top bar in the theme;
+  Audio tab: microphone input device dropdown; card previews before becoming Mario (diagnostic logged).
+
+## 2026-10-17: Skate 3 (skate3clone + SK8V)
+- skate3clone cloned to Music/Blueprint/skate (chasm's permission; no public license). Setup from lunar's ISO
+  (Downloads/Skate_3/Skate_3.iso) -> runtime/owned-game (6 GB, extracted; the setup's extract-xiso call puts -d after
+  the ISO and fails at the end, so the files were moved there by hand), assets built with Steam Blender 5.2.2
+  (BLENDER_EXECUTABLE). Never commit runtime/ or work/private-assets.
+- SK8V (Apache-2.0) cloned to Music/Blueprint/sk8v-ref as the reference. Its rust/skatev-runtime is a cdylib with a C
+  API (sv_create / sv_request_activate / sv_step(SvInput) / sv_get_character_pose / sv_get_board_pose /
+  sv_get_skater_mesh / sv_get_dynamic_hits / score + trick history), built on a pinned "mashup" skate host
+  (build/overlay/skate/crates/skate-host, skate-core) plus patches/skate (bails = Hall of Meat, bail recovery,
+  skitching, host contacts, dynamic geometry). World = Area { triangles (Skate space, Y up, CCW), tags, rails },
+  read from GTA's physics level in live.rs: for Rec Room that becomes triangles from the patch (MarioWorld-style).
+- Retarget (ped.rs): Skate joints HIPS SPINE..SPINE3 NECK HEAD LEFT/RIGHT SHOULDER ARM FOREARM HAND UPLEG LEG FOOT
+  TOEBASE; `posed * bind^-1 * fit`, target keeps its own bone lengths, two-bone IK puts ends on Skate's. A Rec Room
+  avatar is only head, torso and hands: put those on HEAD, SPINE2/3 and the hands (the removed "your avatar" Mario
+  option did this with bp_part_matrix). Keep the player's own nametag over the head (as Marios: PinNames).
+- Plan: build SK8V's runtime minus GTA (live.rs, ped GTA model, HUD optional) with a triangle/rails input call ->
+  load in RecRoom.exe from the patch like sm64.dll -> relay poses like MarioNet.
+- Skate mode rules (lunar 2026-10-17): anyone can BECOME a skater (watch: Skate 3 button in the developer row + its page; key F9), but skating, tricks and moving need a controller (the page says so; no keyboard fallback; Skate's flick-it needs two
+  sticks), and it must feel exactly like Skate 3. The trick HUD (name, score, multiplier ring, SWITCH) is Skate 3's own
+  APT `trickdisplay2` movie: SK8V's rust/skate-hud runs it (ActionScript VM from chasm's skate-3-rust-engine donor,
+  Apache-2.0 granted by chasm for those modules) and exposes sv_get_hud_frame / sv_get_hud_texture (a draw list +
+  RGBA textures for a viewport). Hall of Meat has its own movie (homscoring). Draw it in a screen overlay canvas.
+- Body: while skating, the patch OVERWRITES PlayerBody's torso after its own follow logic with the skater's chest
+  (SPINE2/3), and sets head and hands directly; the relay sends head/chest/hand poses so every game applies the same
+  override (RR would otherwise rebuild the torso from the synced head).
+- Board customization (lunar 2026-10-17): pick deck graphic, trucks, wheels (and grip) from the boards in the
+  player's own Skate 3 files; saved to the account on the server (like the watch style) and sent to others with the
+  skate relay so they see your board.
+- Skater settings (lunar 2026-10-17): stance (regular / goofy) and posture (Skate 3's posture options) on the Skate 3
+  page, saved to the account. NO Skate 3 character cosmetics: you are your Rec Room avatar. Scale the skater rig to
+  the avatar (head height / hand reach) so the avatar is neither too big nor small; hands follow the skater's hands
+  INCLUDING grip (open / closed fingers: PlayerHandGestures or the hand pose the game uses for holding) when the
+  skater grabs the board.
+- Finger mapping: a Rec Room hand rig is Hand.Finger.1-3 (the four fingers as one mitten chain) + Hand.Thumb.1-4,
+  with .Trigger variants (Hand.Finger.1.Trigger / Finger.2.Trigger / Thumb.3.Trigger: the index on a trigger pose).
+  Drive per joint from the skater's hand: mitten chain <- the skater's middle/ring/pinky curl (average), index trigger
+  <- the skater's index, thumb chain <- the skater's thumb; SK8V's curl_fingers (ped.rs) shows how the curl around the
+  deck edge is found. Applied on every game from the relayed pose.
+- Becoming a skater: NO particles, NO teleport. Same rules as Mario v3 (no TeleportTo; the body is moved the way
+  Mario's is, every frame, the game's own movement), and the skater starts exactly where you stand facing where you
+  face; leaving puts you where the skater is. Game teleports (quest checkpoints, portals) move the skater with you.
+- Maker Pen skate maps (lunar 2026-10-17): Maker Pen objects are skate collision like the room (MarioWorld already
+  gathers their colliders: boxes, meshes, moving ones). Long thin shapes (a beam / cylinder far longer than wide) and
+  top edges of boxes become grind rails / ledges automatically; moving objects go through SK8V's dynamic geometry.
+  Re-read when someone builds or moves something, so a map can be built while people skate it.
+- Maker Pen "Skating" category (lunar's idea, 2026-10-17, after skating works; the WATCH button is still named "Skate 3"): Skate 3's own object-dropper pieces
+  (kickers, rails, ledges, quarter pipes, funboxes) with their retail models AND collision, built from each player's own
+  ISO; synced as (object id, transform); players without Skate 3 set up see a grey stand-in of the same bounds.
+- Skate 3 watch page uses Skate 3's own font for all its text (title, board parts, stance/posture, the controller
+  note), built at runtime from the player's ISO (data/fe fonts, as skate-hud's apt_text draws them); the watch font when
+  the player has no Skate 3 set up. Like the Mario page's ROM lettering.
+- 2026-10-17 MILESTONE: SK8V's runtime skates with no GTA. Engine = chasm's 2010-rust-rewrite-mashup @ab43b8a (Apache-2.0)
+  + SK8V's 49 patches (tools/fetch-upstreams.ps1, tools/prepare-skate-overlay.ps1, tools/build-rust.ps1 in sk8v-ref).
+  Data: tools/skate/prepare_skate_only.py (Blueprint) runs only SK8V's Skate stages from the extracted disc ->
+  Music/Blueprint/skate-data (skate-data/assets 205 MB, audio 1.3 GB). Added to the runtime (sk8v-ref, ours to keep in a
+  fork): sv_set_world_triangles(rt, xyz*9 per tri, materials|null, count) -> StaticWorld.host (world.rs), Job::HostWorld
+  (worker.rs). Test: rust/skatev-runtime/examples/flat_test.rs (200 m floor, virtual pad: A pulses = push): status
+  READY after ~12-15 s preload (activate only when READY or it returns 0), ACTIVE, rides at z 0.09, pushes to 8.5 m/s,
+  falls off the floor edge, air reset after 5 s. Coordinates are GTA space (metres, Z up) at the API.
+- 2026-10-17 Skate 3 in Rec Room (patch src/skate/): Skate.cs (runtime load at room entry, F9, world from
+  MarioWorld.Collect -> sv_set_world_triangles with winding flipped, activation 0.6 s after the world, room change
+  clears the world, stance = runtime recreate with flag 8), SkateBoard.cs (board built from
+  <data>/private/board/board-materials.json + PNGs, one mesh per board joint, lit AG/Standard-Opaque, placed by
+  sv_get_skater_joints; skate->unity for a joint-relative vertex = (x, z, y) of inverse_bind*pos), SkateBody.cs
+  (joints, chest facing, floor clamp), SkateCamera.cs (Skate's camera, own-avatar layers), SkateAudio.cs (AEMS per
+  emitter -> 3D AudioSources, stopped on End), SkateTrickHud.cs (trickdisplay2 draw list via an ortho camera),
+  SkateMenu.cs (watch page: stance, avatar show/hide, camera, posture, riding style), SkateHud.cs (message line).
+  Runtime additions in sk8v-ref: sv_set_world_triangles, sv_get_skater_joints, sv_get_skater_joint_name.
+  TODO: head/hand/finger takeover, session marker HUD + clearing on room change, board/deck customization, relay,
+  Skate 3 font on the page, manual camera zoom (log the FOV), choppiness (interpolate between ticks), Mega Park later.
+
+### Skate fixes (2026-10-17, later)
+- Mouse look: SkateRig turns PlayerHead to the skater's facing every LateUpdate.
+- Terrain fall-through: skate Collect uses ProbeWide (±32 m, 1.4 m step); world refresh at 12 m (was 20).
+- Props: physics bodies are never skate ground now; your own avatar's colliders are off while skating (SkateRig.Hold).
+- Avatar lag: the Player transform is also offset in Late to Skate.Want, so it draws on the skater the same frame.
+- Hall of Meat stays up until the skater is back on the board (SK8V HomShow design), not a bug on our side.
+- Owner tag: the name tag is a separate (PlayerIdentity), not under [Player]; Labels() now goes through PlayerRoleModel.NIPFEPAPDBM (its Player) and its RoleLabelsCanvas/DevLabel.
+- Avatar cut off from RR animation while skating: PlayerBody.headWalkAnimator off, bodyWeightFollowTime ~0, AddCollisionDisabled(token).
+- Bail mapping: SkateRig.Late moves the whole player so PlayerHead sits on the skater's HEAD (even below the floor clamp), head turned/tilted by NECK->HEAD, body hung from the head by the neck offset measured at Hold, tilted along HIPS->SPINE3.
+- Owner tag v2 (own object): PlayerRoleModel's role check answer (closure NFLBMJLMEHM.HMNDFDOPAIM(bool), +0x10 model, +0x18 mode) is forced false for mode 3, so the game's DevLabel never shows "Volunteer Mod". BlueprintOwnerLabel = DevLabel copy built inactive with its PlayerRoleModelController stripped, blue text, shown for mode 3 owners. Decompiles: kb/decomp/player-role*.c.
+- Rig v3: PlayerBody.UpdateBody skipped for your own body while skating (prefix). Head/body/hands turn with their skater joint's rotation (HEAD, SPINE3, LEFTHAND/RIGHTHAND) times a calibration taken on the first skating frame (SkateRig.Cal), so nothing is re-derived per frame (the bail flips).
+- Coffin: SK8V's scoring catalog lists "coffin" with the grabs (entry 60), and the landing code only treats a coffin from air or a grind specially; a flat-ground coffin likely doesn't score. Unconfirmed against retail.
+- TODO Maker Pen Skating droppers: must be real saved Maker Pen objects (lunar).
+- Choppiness: sv_get_skater_joints returned the raw latest tick while sv_get_output's camera is blended and one step behind (Shared::at_step). Now Shared::joints_at_step + lerp/slerp by the same blend; flat_test prints joints (36, following the root). Runtime DLL redeployed.
+- Finger curl (SkateFingers.cs): Skate's skeleton has no finger joints (36 joints, hands end at the wrist). Mitten bones Hand.Finger.1-3 / Hand.Thumb.2-4 bend about an axis worked out from the rig (sign: tip towards the thumb root); 22 deg riding, 78 deg gripping when a hand is within 16 cm of the truck-to-truck line (grabs).
+- Q/E icons: they are [ControlDialogsCanvas]/HandActions Left|Right (not [ControlElement] Gestures, which is the right radial cluster). Hidden while skating, restored on End.
+- HOM: kept Skate 3's behaviour (stays until back on the board), per lunar.
+- Session marker: Skate's sim already had it (LB + d-pad down place, LB + d-pad up hold to return). Added to the overlay crate (build/overlay/skate/crates/skate-host: session_marker::Runtime::ui/clear, bridge::Session::marker_ui/clear_marker; NOTE the overlay is regenerated by tools/prepare-skate-overlay.ps1, re-apply if it is) and runtime exports sv_get_session_marker / sv_clear_session_marker. SkateMarkerHud.cs draws private/session-marker/hud.json (Skate's quick menu) while LB is held; place/return rows dim when unavailable; cleared on room change.
+- Torso twist: (PlayerBodyParts)/Torso and /Head are Rigidbodies too (interpolated torso drawn where physics had it). Hold now makes every Rigidbody under the player kinematic with no interpolation and disables every RecRoom.RigidbodyEx; torso also placed via bodyRigidbody.
+- Takeover (freeze, camera, rig, HUD) moved to Skate.TakeOver, run when the status first reads Active (was at RequestActivate: stale camera + frozen while "loading").
+- Y on the board (lifecycle phase 4 Released, sv_lifecycle_get_state) ends skate mode: was the "broken third person" walking skater.
+- Screen HUD while skating: [ControlDialogsCanvas], Global Left cluster, [NewTouchControlsCanvas], --- Cursor --- hidden; Global Right cluster (player preview, mic, emotes) kept.
+- Reverted: Y no longer ends skate mode (lunar wants Skate 3's walk-with-board). GetLifecycle kept for later use.
+- Facing rewrite: SkateBody.Chest = up hips->neck, forward = cross(RIGHTARM-LEFTARM, up) signed by the toes (GTA->Unity is a mirror, so the shoulder cross alone pointed backwards: the head faced away). Per-joint calibration (SkateRig.Mapped/Cal) removed; head/body/hands face from the chest frame every frame.
+- TODO board customization: must sync in multiplayer (each player's deck/trucks/wheels choice travels with their skate state), per lunar.
+- HUD add colour: Sprites/Default only multiplies; draws with add (Thrasher logo = black*tex + white) now use a CPU-baked texture copy (rgb*mul + add, alpha kept; mul alpha on the material), cached per (texture, mul, add) quantized to 1/63, cap 96.
+- Jump bug: head height and the body's hang under the head were measured at get-on (mid-jump: body lagging, floor far). Now SkateRig.Standing measures both while not skating, only after the head has been still 0.35 s.
+- HOM flip: the toe-signed facing re-decided every frame and flipped with flailing legs. Sign now settles after 30 clear frames (|dot| > 0.6) and stays until the next get-on (SkateBody.Unsettle); flat Facing keeps the last clear direction when lying face down/up.
+- Skate font: SkateFont.cs builds a TMP_FontAsset at runtime from the player's prepared futuraheavy bitmap font (private/hud/runtime/trickdisplay.json "Futura Std Medium": metrics, glyph atlas_bounds, character map; atlas .rgba) with the game's TextMeshPro/Mobile/Bitmap shader; applied to the Skate page via new WatchPages.Page.Drawn / Dressed hooks. Untested in game.
+- Rig offline check: sk8v-ref examples/rig_test.rs (scripted push/ollie/fall/Y off/walk/Y on, joints.csv) + tools/skate/rig_check.py (the patch's Chest/Facing/head/hand maths in numpy). Result 2026-10-17: sign settles +1 in 0.5 s and stays; 0 chest/flat/head flips; 0 undefined head directions; pops only at the ollie pop, the post-bail recover teleport and walk start (Skate's own motion). The test wall's winding faces the wrong way (the skater passes it); fix if a wall bail is needed.
+- BUG (noted 2026-10-17, lunar): watch home background shows no scrolling logos (blue gradient only) in this theme. Look later.
+- Skate multiplayer (SkateNet.cs): rides the Mario relay as op 3 events (no server change): kind 8 pose (226 bytes: version, flags board/hidden, grips, head/torso/hands + 7 board joints as f32 pos + i16x4 quat, room metres) at 30 Hz from SkateRig.Late; kind 9 gone (Skate.End). Receivers pose the skater's real RR avatar: their PlayerBody.UpdateBody skipped (SkateRig prefix via SkateNet.Skating), rigidbodies kinematic, RigidbodyEx/walk bob off, eased between the last two poses; board = SkateBoard.Spawn copy from the receiver's own Skate data; fingers via SkateFingers.Set; 3 s stale timeout. Untested (needs two games).
+- Font NRE: a TMP_FontAsset from CreateInstance lacks inner tables; now Instantiate(the page's own font) and swap tables in, game font as fallback, kerning pairs cleared.
+- Get-off ground clip: End now RequestMoveTo's you onto the floor under the skater (while skating the player root sits as low as the skater's crouch puts the head).
+- Avatar scale: Skate's skater is full size with legs; a RR avatar has none and hung a leg-length over the board. The pose is now scaled about TRAJECTORY by config Skate.AvatarScale (0.62); a gripping hand goes to the real grab point (lerp by grip); head takes half the neck tilt. Board untouched.
+- Terrain: TerrainCollider now gives real heightmap triangles (TerrainData.GetHeight per sample, 1 m cells, 32 m reach) instead of ray-probed patches (the HOM ragdoll fell through their gaps); other unreadable meshes probe at 1.0 m.
+- Maker Pen Skate 3 props: research + plan in kb/systems/maker-pen-props.md. Saves store SpawnableToolConfig.UniqueId (field 11), so own configs with fixed GUIDs can save like real props. Pieces extracted: tools/skate/prepare_park.py -> skate-data/.../private/park (652 pieces, 207 textures). Next: configs + prefabs + palette category.
+- Skate 3 Maker Pen props v1 (SkatePark.cs, untested): one RuntimeSpawnableToolConfigAsset per prepared park piece (652), UniqueId = MD5("blueprint-skate3-park:"+id) GUID, Category 16, prefabName "BlueprintSkate3/<id>". Hooks: DHMKFOKBAMB.BOPDAAOFEBB postfix (GUID dict), KPHLDNAOBOP/JAPAMIKAAFO prefix (category 16 list), EEACNDKFDDJ postfix (CategoryConfig "Skate 3" into Furniture's group); DGPPJJOFMJJ FBJEGBDELKP/NMONBJKILOB/IGDAMJMMDKO(3) prefixes build the prefab lazily (clone of the first Maker Pen furniture prop under an inactive holder, its renderers/colliders off, the piece's meshes + MeshColliders added, kinematic) and register it via IGDAMJMMDKO(name, go). Decompiles: kb/decomp/spawnable-registry.c, spawnable-prefab.c. Risks: anything else indexing per-category arrays by 16; palette image (paletteImageReference null).
+- Props test 1: they show in search (registry/dictionary fine), but select-one-selects-all + no spawn + prefab never requested: every config read back an empty GUID (SerializedGuid re-reads its `bytes` when copied; only `_value` was set). Now bytes set too. No previews yet (needs per-prop pictures).
+- Avatar full size on foot: Skate.OnFoot (lifecycle phase 3/4) eases the avatar scale to 1 while walking with the board.

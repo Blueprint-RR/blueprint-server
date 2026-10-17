@@ -25,7 +25,7 @@ export const WATCH_PRESETS = {
 	blueprint: { label: 'Blueprint', ...preset('blueprint', ['#070b1a', '#101936', '#0a6cff', '#00c8ff', '#e9eeff', '#ffffff']) },
 	midnight: { label: 'Midnight', ...preset('midnight', ['#08080c', '#15151d', '#8b5cf6', '#22d3ee', '#ececf4', '#ffffff']) },
 	sunset: { label: 'Sunset', ...preset('sunset', ['#1b1016', '#2a1a22', '#ff6a3d', '#ffc857', '#ffeee6', '#ffffff']) },
-	mint: { label: 'Mint', ...preset('mint', ['#0c1614', '#152522', '#2fd38a', '#5aa9ff', '#e6fff6', '#06281c']) },
+	mint: { label: 'Mint', ...preset('mint', ['#0c1614', '#152522', '#2fd38a', '#0f9f7a', '#e6fff6', '#06281c']) },
 	paper: { label: 'Paper', ...preset('paper', ['#f3f5fb', '#ffffff', '#2f6bff', '#0aa975', '#1b2236', '#ffffff']) },
 	original: { label: 'Rec Room', ...preset('original', ['#f9f3ef', '#ffffff', '#f15a25', '#0aa975', '#393939', '#ffffff'], { original: true }) },
 }
