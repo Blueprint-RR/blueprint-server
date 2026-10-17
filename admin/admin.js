@@ -2686,8 +2686,11 @@ function launcherPage() {
       <div class="section-head"><div><h2>The build and the tools</h2><p>Where the launcher gets Rec Room and the mod loader. Leave these alone unless a link stops working.</p></div></div>
       <div class="field"><label for="l-manifest">Steam manifest of the build</label><input class="input" id="l-manifest" name="steamManifest" value="${esc(l.steam.manifest)}" autocomplete="off">
         <span class="hint">Rec Room is app ${l.steam.app}, depot ${l.steam.depot}. This number picks the June 2023 build.</span></div>
-      <div class="field"><label for="l-bepinex">BepInEx (.zip)</label><input class="input" id="l-bepinex" name="bepinexUrl" value="${esc(l.tools.bepinex)}" autocomplete="off"></div>
-      <div class="field"><label for="l-depot">DepotDownloader (.zip)</label><input class="input" id="l-depot" name="depotDownloaderUrl" value="${esc(l.tools.depotDownloader)}" autocomplete="off"></div>
+      <div class="field"><label for="l-bepinex">BepInEx (.zip)</label><input class="input" id="l-bepinex" name="bepinexUrl" value="${esc(l.tools.bepinex)}" autocomplete="off">
+        <input class="input" name="bepinexSha256" value="${esc(l.tools.bepinexSha256 ?? "")}" placeholder="its SHA-256" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="l-depot">DepotDownloader (.zip)</label><input class="input" id="l-depot" name="depotDownloaderUrl" value="${esc(l.tools.depotDownloader)}" autocomplete="off">
+        <input class="input" name="depotDownloaderSha256" value="${esc(l.tools.depotDownloaderSha256 ?? "")}" placeholder="its SHA-256" autocomplete="off" spellcheck="false">
+        <span class="hint">Launchers only unpack a zip whose SHA-256 matches. A new link needs its hash.</span></div>
       <button class="btn" type="submit">Save</button>
     </form>`;
 }
@@ -3990,7 +3993,12 @@ document.addEventListener("submit", async (event) => {
       .then((l) => { ui.launcher = l; render(); toast("Saved: launchers show version " + l.version); }).catch((err) => toast(err.message));
   }
   if (kind === "launcher-build") {
-    return call("PATCH", "/launcher", { steamManifest: form.steamManifest.value, bepinexUrl: form.bepinexUrl.value, depotDownloaderUrl: form.depotDownloaderUrl.value })
+    const change = { steamManifest: form.steamManifest.value };
+    const tools = ui.launcher?.tools ?? {};
+    // (a link is only sent when it or its hash changed: the server wants the hash with every new link)
+    if (form.bepinexUrl.value.trim() !== tools.bepinex || form.bepinexSha256.value.trim() !== (tools.bepinexSha256 ?? "")) { change.bepinexUrl = form.bepinexUrl.value; change.bepinexSha256 = form.bepinexSha256.value; }
+    if (form.depotDownloaderUrl.value.trim() !== tools.depotDownloader || form.depotDownloaderSha256.value.trim() !== (tools.depotDownloaderSha256 ?? "")) { change.depotDownloaderUrl = form.depotDownloaderUrl.value; change.depotDownloaderSha256 = form.depotDownloaderSha256.value; }
+    return call("PATCH", "/launcher", change)
       .then((l) => { ui.launcher = l; render(); toast("Saved"); }).catch((err) => toast(err.message));
   }
   if (kind === "launcher-upload") {

@@ -899,3 +899,19 @@ Open when he comes back to it (reported by him, not investigated):
   the highest depth (Camera.main isn't the one drawing the screen).
 - Mario hitting props no longer makes stars. Enemy hits play the enemy's own `EnemyParticles.OnTakeDamage` / `OnKill`
   (the owner's game in Apply; the hitter's at once when another game owns it).
+
+## 2026-10-16: launcher signing + motion
+- The feed is signed: GET /launcher/manifest.signed = { body (the manifest JSON as text), signature (ECDSA P-256,
+  SHA-256, r||s base64), key }. Private key: data/launcher/signing-key.pem (made on first use, gitignored).
+  **Back it up**: launchers have the public half built in (launcher Core.cs FeedKey); lose the key and every
+  launcher has to be handed out again by hand.
+- The launcher refuses an unsigned or wrongly signed feed, https-only downloads, a size cap per file (the feed's
+  size; 512 MB most), and only unpacks BepInEx / DepotDownloader zips whose SHA-256 the signed feed names
+  (tools.bepinexSha256 / depotDownloaderSha256; the panel wants the hash with any new link).
+- /launcher/manifest (unsigned) stays so old launchers can self-update to the signing one. Order: restart the
+  server first, then publish the new launcher; publishing before the restart leaves new launchers unable to update.
+- tools/launcher-check.mjs: 11 checks, all pass (copies the real key into a temp server, deleted after; a second
+  server with its own key is refused; a wrong tool hash is refused).
+- Launcher motion: window opens with a scale/fade, band marks drift, a light sweeps the band, logo floats + glow
+  breathes, title slides in, panels slide in/out, buttons grow and light up on hover, progress bar eases and glints,
+  Play/Update glows while waiting.

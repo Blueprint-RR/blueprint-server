@@ -64,3 +64,27 @@ test('files published in the panel are what launchers install', async () => {
 	// the panel's own routes need the panel
 	assert.equal((await fetch(game.replace('https', 'http') + '/admin/api/launcher', { headers: { 'x-blueprint-panel': '1' } })).status, 401)
 })
+
+test('the feed is signed, and tool links come with their hashes', async () => {
+	const { createPublicKey, verify } = await import('node:crypto')
+	const r = await (await get('/launcher/manifest.signed')).json()
+	assert.equal(typeof r.body, 'string')
+	const raw = Buffer.from(r.key, 'base64')
+	assert.equal(raw.length, 64)
+	const key = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: raw.subarray(0, 32).toString('base64url'), y: raw.subarray(32).toString('base64url') }, format: 'jwk' })
+	const sig = Buffer.from(r.signature, 'base64')
+	assert.ok(verify('sha256', Buffer.from(r.body, 'utf8'), { key, dsaEncoding: 'ieee-p1363' }, sig))
+	// one changed character and it no longer checks out
+	assert.ok(!verify('sha256', Buffer.from(r.body.replace('"version"', '"versioN"'), 'utf8'), { key, dsaEncoding: 'ieee-p1363' }, sig))
+	const m = JSON.parse(r.body)
+	assert.match(m.tools.bepinexSha256, /^[0-9a-f]{64}$/)
+	assert.match(m.tools.depotDownloaderSha256, /^[0-9a-f]{64}$/)
+	// the same key every time
+	assert.equal((await (await get('/launcher/manifest.signed')).json()).key, r.key)
+
+	const panel = await panelOwner()
+	assert.equal((await panel('PATCH', '/launcher', { bepinexUrl: 'https://example.com/other.zip' })).status, 400)
+	const ok = await panel('PATCH', '/launcher', { bepinexUrl: 'https://example.com/other.zip', bepinexSha256: 'a'.repeat(64) })
+	assert.equal(ok.status, 200)
+	assert.equal(ok.body.tools.bepinexSha256, 'a'.repeat(64))
+})

@@ -1527,7 +1527,10 @@ adminApi.patch('/launcher', need('launcher'), (req, res) => {
 		if (body[field] === undefined) continue
 		const url = String(body[field]).trim()
 		if (!/^https:\/\/\S+\.zip$/i.test(url)) return fail(res, 400, 'That has to be an https link to a .zip file.')
-		change.tools = { ...change.tools, [key]: url }
+		// a new link comes with the zip's SHA-256: launchers refuse to unpack anything that doesn't match
+		const sha256 = String(body[field.replace(/Url$/, 'Sha256')] ?? '').trim().toLowerCase()
+		if (!/^[0-9a-f]{64}$/.test(sha256)) return fail(res, 400, "A new link needs the zip's SHA-256 too (64 hex characters).")
+		change.tools = { ...change.tools, [key]: url, [key + 'Sha256']: sha256 }
 	}
 	const before = launcherManifest().version
 	setLauncherInfo(change)

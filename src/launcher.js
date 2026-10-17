@@ -9,7 +9,14 @@
 //
 //   data/launcher/manifest.json   { version, notes, updatedAt, steam, tools, files: { "<install path>": { size, sha256, at } } }
 //   data/launcher/blobs/<sha256>  the files, by content
-import { createHash } from 'node:crypto'
+//   data/launcher/signing-key.pem the key the feed is signed with (made on first use; never leaves this PC)
+//
+// Signed: /launcher/manifest.signed is the manifest as text plus an ECDSA P-256 signature over it. The launcher
+// has the public half built in and trusts nothing it can't check against it: every file it installs, the tools it
+// unpacks and the new launcher it swaps itself for are named by hash in that signed text. So the address in a
+// player's settings, the tunnel and the worker in front of this server can't hand them anything else.
+// /launcher/manifest (unsigned) stays for launchers from before; they update themselves to a signing one.
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Router } from 'express'
@@ -32,6 +39,9 @@ const DEFAULTS = {
 	tools: {
 		bepinex: 'https://github.com/BepInEx/BepInEx/releases/download/v6.0.0-pre.2/BepInEx-Unity.IL2CPP-win-x64-6.0.0-pre.2.zip',
 		depotDownloader: 'https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_2.7.3/DepotDownloader-windows-x64.zip',
+		// what those two downloads are (hashed 2026-10-16 from the release pages): the launcher unpacks nothing else
+		bepinexSha256: '616ec7eb06cf11b2a0000e8fcef04d1b12bb58e84a2e0bdac9523234fc193ceb',
+		depotDownloaderSha256: 'cb5be9e5a67067c499b26e6f80ad5934fb670ccf1191a10bfa5a8b66a71b2059',
 	},
 	files: {},
 }
@@ -104,22 +114,55 @@ export function setLauncherInfo({ version, notes, steam, tools }) {
 	return m
 }
 
+// ---- the signing key ----
+
+const keyPath = join(dir, 'signing-key.pem')
+let key = null
+function signingKey() {
+	if (key) return key
+	if (!existsSync(keyPath)) {
+		mkdirSync(dir, { recursive: true })
+		const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+		writeFileSync(keyPath, pair.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600, flag: 'wx' })
+	}
+	key = createPrivateKey(readFileSync(keyPath))
+	return key
+}
+
+/** The public half as the launcher builds it in: the curve point's x and y, base64 (64 bytes). */
+export function launcherPublicKey() {
+	const jwk = createPublicKey(signingKey()).export({ format: 'jwk' })
+	return Buffer.concat([Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64')
+}
+
 // ---- what the launcher reads: no sign-in, it runs before the game has one ----
 
 export const launcher = Router()
 
-launcher.get('/manifest', (req, res) => {
+function feed(req) {
 	const m = launcherManifest()
 	const files = Object.entries(m.files).filter(([path]) => path !== LAUNCHER_FILE).map(([path, f]) => ({ path, size: f.size, sha256: f.sha256 }))
 	const self = m.files[LAUNCHER_FILE]
-	res.setHeader('Cache-Control', 'no-store')
-	res.json({
+	return {
 		version: m.version, notes: m.notes, updatedAt: m.updatedAt,
 		// the address the game should use: wherever this launcher reached us
 		server: baseUrl(req),
 		steam: m.steam, tools: m.tools, files,
 		launcher: self ? { size: self.size, sha256: self.sha256 } : null,
-	})
+		signedAt: new Date().toISOString(),
+	}
+}
+
+launcher.get('/manifest', (req, res) => {
+	res.setHeader('Cache-Control', 'no-store')
+	res.json(feed(req))
+})
+
+launcher.get('/manifest.signed', (req, res) => {
+	const body = JSON.stringify(feed(req))
+	const signature = sign('sha256', Buffer.from(body, 'utf8'), { key: signingKey(), dsaEncoding: 'ieee-p1363' }).toString('base64')
+	res.setHeader('Cache-Control', 'no-store')
+	res.json({ body, signature, key: launcherPublicKey() })
 })
 
 function sendBlob(res, sha256, downloadName) {
