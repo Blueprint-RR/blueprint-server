@@ -828,3 +828,74 @@ Open when he comes back to it (reported by him, not investigated):
   first. Wings: no named cut-out shader exists in this build -> MarioAtlas.Cutout scans loaded shaders (AG/* cut-out
   first, logs the list), else Sprites/Default (mesh gets white vertex colours). Title: "MARIO 64" in ROM HUD lettering
   (Page.Dressed hook).
+
+## Backlog from lunar, 2026-10-16 (in this order)
+1. SERVER: friend in a private room shows "DormRoom" to friends (private instances are sent as null, the client keeps the
+   last room); party invites don't notify / don't work.
+2. Mario MP: players punch + damage each other; invisible RR body still interacts / high-fives; Mario audio is 2D for
+   others (should be 3D at that Mario); other Mario's voicelines stop when a player closes their game; quest respawn /
+   teleport doesn't move Mario; friendly fire in quests doesn't kill Mario.
+3. Fixes: login-music replacement hits EVERY song (quests too); F7 debug menu breaks Mario (watch reopen fixes); infinite
+   coins by spamming ground pound on enemies; remove picking up enemies; prop punching glitches into walls; Mario bugs
+   near the ground in Rec Royale / falling into the void; RR damage, lava, spikes, kill pits -> Mario takes it (lava =
+   his burn); Mario page buttons now too small.
+4. Redline -> "Dev Tools", looks good; player list with per-player dropdown: kick to dorm, freeze, teleport to, teleport
+   to me (teleport-to currently broken).
+5. Polish: impact VFX on enemy hits, particles when switching Mario <-> RR player; enemy hits less laggy/better timed;
+   Mario items spawnable as an RR player (billboard to the RR camera; only Marios collect them).
+6. Later: full SM64 decomp features, spawn Goombas / Bob-ombs etc., more characters (Yoshi, Toad, Peach, maybe Sonic:
+   need credited fan models/voices, no AI art), "play as your RR avatar mapped onto Mario's rig", then Skate 3 physics +
+   tricks for the RR player.
+- 2026-10-16 server: (1) a friend in a private room was sent as "in no room" (roomInstance null), so friends' games kept
+  the last room they knew ("DormRoom"). Now sent marked isPrivate with no Photon room / data blob (match.js seenInstance);
+  following into it is still refused. (2) Party invites are chat messages {Type: 1} (the game's message kinds: Text 0,
+  PartyInvite 1, Photo 2), taken up with POST matchmake/chatinvite/{threadId}/{messageId}, which we didn't have: added
+  (joins the inviter where they are, private too, and their party chat; 78 not found, 80 not an invite, 40 expired).
+  (3) ERROR.RoomIsPrivate was 22 (= RoomIsNotActive in the game's enum Matchmaking.PNJEDKFHBKE): now 25. BannedFromRoom 7
+  is really BlockedFromRoom in that enum (55 is BannedFromRoom); left as is (tested, refuses either way).
+  data/server.log didn't have lunar's session with his friend: the running server's traffic may not be reaching it.
+- 2026-10-16 patch (backlog 2 + one of 3): Mario hits other Marios (MarioFight.Marios: punch/kick 2 wedges, pound/dive/
+  slide kick 3, via the kind-4 hurt event); hidden body's PlayerHandGestures disabled while Mario (no high fives);
+  remote Mario sounds placed 7x farther (SM64 fades at 22000 units = 137 m at our scale; now ~20 m); weapon hits on a
+  Mario (RequestWeaponOnPlayerDamage prefix: friendly fire/PvP) -> that Mario; LocalRequestMiscPlayerDamage (lava,
+  spikes, hazards) -> Mario.Burn (3 wedges + ACT_LAVA_BOOST); the game moving the hidden body >3 m (quest respawn,
+  checkpoint, teleporter) -> Mario respawns there. Music: by-ear fallback only on the title scene (it took quest music).
+  Not seen in game. Open: "closing my game stopped my friend's Mario voicelines" (need detail).
+- 2026-10-16 patch (backlog 3): remote voices stuck after a player left (their lasting sound held SM64's voice slots;
+  her own Mario's voice went quiet, other sounds played) -> bp_stop_sounds_from(their ear) on Drop. F7 editor now puts
+  the cursor lock back on close (Mario read the free cursor as the watch). Enemy pick-up off (B only punches). Coins from
+  a felled enemy once (PaidOut, cleared when it has health again: pooled enemies). Small loose props (bounds < 1.2 m)
+  aren't collision (wall clipping). Recenter(): Sm64.Origin moves to Mario when he is 40 m from it (Rec Royale, low
+  ground). Cards 260 x 330. All built + deployed, not seen in game.
+- 2026-10-16 backlog 4: Redline shown as "Dev Tools" (code keeps the Redline name). Players tab: a chip per player that
+  opens like a dropdown: Teleport to (PlayerMovement.RequestMoveTo; the LaserTeleporter isn't there in screen mode, which
+  is why "go to" did nothing), Bring here, Freeze/Unfreeze, Send to dorm. Remote actions = Mario relay op 4
+  [4][target][kind][...] -> server checks sender isDeveloper + same room, forwards [4][sender][kind][...]; dorm (kind 4)
+  is the server's sendToDorm. Patch DevCommands.cs. Icon: the game's Illustration_Menu_Debug sprite (Bug Report's atlas)
+  unless the row already shows it. Server test mario.test.js covers it (harness now also returns dataDir).
+- 2026-10-16 backlog 5: MarioEffects.cs: Hit(at) = ring of ROM HUD stars (enemies, other Marios, props); Switch(at) =
+  star burst + generated white mist (local start/stop, and another player's Mario appearing / op 2 going). Mario items
+  droppable as yourself (in front of you; only Marios collect; they face the RR camera via Mario.View). Enemy hits: list
+  rescanned every 0.25 s (was 1 s); a hit lands 3 ticks into an attacking action (pound at once).
+- 2026-10-16 "Your avatar" character (index 5, Sm64.YourAvatar; moves as Mario's skeleton). Native: build.sh runs
+  parts.py, which adds bp_capture_part(gMatStack) to geo_process_animated_part; exports bp_part_count/bp_part_matrix
+  (reset by bp_mario_tick_as/pose_as). Parts in skeleton order, same on all characters: 0 root, 1 hips, 2 torso, 3 head
+  (at the neck; X axis up, Y ahead), 4-7 left arm (7 hand), 8-11 right arm (11 hand), 12-19 legs. Patch AvatarRig.cs:
+  copies PlayerAvatarDisplay.CurrentDefaultSkinnedMeshRenderers onto its own copy of their bones, drives headRootBone /
+  torsoRootBone / left/rightHandRoot from parts 3/2/7/11 (each bone keeps its turn against the player's facing at build),
+  scaled so the avatar's torso->head bone distance = 0.135 m. Mario body hidden (MarioBody.Visible). Others draw yours
+  from your Player in their scene (MarioNet Other.Rig). Card renders it too. Not seen in game.
+- 2026-10-16 "Your avatar" character REMOVED at lunar's ask (it worked up to hands; he changed his mind). AvatarRig.cs,
+  the 6th card, the RR face HUD icon embed are gone. Kept: the native part recording (bp_part_count/bp_part_matrix,
+  parts.py) and lunar's res/rr-head.png (not embedded). Characters are back to 5.
+- 2026-10-16 Toad added (C# character 5 = library 4). characters.py: FOLDER toad_player, ia16/rgba32 textures, bake_materials (N64 combiner evaluator for Fast64 materials; aliases skip slot numbers), Toad root: GEO_ZBUFFER added, GEO_SHADOW -> NODE_START (shadow node needs a camera: crash), top-level material_revert DL removed (no matrix: crash), cutout tiles exported (bp_tile_cutout; patch MarioAtlas.IsCutout, Cut=256), NaN UVs drawn plain. Voice by Ninten_King_64 (voices-toad.bin). build.sh BP_DEBUG=1 -> sm64-debug.dll for gdb (mingw64 gdb installed). Not seen in game.
+
+## 2026-10-16: Toad cap, cards, billboards, enemy hit effects
+- Toad's cap flickered red/black: Fast64 draws decals as the same triangle list twice with two materials, and the
+  patch drew both copies at one depth. `characters.py layer_materials` composites only materials that one display
+  list draws over each other on the same triangles (the cap); the eye pictures are alternatives, left alone.
+- Mario page cards: every character and every character-in-cap picture (30) is pre-taken, 2 a frame; switching is instant.
+- Billboards (effects, coins) face `Mario.Seeing()` when not Mario: the active screen camera that films layer 0 with
+  the highest depth (Camera.main isn't the one drawing the screen).
+- Mario hitting props no longer makes stars. Enemy hits play the enemy's own `EnemyParticles.OnTakeDamage` / `OnKill`
+  (the owner's game in Apply; the hitter's at once when another game owns it).

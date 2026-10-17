@@ -15,6 +15,7 @@ export const chat = Router()
 
 const RESULT = { Success: 0, InvalidArguments: 1, MembershipNotFound: 3, PlayerAlreadyOnThread: 4 }
 const TYPE = { Player: 0, Club: 1, Party: 2 }
+const MESSAGE_TYPE = { Text: 0, PartyInvite: 1, Photo: 2 }   // a message's {Type} (the game's chat message kinds)
 const SYSTEM_SENDER = -5
 const MAX_MEMBERS = 50
 const MAX_NAME = 128
@@ -129,6 +130,28 @@ function withMessages(threadId, playerId, limit) {
 	if (!thread) return null
 	const { latestMessage: _latest, ...rest } = thread
 	return { ...rest, messages: messagesOf(threadId, limit) }
+}
+
+/**
+ * A chat party invite, for matchmaking to take up (matchmake/chatinvite/{thread}/{message}): the message if it is one,
+ * in a thread the taker is on. { message, why }: why is 'missing', 'not-invite' or 'expired'.
+ */
+export function partyInviteFor(threadId, messageId, takerId) {
+	const row = db.prepare('SELECT * FROM chat_messages WHERE id = ? AND thread_id = ?').get(messageId, threadId)
+	if (!row || !isMember(threadId, takerId)) return { why: 'missing' }
+	let type = null
+	try { type = JSON.parse(row.contents)?.Type ?? null } catch { /* plain text */ }
+	if (type !== MESSAGE_TYPE.PartyInvite) return { why: 'not-invite' }
+	if (Date.now() - Date.parse(row.sent_at) > PARTY_INVITE_MINUTES * 60_000) return { why: 'expired' }
+	return { message: row }
+}
+
+/** Someone who took a party invite joins the inviter's party chat (the newest party thread the inviter is on). */
+export function joinPartyOf(hostId, guestId) {
+	const party = partyThreadFor(hostId)
+	if (!party || isMember(party.chatThreadId, guestId)) return
+	addMember(party.chatThreadId, guestId)
+	post(party.chatThreadId, SYSTEM_SENDER, notice(`Player <@U${guestId}> joined`))
 }
 
 /** A direct message from one player to another, in their shared chat (started if they have none): what the Messages app shows. */

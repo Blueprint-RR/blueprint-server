@@ -4,7 +4,9 @@ import { test } from 'node:test'
 import WebSocket from 'ws'
 import { useServer, wait } from './harness.js'
 
-const { game, player } = useServer('mario')
+import { readFileSync } from 'node:fs'
+const { game, player, dataDir, panelOwner } = useServer('mario')
+const serverLog = () => { try { return readFileSync(dataDir + '/server.log', 'utf8').split('\n').filter((l) => /devtools|mario/i.test(l)).join('\n') } catch { return '(no log)' } }
 
 const connect = async (p) => {
 	const ws = new WebSocket(game.replace('https', 'wss') + '/svc/mario/v1', { headers: { authorization: 'Bearer ' + p.token }, rejectUnauthorized: false })
@@ -63,4 +65,42 @@ test('a game the server does not know is turned away', async () => {
 	const ws = new WebSocket(game.replace('https', 'wss') + '/svc/mario/v1?hub=nobody', { rejectUnauthorized: false })
 	const outcome = await new Promise((resolve) => { ws.on('open', () => resolve('open')); ws.on('error', () => resolve('refused')); ws.on('unexpected-response', (_, res) => resolve(res.statusCode)) })
 	assert.equal(outcome, 401)
+})
+
+test('Dev Tools commands: a developer reaches one player in the room; nobody else can send them', async () => {
+	const dev = await player('76561190000000701'), b = await player('76561190000000702'), far = await player('76561190000000703')
+	const panel = await panelOwner()
+	assert.equal((await panel('PATCH', `/players/${dev.id}`, { role: 'Developer' })).status, 200)
+	const room = await goto(dev, 'RecCenter')
+	assert.equal((await goto(b, 'RecCenter')).roomInstanceId, room.roomInstanceId)
+	await goto(far, 'DormRoom')
+	const D = await connect(dev), B = await connect(b), F = await connect(far)
+	const command = (target, kind, rest = Buffer.alloc(0)) => {
+		const m = Buffer.alloc(6); m.writeUInt8(4, 0); m.writeInt32LE(target, 1); m.writeUInt8(kind, 5)
+		return Buffer.concat([m, rest])
+	}
+	const where = Buffer.alloc(12); where.writeFloatLE(1.5, 0); where.writeFloatLE(2, 4); where.writeFloatLE(-3, 8)
+	D.ws.send(command(b.id, 1, where))   // come to me
+	D.ws.send(command(b.id, 2))          // freeze
+	D.ws.send(command(far.id, 2))        // someone in another room: no
+	await wait(300)
+	assert.equal(B.got.length, 2, serverLog())
+	assert.equal(B.got[0].readUInt8(0), 4)
+	assert.equal(B.got[0].readInt32LE(1), dev.id)
+	assert.equal(B.got[0].readUInt8(5), 1)
+	assert.equal(B.got[0].readFloatLE(6), 1.5)
+	assert.equal(B.got[1].readUInt8(5), 2)
+	assert.equal(F.got.length, 0)
+
+	// not a developer: dropped
+	B.ws.send(command(dev.id, 2))
+	await wait(300)
+	assert.equal(D.got.filter((m) => m.readUInt8(0) === 4).length, 0)
+
+	// send to the dorm: done by the server
+	D.ws.send(command(b.id, 4))
+	await wait(300)
+	const there = (await (await dev.call('GET', '/svc/match/player?id=' + b.id)).json())[0].roomInstance
+	assert.notEqual(there?.roomInstanceId, room.roomInstanceId)
+	D.ws.close(); B.ws.close(); F.ws.close()
 })

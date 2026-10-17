@@ -110,5 +110,5 @@ export function useServer(name) {
 		return call
 	}
 
-	return { game, player, panelOwner }
+	return { game, player, panelOwner, dataDir }
 }

@@ -21,12 +21,14 @@ import { field, idList, optionalAccount, requireAccount } from './common.js'
 import { getClub, isClubMember, publicClubhouses } from './clubs.js'
 import { getEvent, responseOf } from './events.js'
 import { friendIds } from './social.js'
+import { joinPartyOf, partyInviteFor } from './chat.js'
 
 export const match = Router()
 
 const ERROR = {
 	Success: 0, PlayerNotOnline: 2, InsufficientSpace: 3, BannedFromRoom: 7, AlreadyInTargetInstance: 17, NoSuchRoom: 20,
-	RoomIsPrivate: 22, EventIsPrivate: 35, RoomInviteExpired: 40, InstanceJoinNotPermitted: 76,
+	RoomIsPrivate: 25, EventIsPrivate: 35, RoomInviteExpired: 40, InstanceJoinNotPermitted: 76,
+	// (RoomIsPrivate was 22, which the game's list has as RoomIsNotActive: it said "not active" for a private room)
 }
 const INSTANCE_TYPE = { Public: 0, Private: 1, Dormroom: 2 }
 const EMPTY_CORRELATION_ID = '00000000-0000-0000-0000-000000000000'
@@ -66,15 +68,14 @@ const tokenVersion = (req) => {
 }
 
 function playerPayload(playerId, presence, callerVersion, viewerId = playerId) {
-	// a private room (a dorm included) isn't shown to anyone else
-	const shownInstance = presence?.roomInstance && (viewerId === playerId || !hiddenInstance(presence.roomInstance)) ? presence.roomInstance : null
+	const instance = presence?.roomInstance ?? null
 	return {
 		appVersion: presence?.appVersion || callerVersion || GAME_VERSION,
 		deviceClass: presence?.deviceClass ?? 0,
 		errorCode: 0,
 		isOnline: presence != null,
 		playerId,
-		roomInstance: shownInstance ? publicInstance(shownInstance) : null,
+		roomInstance: instance ? (viewerId === playerId ? publicInstance(instance) : seenInstance(instance)) : null,
 		statusVisibility: presence?.statusVisibility ?? 0,
 		vrMovementMode: presence?.vrMovementMode ?? 1,
 		platform: presence?.platform ?? 0,
@@ -85,6 +86,16 @@ function playerPayload(playerId, presence, callerVersion, viewerId = playerId) {
 /** What the client is told about an instance. The Photon room id only goes to the player joining it. */
 /** A private instance, or one of a room set to Private (a dorm made private): not shown to anyone else. */
 const hiddenInstance = (instance) => (instance.isPrivate && instance.roomInstanceType !== INSTANCE_TYPE.Dormroom) || getRoomById(instance.roomId)?.Accessibility === ACCESSIBILITY.Private
+
+/**
+ * A room as another player sees it. A private one is still sent, marked private and without what joining it takes
+ * (the Photon room), and the game shows its own "Private Room" for it. Sending nothing instead (as this did) left
+ * friends' games showing the last room they knew of, the dorm, and broke invites from there.
+ */
+function seenInstance(instance) {
+	if (!hiddenInstance(instance)) return publicInstance(instance, false)
+	return { ...publicInstance(instance, false), isPrivate: true }
+}
 
 function publicInstance(instance, withPhotonRoom = true) {
 	return {
@@ -217,7 +228,7 @@ export function pushPresence(accountId) {
 		statusVisibility: presence?.statusVisibility ?? 0,
 		deviceClass: presence?.deviceClass ?? 0,
 		vrMovementMode: presence?.vrMovementMode ?? 0,
-		roomInstance: presence?.roomInstance && !hiddenInstance(presence.roomInstance) ? publicInstance(presence.roomInstance, false) : null,
+		roomInstance: presence?.roomInstance ? seenInstance(presence.roomInstance) : null,
 		isOnline: !!presence,
 		appVersion: presence?.appVersion || GAME_VERSION,
 	})
@@ -225,7 +236,7 @@ export function pushPresence(accountId) {
 
 function matchmakeResult(req, res, errorCode, instance) {
 	const correlationId = field(req, 'CorrelationId') || String(req.query.CorrelationId ?? req.query.correlationId ?? '') || EMPTY_CORRELATION_ID
-	if (/^\/matchmake\/(v2|invite)\//.test(req.path)) {
+	if (/^\/matchmake\/(v2|invite|chatinvite)\//.test(req.path)) {
 		return res.json({
 			ErrorCode: errorCode,
 			CorrelationId: correlationId,
@@ -419,6 +430,25 @@ match.post('/matchmake/invite/:inviteId', requireAccount, (req, res) => {
 	if (instance.maxCapacity && playersIn(instance.roomInstanceId).length >= instance.maxCapacity) {
 		return matchmakeResult(req, res, ERROR.InsufficientSpace, null)
 	}
+	enter(req, req.accountId, instance)
+	matchmakeResult(req, res, ERROR.Success, instance)
+})
+
+// Taking up a party invite from chat (the invite is a chat message: {Type: 1}): join the inviter where they are,
+// a private room too (being invited is what lets you in), and join their party chat.
+const CHAT_INVITE = { NotFound: 78, NotAnInvite: 80 }
+match.post('/matchmake/chatinvite/:threadId/:messageId', requireAccount, (req, res) => {
+	const { message, why } = partyInviteFor(Number(req.params.threadId), Number(req.params.messageId), req.accountId)
+	if (why === 'missing') return matchmakeResult(req, res, CHAT_INVITE.NotFound, null)
+	if (why === 'not-invite') return matchmakeResult(req, res, CHAT_INVITE.NotAnInvite, null)
+	if (why === 'expired') return matchmakeResult(req, res, ERROR.RoomInviteExpired, null)
+	const hostId = message.sender_id
+	const instance = presenceOf(hostId)?.roomInstance
+	if (!instance) return matchmakeResult(req, res, ERROR.PlayerNotOnline, null)
+	joinPartyOf(hostId, req.accountId)
+	if (presenceOf(req.accountId)?.roomInstance?.roomInstanceId === instance.roomInstanceId) return matchmakeResult(req, res, ERROR.AlreadyInTargetInstance, null)
+	if (isBannedFromRoom(instance.roomId, req.accountId)) return matchmakeResult(req, res, ERROR.BannedFromRoom, null)
+	if (instance.maxCapacity && playersIn(instance.roomInstanceId).length >= instance.maxCapacity) return matchmakeResult(req, res, ERROR.InsufficientSpace, null)
 	enter(req, req.accountId, instance)
 	matchmakeResult(req, res, ERROR.Success, instance)
 })

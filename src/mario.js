@@ -11,14 +11,25 @@
 //   server -> games     [op][account id, 4 bytes little-endian][...]      the same, with whose it is
 //
 // The server only reads the op. What a look or an event holds is between the games (patch: MarioNet.cs).
+//
+// Op 4 is a Dev Tools command from a developer to one other player (patch: Redline.cs), read here because who may send
+// it, and to whom, is the server's to say:
+//   game -> server      [4][target account i32 LE][kind][...]
+//   server -> target    [4][sender account i32 LE][kind][...]
+// kinds: 1 come to me (x, y, z f32 LE: where), 2 freeze, 3 unfreeze, 4 send to their dorm (done here, never sent on).
+// Only a Developer may send one, only to someone in the same room (a dorm send-off: anyone online), never to themselves.
 import { WebSocketServer } from 'ws'
 import { getAccount } from './accounts.js'
 import { accountIdFromRequest } from './jwt.js'
 import { presenceOf } from './presence.js'
 import { hubAccount } from './recnet/notify.js'
+import { sendToDorm } from './recnet/match.js'
+import { isDeveloper } from './redline.js'
+import { say } from './log.js'
 
 export const MARIO_PATH = '/svc/mario/v1'
-const OP = { LOOK: 1, GONE: 2, EVENT: 3 }
+const OP = { LOOK: 1, GONE: 2, EVENT: 3, COMMAND: 4 }
+export const COMMAND = { BRING: 1, FREEZE: 2, UNFREEZE: 3, DORM: 4 }
 const MAX_BYTES = 512        // a look is 67
 const MAX_A_SECOND = 90      // thirty looks, and room for events
 
@@ -51,10 +62,31 @@ function fromGame(game, data) {
 	}
 	if (room === null) return
 	const op = data.readUInt8(0)
+	if (op === OP.COMMAND) return command(game, data)
 	if (op === OP.LOOK) game.isMario = true
 	else if (op === OP.GONE) game.isMario = false
 	else if (op !== OP.EVENT) return
 	toRoom(game, op, data.subarray(1))
+}
+
+function command(game, data) {
+	if (data.length < 6) return
+	const sender = getAccount(game.accountId)
+	if (!isDeveloper(sender)) return say('devtools', `${sender?.username ?? game.accountId} isn't a developer: command dropped`)
+	const targetId = data.readInt32LE(1), kind = data.readUInt8(5)
+	if (targetId === game.accountId || !getAccount(targetId)) return
+	if (kind === COMMAND.DORM) {
+		say('devtools', `${sender.username} sent ${getAccount(targetId).username} to their dorm`)
+		return void sendToDorm(targetId)
+	}
+	if (![COMMAND.BRING, COMMAND.FREEZE, COMMAND.UNFREEZE].includes(kind)) return
+	const target = games.get(targetId)
+	if (!target || target.room === null || roomOf(targetId) !== game.room) return // only someone in the same room
+	const head = Buffer.alloc(5)
+	head.writeUInt8(OP.COMMAND, 0)
+	head.writeInt32LE(game.accountId, 1)
+	if (target.ws.readyState === 1) target.ws.send(Buffer.concat([head, data.subarray(5)]))
+	say('devtools', `${sender.username}: ${Object.keys(COMMAND).find((k) => COMMAND[k] === kind).toLowerCase()} -> ${getAccount(targetId).username}`)
 }
 
 function drop(game) {
