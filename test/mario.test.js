@@ -104,3 +104,17 @@ test('Dev Tools commands: a developer reaches one player in the room; nobody els
 	assert.notEqual(there?.roomInstanceId, room.roomInstanceId)
 	D.ws.close(); B.ws.close(); F.ws.close()
 })
+
+test('a game that never sends (not a Mario) still sees a Mario in the room it moved to', async () => {
+	const a = await player('76561190000000704'), b = await player('76561190000000705')
+	await goto(b, 'DormRoom')
+	const B = await connect(b)            // connected in the dorm, then walks into the Rec Center: says nothing
+	const room = await goto(a, 'RecCenter')
+	assert.equal((await goto(b, 'RecCenter')).roomInstanceId, room.roomInstanceId)
+	const A = await connect(a)
+	A.ws.send(Buffer.concat([Buffer.from([1]), Buffer.alloc(66, 7)]))
+	await wait(300)
+	assert.equal(B.got.length, 1, serverLog())
+	assert.equal(B.got[0].readInt32LE(1), a.id)
+	A.ws.close(); B.ws.close()
+})

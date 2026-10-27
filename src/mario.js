@@ -44,7 +44,11 @@ function toRoom(from, op, rest) {
 	head.writeInt32LE(from.accountId, 1)
 	const message = Buffer.concat([head, rest])
 	for (const game of games.values()) {
-		if (game === from || game.room === null || game.room !== from.room) continue
+		if (game === from) continue
+		// where each listener is now, asked fresh: a game that isn't a Mario sends nothing, so its room was only ever the
+		// one it connected in, and it saw no other Mario until it became one itself
+		game.room = roomOf(game.accountId)
+		if (game.room === null || game.room !== from.room) continue
 		if (game.ws.readyState === 1) game.ws.send(message)
 	}
 }

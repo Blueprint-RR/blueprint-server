@@ -1487,6 +1487,8 @@ const MAX_LAUNCHER_FILE = 200 * 1024 * 1024
 // Built on this PC, next to the server (lunar's Blueprint folder): [install path, where the build leaves it]
 const LOCAL_BUILD = [
 	['BepInEx/plugins/BlueprintPatch.dll', join(ROOT, '..', 'patch', 'bin', 'Release', 'BlueprintPatch.dll')],
+	// Skate 3's simulation (chasm's engine, used with permission; never in a repo): every player gets it, each brings their own Skate 3 data
+	['BepInEx/Blueprint/skate/SkateVRuntime.dll', join(ROOT, '..', 'game', 'BepInEx', 'Blueprint', 'skate', 'SkateVRuntime.dll')],
 	[LAUNCHER_FILE, join(ROOT, '..', 'launcher', 'blueprint-launcher', 'dist', 'BlueprintLauncher.exe')],
 ]
 

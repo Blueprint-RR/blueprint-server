@@ -1082,3 +1082,38 @@ Open when he comes back to it (reported by him, not investigated):
 - Hands: the local hand SMRs have no mesh, because first person draws them in `LocalMeshes_LOD_0`. `SkatePuppet.FirstPersonHands` copies that SMR onto the puppet hand copies; any bones outside the copies go to a zero-scale bone, so the forearm collapses away.
 - Previews: the requests for our props have a null key. They're now matched by the card's title (`SkatePreviews.Title`). Still unconfirmed.
 - Queued (lunar, after their usage resets): rework the Skate 3 watch page, with deck, truck and wheel search plus previews. The watch font is still slow to load.
+
+## Portal gun v1 (2026-10-18)
+- Assets: `tools/portal/vpk.py` extracts from Portal's VPK, `mdl2bp.py` converts MDL v44-48 to JSON (bones, skinned mesh, animations), and `pack.py` packs everything into `patch/native/portal/portal.zip`. That zip is gitignored, embedded in the DLL, and credited to Valve.
+- Shaders: `unity/portal` (Unity 2020.3.33). The batch build `BlueprintPortalBuild.Bundles` produces the `blueprint-portal` bundle.
+- Patch (`src/portal`):
+  - `PortalGun` adds backpack tool type 4, made from the Feedback Tool prefab, and answers the prefab cache for `BlueprintPortalGun`.
+  - Input: click/trigger fires blue, right-click or A/X fires orange, R fizzles both.
+  - Network: MarioNet events 12 (place), 13 (reset), 14 (shot).
+  - `Portals`: one oblique-clipped camera per portal (per eye in VR), and a frame of boxes around the hole when the wall is off.
+  - `Through`: the player teleports via `RequestMoveTo` and gets the rotated velocity back via `RequestAdditionalArbitraryVelocity`; rigidbodies teleport (owner only) with a visual copy while half through.
+- Not done yet: the VR hand coming out of the other portal on its own (avatar clipping).
+- Not shipped yet: the patch has to be published from the launcher page.
+
+## Rainbow hair dye (2026-10-18)
+- `patch/src/HairRainbow.cs` adds a "Rainbow" dye (GUID 6c0f5a1e-0b1d-4e2a-9a7c-7a1b0e5ed0a1) to `HairColorVault` in an Awake postfix: added to the DyeColors list, the all-colours list and the by-id dictionary.
+- The server stores HairColor as-is, so other players with the patch resolve the same GUID and see it too.
+- The dye's colour is a marker, (0.996, 0.004, 0.502). Each frame, every player material colour property that equals the marker, plus the swatch Graphics, gets an animated HSV rainbow with breathing brightness, plus emission where the shader has it.
+
+## Where things stand (2026-10-18, lunar on a break)
+- **Portal gun:** works.
+  - The backpack entry (type 4) is behind config `Portal.InBackpack`. It spawns separately from the game's tool loop, using the backpack's spawn data (Owner actor, Purpose 1, SuppressAnimInOut). Without that data no spawned tool can be picked up, the real Feedback Tool included.
+  - Its own prefab (cloned from the Feedback Tool) keeps the clipboard renderers, giving them gun-sized ghost meshes for the "is it on screen" checks. The FeedbackTool script is destroyed.
+- **Untested since the last build:**
+  - Desktop clicks: the holding hand's mouse button fires blue, the other fires orange.
+  - Whether the gun's sounds and animation play. Use the Probe report `sound`.
+  - Bucket travel. Use the Probe report `through`; last time nothing was detected, but that session only had an orange portal.
+- **Portal view:** the clip mode switch is in Dev Tools > Portals (this side / other side / off). Find which mode shows the room right; walls showed as sky. The `hidden` report lists renderers the game's culling switched off.
+- **Not done:** the VR hand appearing through the portal is drawn (YouOut). Also not done: the gun's glass core material, prompt labels ("Comment" text), the backpack card picture, and the grip angle check.
+- **Rainbow hair:** done and optimized (`HairRainbow.cs`).
+- **Ideas lunar raised:**
+  - Frutiger Aero theme for the game.
+  - A spatial rainbow gradient hair shader (only if wanted).
+- **Probe:** 127.0.0.1:7341, config `Debug.Probe`.
+  - Reports: backpack, grab, portals, through, hidden, sound, test-real, test-clone, portal-on, portal-spawn.
+  - Deploying only works while the game is closed.
