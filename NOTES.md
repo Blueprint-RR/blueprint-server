@@ -1117,3 +1117,312 @@ Open when he comes back to it (reported by him, not investigated):
 - **Probe:** 127.0.0.1:7341, config `Debug.Probe`.
   - Reports: backpack, grab, portals, through, hidden, sound, test-real, test-clone, portal-on, portal-spawn.
   - Deploying only works while the game is closed.
+
+## Holotar overhaul (started 2026-11-11; builds, NOT seen in game)
+- patch/src/holotar/HolotarLength.cs: Slider3D row (copied from [spectatorstreamerscreen] FieldofView) on
+  [HolotarStartRecordingScreen], 5-120 s, config Holotar.RecordSeconds; sets RecordableObject.maxRecordingDuration
+  (offset 0x50; CV2 ships 300) and calls TryFinishRecording when progress hits 1. Layout: DetailPanel moved to -35/100 high,
+  row at y 240 on the 800x450 screen (guessed from data, check in game).
+- patch/src/holotar/HolotarSkate.cs: postfix HolotarPreviewPuppet.EEMNNAEEJNO(pose, part) puts the preview puppet's
+  head/torso/hands on SkatePuppet's while skating, so recordings carry skate poses. Mirrored: x reflected, hands swapped (assumed).
+- Still to do: board + Mario + grabbed objects need a Blueprint side track saved with the holotar (server-side, keyed by blob
+  name from HolotarBase.MasterSetResourceBlobName) and drawn on HolotarPlaybackPuppet.
+- Skate hand: lunar rejected mirroring the copy (mismatched gloves). Unmirror call removed; real cause still open.
+- 2026-11-11 later: slider rebuilt from the holotar's own DetailPanel + the Slider3D alone (events emptied: the first copy
+  fired SpectatorWatchUIFlow FOV/360 code), handle paletteClass = RecordButton's. Holotar skate pose now an offset from
+  your own part (world placement put the head far up). Skate hand: copy's x flipped when its handedness (matrix det)
+  differs from the game's part. Built, waiting on deploy (game was open).
+- Maker Pen softlock: Advanced Creation Mode = player setting MakerPen_UseProUX; set False for account 2 in the DB.
+  Pro UX UI logs "missing PaletteTheme reference" on [ToggleChip] tabs - the real fix is still to do.
+- 2026-11-11: Del = gibs (patch/src/gibs/Gibs.cs): avatar baked + cut on a 12 cm grid into physics chunks, synced as
+  MarioNet event 20 [seed]. Blood (Blood.cs) uses our own shaders, unity/blood -> bundle blueprint-blood (embedded from
+  patch/native/blood): BloodDecal (procedural pool/splat/run, spread, wet relief, drying) + BloodLiquid (stretched
+  particle streaks). Sim: gravity + raycast per step; splash crowns on hard hits; landings merge into nearby marks.
+  Built, NOT seen in game. Keys: F6 Mario, F8 Mario, F9 Skate, F3 taken; full-body test is a Redline button (Players tab).
+- Full body v1: (playervalidationfullbodydummy) + its PlayerAvatarDisplay dressing (SetCustomizationSettings +
+  FNBOEDMCAJB(items,false,NCNAEMDIGDO,true)), VRIK effectors HeadEffector/LeftHandEffector/RightHandEffector on the
+  player's PlayerHead/PlayerHand. Not seen dressed yet.
+- 2026-11-11 portal pass (built, not seen): oblique clip skipped within 0.25 m (view clipped when walking up); rim
+  inner band thinned (hazed the view); eye crossing = segment last frame -> this frame vs the plane (fast loops missed
+  the crossing, fell through the floor), mouth reach 2 + 0.12*speed, exit speed capped 32 m/s, speed re-applied after one
+  fixed step (was 50 ms); held (kinematic) things get a ghost through the portal; own renderers refreshed 4x/s.
+  Gun: model axes measured from bones (barrel +x, up +y, hand on Base), holder takes RightHandPickupTransform's
+  rotation, spring recoil on every shot, glass core Sprites/Default tinted by shot colour, normal map, no alpha clip.
+- Blood bundle: built in unity/blood it was rejected ("not compatible with this newer version"); built in unity/portal
+  (Assets/Blood + BloodBuild.cs) instead. Gibs: clothing off whole (submesh islands), skin chopped + flesh lining, hair
+  vanishes, pieces on a layer the floor collides with, Del again = back together (event 21).
+- Full body: dummy body + skin from whole avatar, bean torso bone folded (PlayerAvatarDisplay.torsoRootBone), hand/head
+  rotations calibrated from finger/thumb bones, root placed before effectors. Not seen yet.
+- 2026-11-11 custom cheer badges (server needs a restart): src/badges.js (custom_badges + badge_grants tables, numbers
+  from 9100, everyone or granted), feed /blueprint/badges/v1 (+ /:n/image, "wearing" map), panel Badges tab (admin.js
+  badgesPage), routes /admin/api/badges*, progression badgeRefusal -> mayWear. Patch Badges.cs: sprites into
+  CheersBadgeConfig, HasEarnedCheer postfix, picker options cloned from Developer, name tag icon cloned from Creative
+  shown from the feed. test/badges.test.js. Not seen in game.
+- Skin builder name bug: the builder redraws after each action and refilled the name box from the saved name; typed
+  names are now drafts (skinNameDrafts) until Save.
+- Holotar extra track: patch holotar/HolotarTrack.cs records Mario pose (MarioNet.LastPose), board joints, held tools
+  (mesh/material names) at 20 Hz in the recorder's coordinateRootTransform space; uploaded on
+  HolotarBase.MasterSetResourceBlobName to PUT /blueprint/holotars/v1/<name> (server src/holotars.js); played on
+  HolotarPlaybackPuppet.LateUpdate keyed by holotar.MKNFEAGIEOG (assumed = blob name: check the log line
+  "extra track for the recording X"). Outfit changes mid-recording: NOT done.
+- Badges, later the same day: roles per badge (custom_badges.roles JSON; feed "allowed" includes role holders),
+  colored toggle (custom_badges.colored; off = copy the name tag's Creative icon tint), the game's own six exported to
+  data/badges/base/*.png (downloadable in the panel; per-badge "keep its own colours" in builtin_badge_colors, patch
+  keeps those icons white every frame), instant sync (UpdateSelectedCheer postfix -> re-read + MarioNet event 22),
+  picker row moved into a ScrollRect + Scrollbar (Badges.Scroll) instead of widening the dialog. Panel tabs renamed
+  Custom Skins / Custom Clothing / Custom Badges. All built, server needs a restart, nothing seen in game.
+- IDEA QUEUED (lunar, 2026-11-11): new clothing type "Costumes": full player models ported from other games (first:
+  TF2 Soldier) worn in Rec Room with their own animations driven by everything you do (walk, jump, grab, emotes),
+  plus optional game mechanics (rocket jumping, rocket launcher/shovel working with paintball/quests, balanced).
+  Not the same as src/tf2 (that runs real TF2 hidden beside RR). Builds on: VRIK driver from full body, Source model
+  pipeline from portal (mdl2bp.py + GunRig), Skate puppet's "hide avatar, draw replacement" approach.
+  lunar's clarification: a costume fully replaces your player AND its mechanics (movement, abilities, weapons), works
+  like the game-mixing modes (Mario/Skate: in and out from the watch UI), and can be anything: TF2 classes, HL2
+  characters, VRChat avatars, etc.
+- Portal "only sky" view: Portals.Eye picked the highest-depth screen camera, which can be a UI-only camera; now only
+  cameras drawing the Default layer qualify (logs "[Portal] seeing through camera X").
+- 2026-11-11 (late): portal view camera = enabled camera nearest your PlayerHead (re-checked each second; the plain
+  "Camera" picked before rendered from elsewhere: sky + ground). Travel push waits for the move to land (jolt).
+  Off hand restricted while holding the portal gun (no point gesture on right click). Blood: wall hits splat then
+  leak (Leaks), marks 400 / 180 s. Portal gun = [paintballgun] + model on its Gun bone (world scale 0.9, forward =
+  handle->barrel). Through.Note also logs (why throws fail). Queued from lunar: M radial menu (explode, skate, mario,
+  portal gun, FBA debug, own icons), portal gun dynamic core material + particles, world model at range/third person/
+  dropped (later), two-handed hold pose, real portal-style walking through.
+
+## M / N radial wheel (2026-11-11; builds, NOT seen in game)
+- patch/src/RadialMenu.cs: clones the game's RadialShortcutMenuView, feeds it our page via DisplayPageConfig and
+  aims with UpdateHighlightedEntry(mouse delta); release M/N or click picks, Esc closes. Off in VR, TF2, with a menu open.
+- M: Explode/Pull Together, Clean Up, Skate 3, Mario 64, Portal Gun (backpack UseTool, like Maker Pen), Body Debug -> N page.
+- N: Swap Body, Rescan, Body Report, Back. Icons: patch/tools/radial_icons/icons.py -> patch/res/radial (game-icons.net
+  CC BY 3.0 + our own star and portal gun; credits in CREDITS.txt). Unknowns: whether the camera still turns while aiming.
+
+## Ideas queue
+- Vehicle overhaul (lunar, 2026-11-11): third-person driving like BeamNG/GTA, switchable views, speedometer, boost on the
+  rally buggies, realistic engine/drivetrain/suspension simulation.
+
+## 2026-11-11 later: fixes built, NOT deployed (game was open: MSB3021)
+- Radial: game cursor via CursorSystem.ILDMJJJBNLN(RadialMenu config CursorSettings, owner, 11) + DMHGLHCFGBG each frame,
+  direction via RadialShortcutMenu.GGEJKOHCKHG, Open() + scale ease-in; page turns no longer lock the wheel.
+- Portal Gun entry: UseTool(type, true) (the bool is "into the hand"; false only spawned it).
+- Gibs: skin chunks closed with flesh fans to a core point (were open sheets). Blood: cap 1200, specks dropped when full
+  instead of evicting old marks.
+- Skate hands: skater hand animators fed every parameter/layer weight of the real hands; OpenClosed eased to a grip on deck.
+- Portal gun model: ModelInHand identity (x->z turn pointed the barrel left in game). Unverified.
+- STILL OPEN: right-click off-hand still points; two-handed hold; gun materials; portal view black blobs (screenshot 494);
+  FBA swap body (bean stays, only arms map, visible in Mario/Skate) - parked; Advanced Creation Mode; Skate camera
+  transition (faster, smoother, view distortion); holotar sync checks; badges check.
+
+## 2026-11-11 evening batch (deployed, NOT seen in game)
+- Holotar: track now finishes when HolotarBase.MKNFEAGIEOG (recording name) changes after the start (flow/recorder never
+  signalled the end; the destroyed-recorder path also kept). Sampling capped at RecordSeconds+15.
+- Hair physics (src/HairPhysics.cs): Hair submesh of each avatar SMR re-skinned below a scalp line onto 10x4 spring
+  strands under the head bone; verlet sim, head sphere + spine capsule collisions. Config [Hair] Physics, Bounce.
+- Radial: cursor via il2cpp read of LocalPlayerController.screenController (interop type fails to load).
+- Badges: name tags matched by their BaseAccountModel (tags live under PlayerIdentity_VisualRoot, not [Player]);
+  worn badge from model.IsSelectedCheer; tags refreshed every 2 s / at once on change.
+- Portal gun: own shader Blueprint/PortalGunLit (unity/portal, packed), shot glow on body + glass, ShotFx bolts/sparks,
+  off hand pinned onto the gun for every holder (TwoHands), model pulled back 14 cm. Claws: data checked fine
+  (posecheck/model space: barrel +x, claws top + two lower) - in-game claw angle still unexplained.
+- Portals: faces on a free layer the view cams skip (black blobs); held tools drawn through; kinematic thrown props carried
+  through (Flying); walking through carries only physics velocity (steering was double-added: the lurch).
+- Holotar slider labels on even notches. Skate camera switch 0.45 s smootherstep + FOV punch/roll/arc.
+- Skate watch theme (SkateWatchTheme.cs): Skate 3 page on screen -> whole watch in Skate 3 colours, Futura, concrete grain
+  from BepInEx/Blueprint/skate3/concrete.png (exported via E:\Skate 3\skate 3 rust engine\src\tools\prepare_menu_movies.py
+  into Blueprint/private/skate3-menus, private, never shipped).
+- Perf.cs: per-system timings, log line [Perf] every 30 s, probe /patch?name=perf.
+- Advanced Creation Mode research: kb/systems/proux-advanced-creation.md (agent).
+
+## Costumes (started 2026-11-11; phase 1 built + deployed, NOT seen in game)
+- lunar's spec: TF2 Soldier/Scout/Heavy/Spy as costumes (Customize > Costumes page, tab "Team Fortress 2", later other
+  games); real models, viewmodels, mechanics + collision, stock weapons only, particles PORTED (not recreated) incl. blood,
+  sounds, lip sync, voice commands -> RR chat, TF2 gibs + ragdolls, HUD, team colour + uber options per class, loading
+  screen + customize preview show the costume, damage via RR combat (paintball/quests), saved on the server, others see
+  the costume with the normal RR name tag. Unequip = your RR player back.
+- Data: private/costumes (converted by tools/costumes/mdl2bp_tf2.py from the user's TF2: 4 classes + c_*_arms
+  viewmodels + 11 stock c_ weapons, textures, icons/). Not shipped.
+- Phase 1 (src/costumes/CostumeModel.cs + Costumes.cs): ModelRig plays Source sequences (blend grids, delta layers,
+  autolayers), wearer hidden, model scaled eyes-to-head, TF2 body yaw, run/crouch/jump/land, primary bonemerged,
+  RED/BLU/invun skins, MarioNet kind 30 [class, team, uber] every 4 s. Pick from the M wheel > Costumes (for now).
+- Next: Customize tab (kb/systems/customize-costumes-tab.md), first person viewmodels, TF2 movement + hull, weapons,
+  particles (PCF port), sounds (game_sounds scripts), HUD, damage/combat, gibs/ragdolls, lip sync (phonemes in WAVs),
+  voice commands, server persistence (player setting), loading-screen/customize preview.
+- Costumes, later: winding flip removed (TF2 converter winding is right: faces were inside out). Server: costumes table
+  + /blueprint/costumes/v1 (hub-authenticated, test/costumes.test.js passes; live server NOT restarted, lunar to restart).
+  Patch saves/loads via that route, asks for everyone in the room every 5 s. Customize > Costumes page
+  (CostumesPage.cs: Torso page shell via WatchPages.ShellName/Native, chip on every category page via WatchPages.Made,
+  tab "Team Fortress 2", option chips RED/BLU/Ubercharge, cards = [AvatarCustomizationItemCard] with TF2 class_sel art).
+  Avatar previews (AnimatedPlayerPuppet: Customize, loading screen) show the costume.
+- 2026-11-11 night, from lunar's test: PERF patch was 21 ms/frame (Perf.cs): scene-wide FindObjectsOfType in
+  Owner (4/s), Badges, PortalGun, FullBody, Holotar, Costumes (every frame), Hair (all SMRs). Fixed: SceneCache.Players
+  (1/s shared), intervals 2.5-3 s, SkateWatchTheme cached root, hair scans players' meshes every 3 s (LOD_0 only).
+- ProUX: its world-space canvases have worldCamera null ("camera none") -> nothing hit; patch now assigns
+  "Controller UI Camera" while active. Off-switch hook fixed (getter found via AccessTools.Property "IJJMPLLEDHF").
+- Hair: long = hangs below the chin (lowest head-skinned non-hair vertex), swing starts chin-0.06; damping .26-.42,
+  root-firm, 55 deg bend limit, per-step speed cap (jump bug).
+- Costumes: winding flip restored (converter winding opposite to Unity's: 0.4% agree with normals). Flat red/blue =
+  TF2 diffuse textures are flat; TF2's look needs its shading (VertexLitGeneric: normal map, half-lambert + lightwarp,
+  phong, rim) -> TODO TF2 shader. Crouch no longer rescales. Page: localisation parts removed (chips said "Custom"),
+  class art in [RecNetIcon]/Mask/Image, price/ink hidden.
+- TODO (lunar): costume must REPLACE the player (TF2 movement/controller, not overlay on RR's animated avatar); uber =
+  TF2 invun look (not flat blue); radial menus must be the game's own (DLCKEPLCPJM session: AddPage + OpenRadial +
+  ScreenPlayerController.KKHHIEPEIBM registration: blocks camera, cursor) - current one has own mouse maths and the
+  camera still turns.
+- 2026-11-11: TF2 passthrough mode REMOVED at lunar's ask ("tf2 mode is passthrough and it doesnt even work"):
+  patch/src/tf2, the two "Blueprint + TF2" .bat launchers and Blueprint/tf2 moved to _removed/tf2-passthrough (not
+  deleted). F3 is free. Documents/source-sdk-2013 kept (TF2 game code reference for the costume port).
+- Costume weapons + quests (lunar): "quests supporting costumes" = quest ENEMIES take damage from your TF2 weapons
+  (GameCombatManager / Enemy damage path), plus paintball players.
+- 2026-11-12 hard-implementation pass (lunar: hook the game's own events, no polling/toggling loose checks):
+  ToolRegistry (Tool.Start/OnDestroy hooks) replaces FindObjectsOfType<Tool> (portal gun, holotar sampling, portal
+  hand-through); HairPhysics rigs on PlayerAvatarDisplay.FNBOEDMCAJB postfix (+ once per room), Skate Begin/End call
+  HairPhysics.Skating; Settings > Misc "Hair Physics" switch added on PageWrapper.Initialize (HairSetting.cs);
+  SkateRow searches only the open Maker Pen menu; rainbow hair via players + watch only; holotar live preview draws the
+  extra track on the preview puppet (Draw takes PlayerPuppet); portal gun two-hand moves only the off hand's "Mesh".
+- 2026-11-12 fixes: Settings hair row = compact switch (Moderator Display copy) added in StaggeredPrefabSpawner.HPDMAFOFNIN
+  postfix (the Misc ExtraToggles spawn); hair rigs 0.75 s after a dress (rigging mid-rebuild suspected of the room-change
+  crash), validated each step, re-enable reseeds, head clearance +3 cm, dress window not cut short; portal overlap buffer
+  64 -> 512 (walls/furniture filled it: thrown things never seen); holotar extra track mirrored on mirrored previews
+  (IHOODCPOCNO); Costumes page: chip labels are plain TextMeshProUGUI (the game's text re-applies its word), cards 260x340
+  in a grid + an Adjust row (RED/BLU/Ubercharge) under it while a costume is worn.
+- 2026-11-12: holotar extra track REMOVED (lunar: "remove it all") -> _removed/holotar-extra-track/HolotarTrack.cs;
+  server /blueprint/holotars route left (unused). Hair per-style fixes deferred (bob w/ bangs sticks out, feathered =
+  back only, pigtails should swing). Gore sounds: asked lunar to approve OpenGameArt CC0 "Squish Sounds Effects"
+  (EZduzziteh); opengameart.org DNS failed from here.
+- COSTUME PORT started: src/costumes/Tf2Movement.cs = CGameMovement/CTFGameMovement port (HU units, 1 HU = 1.905 cm,
+  66 tick, friction/accel/airaccel 10, air cap 30, jump 289, Scout air dash 268.3, step 18, hull 48x48x82/62, eyes
+  68/45, class speeds 400/240/230/320, BoxCastAll vs Portals.Mask). Tf2Player.cs = takeover (freeze token,
+  RequestMoveTo carry, first-person camera, WASD/Space/Ctrl), started from Costumes.Wear. Own model posed from the
+  movement; others from MarioNet kind 31 state (yaw, pitch, vel, air/duck) at 20/s. Next: viewmodels, weapons,
+  sounds (game_sounds scripts), particles (PCF), HUD, combat (players + quest enemies), gibs/ragdolls, lip sync,
+  voice commands -> RR chat, uber/team per class, then the removed overlay leftovers.
+- 2026-11-12 costume port, weapons: tools/costumes/ice.py decrypts TF2 .ctx weapon scripts (ICE key E2NcUkG2) ->
+  private/costumes/weaponscripts; build_tf2.py -> weapons.json (14 stock weapons: damage/bullets/spread/fireDelay/
+  reload/clip/projectile/effects + sounds resolved via game_sounds*.txt, 68 wavs extracted to private/costumes/sounds).
+  Patch: Tf2Weapons.cs (slots 1/2/3, wheel, Q, LMB fire, RMB minigun spin, R reload; hitscan with x1.5..x0.5 falloff,
+  melee 0.2 s delay 48 HU, knife backstab x6, viewmodel c_<class>_arms + bonemerged weapon on a private layer, TF2
+  health 125/200/300/125); Tf2Combat.cs (Tf2Sound wav loader, Tf2Rockets 1100 HU/s, 146 HU blast 100->50%, self push
+  DamageForce scale 10 air/5 ground, duck hull 55, soldier self dmg 60%, Tf2Fx placeholders via ShotFx); hits: enemies
+  via MarioFight.HitEnemy (no coins), players via MarioNet kind 32 -> costumed: TF2 health/push, else
+  GameCombatManager.LocalRequestMiscPlayerDamage. Spy sapper/disguise/cloak NOT done. Particles (PCF) NOT ported.
+- Radial (real one): game radial session = DLCKEPLCPJM(manager, input=ScreenPlayerController.inputHandler(+0xE8),
+  controller, player, EENOCBHGNFP page, GEDGEHLNGGJ button, mode); LPFKGKJPAJC opens (AddPage+OpenRadial),
+  AMJAKICGJEE cancels, BOOFGHHIEIL updates. Blocker: button is an index into DMOPALDNMEG+0x40 handler array (a fake
+  id throws in BGPHGFDKEPE/HJAFAILNMPO/... and in BHDLJBGKCCE callback registration). Next: drive an unused real
+  button's handler from M, or prefix the input calls for our id.
+- Rocket Jumper (lunar: the ONLY extra weapon, Soldier, toggled in his adjustments): model converted to
+  private/costumes/weapons/c_rocketjumper.json; config Costumes.RocketJumper, event-30 flag bit 2, server option
+  rocketJumper (soldier only; test updated, passes); no damage to others/self, full push, 60 reserve; Adjust chip
+  "Rocket Jumper" shown only as Soldier.
+- Enemy system: costumed players hit by quest enemies -> TF2 health (enemyDamage/100 * class max) via
+  MarioFight.ToCostume in RequestEnemyOnPlayerDamage / MasterRequestEnemyOnPlayerDamage prefixes; TF2 weapon damage on
+  enemies = damage/150 * enemy MaxHealth through MarioFight.HitEnemy (AuthorityTryApplyAttack / owner event).
+
+## Field test 2026-11-11 (TF2 costumes, in the dorm, via the Probe's test-* reports)
+- Fixed: the TF2 hull fell through the floor (box casts that start touching a surface return nothing in Unity).
+  Sweeps now start 2 HU behind and skip faces we're leaving; spawn snaps to the floor by raycast.
+- Fixed: shotguns (soldier/hwg) had no stats: the decrypted scripts start "fWeaponData" (stray byte). build_tf2.py matches *WeaponData.
+- Fixed: clipless guns (minigun) never spent ammo.
+- Passing: Soldier walk 240 HU/s, jump, rocket jump (3.2 m), slots 1-3; Scout 400 + jump; Heavy minigun spin-up then 10 shots/s;
+  Spy 320 + knife; viewmodels render; M wheel opens with the game cursor and 8 entries; take-off restores the player.
+- Not field tested: damage on quest enemies (needs a quest room), other players seeing you (needs a 2nd client),
+  Customize > Costumes page look, hair, badges, portals.
+
+## TF2 classes, the rest of the port (2026-11-12)
+Server restarted with its own start script (new tunnel, worker address updated): /blueprint/costumes is live
+(options now include rocketJumper).
+New in patch/src/costumes (all field tested in the dorm through the Probe test-* reports, see FieldTest.cs):
+- Tf2Audio.cs: TF2's soundscripts (13k, game_sounds*.txt: rndwave, volume, pitch, soundlevel), wav PCM + MS ADPCM,
+  mp3 voice lines (NLayer). Weapons play by soundscript name.
+- Tf2Particles.cs: TF2's PCF systems run from particles.json (tools/costumes/pcf2json.py) with TF2's SpriteCard
+  materials + sprite sheets (particle_mats.py) and Blueprint/Tf2Sprite. Explosions (Wall/MidAir/_Jumper), rocket
+  trails, crit rocket glow, tracers per weapon/team/crit, muzzle flashes, blood + surface impacts, crit_text,
+  disguise smoke, medic-call bubble. Camera.main is null in RR: Tf2Particles.View() finds the screen camera.
+- Blueprint/Tf2Character (unity/portal/Assets/Tf2): VertexLitGeneric phong as TF2 uses it (lightwarp, exponent
+  maps, fresnel ranges, rim, normal maps), values per material from shading.json (tools/costumes/shading.py).
+- Tf2Hud.cs + Tf2Text.cs: TF2's HUD from its own .res files (VGUI layout reader); distance-field panels baked with
+  Source's shader maths (hud_assets.py); fonts pre-rendered to atlases (font_atlas.py) because this build can't
+  rasterise loose fonts (a Unity Font from a bundle fell back to a serif). Health cross, ammo, class portrait, Spy
+  disguise portrait, CLOAK meter, weapon crosshairs, voice/disguise menus.
+- Tf2Voice.cs: voice menus resolved TF2's way (build_voice.py: voicecommands -> talker rules -> scenes.image ->
+  soundscripts). Z opens menu 1/2/3 (Rec Room owns X and C), 1-9 says; "(Voice) MEDIC!" goes to RR chat
+  (PlayerEmotes.LocalSendChatMessage); others hear it (event 35).
+- Tf2Face.cs: lip sync + blinks, Source's C_BaseFlex visemes and RunFlexRules ported; flexes as blend shapes
+  (flex_tf2.py writes <class>.flex.json + phonemes.json).
+- Tf2Spy.cs: cloak (RMB, 10%/s drain, 3.3%/s regen, no attacking), disguise (4 -> 1/2/5/9, minus = team, 2 s smoke;
+  attacking drops it), sapper held only (no buildings). Others see the fade and the disguise (event 30 flags).
+- Tf2Death.cs: blast deaths gib (the .phy's break models, blood trails), others ragdoll (phy2json.py: solids,
+  masses, joint limits); layer 27 so they land on StaticPhysics; 3 s death cam, respawn. Event 36.
+- Tf2Net.cs: shots seen by others (event 34): muzzle+sound, tracers, visual rockets, swings.
+- Random crits (2% x damage multiplier, 15% melee, 2 s streams for minigun/pistol), real backstab rule, fall
+  damage, footsteps, pain lines, Heavy spun-up 110 HU/s no jump, Source fov (75 horizontal @4:3 -> 59.9 vertical)
+  and viewmodel_fov 54 (viewmodel spread by the tangent ratio; a URP overlay camera broke RR's camera stack).
+Not done / not verified: other players' view of all this (needs a 2nd client); quest enemy hits with the new
+crit/blast paths; Customize > Costumes page look; the lip sync was verified by flex weights, not by eye.
+Private data built by: extract_more.py, extract_sounds.py, build_tf2.py, build_voice.py, pcf2json.py,
+particle_mats.py, shading.py, hud_assets.py, font_atlas.py, phy2json.py, flex_tf2.py, mdl2bp_tf2.py (gibs, rocket).
+
+## TF2: PvP, kill feed, death screen (2026-11-12, later)
+- Rec Room's screen buttons hidden while you're a class (Skate.Controls, now internal), top right kept.
+- Kill feed (Tf2KillFeed.cs): TF2's HudDeathNotice look at the TOP LEFT, icons from mod_textures.txt +
+  d_images*/dneg_images (tools/costumes/killicons.py), Verdana Bold atlas, names from /svc/accounts/account/bulk.
+  Event 37. Victim sends player kills (last attacker within 10 s, from the hit packet), attacker sends enemy kills.
+- Hit packet (32) now carries flags (blast, crit, backstab), class, slot, team. No friendly fire between classes on
+  the same (real) team; backstabs use the victim class's body facing (TF2 players) or the enemy's.
+- Death: 5 s TF2 death screen ("You were killed by", "Respawn in: N seconds"), HUD hidden, ragdoll/gibs; respawn
+  resets health, clips, reserves, cloak. Remote impacts/blood (FxImpact), effects + gibs preloaded for any wearer.
+Not verified (needs a second client): two classes killing each other, names in the feed for others, remote blood.
+
+## TF2 field test 2026-11-12
+- Particles: "Alpha Fade and Decay" was wrong (start_alpha used as the steady value). Now C_OP_FadeAndKill: fade in from start_alpha, out to end_alpha, SimpleSpline. Explosion coreflash/flashup were invisible before.
+- TF2 camera: on a fresh launch it could copy a loading/UI camera (mask 0+22, near 0.3) instead of ScreenModeCamera -> room black from inside. Now prefers ScreenModeCamera, re-picks when it appears, re-enables the wrongly disabled one, syncs cullingMask/farClip.
+- New probes: test-pfx (live systems incl. children: count/alpha/radius), test-cam, test-pos.
+
+## TF2 camera, self-view, console (2026-11-12)
+- The TF2 view now drives Rec Room's own ScreenModeCamera (pose + fov re-applied in RenderPipelineManager.beginCameraRendering) instead of a copied camera: sky, RR lighting/effects and the PiP work. Watch (cursor unlocked) gives the camera back unless the TF2 console has the mouse.
+- PiP self-view ("PictureInPicture (PiP) Camera", mask 768) is posed on the class's face (Tf2Player.PoseSelfView: 1.4 m out, aim eyes-0.2).
+- Tf2Console.cs: TF2 console on ~ (BackQuote). Layout 1:1 from SDK vgui_controls consoledialog.cpp + Frame.cpp + GameUI bounds (x sw/2-4o, y o, w sw/2+3o, h sh-8o, o=16*sh/480), raw-pixel metrics, TF SourceScheme colours, fonts ConsoleText Lucida 10 / Default Tahoma 16 / DefaultSmall Tahoma 12 / DefaultLarge Tahoma 18 / Marlett 14 (atlases: tools/costumes/font_atlas.py, Marlett needs encoding='symb').
+  Typing goes into a hidden focused TMP_InputField (RR hotkeys stand down). Over RR's [NewScreenModeHUD] (order 32767, only sorting layer is Default) by dropping that canvas to 32766 while open.
+  Commands: help cvarlist find clear echo toggleconsole hideconsole version status sv_cheats kill explode hurtme god buddha noclip impulse(101) slot1-3 joinclass jointeam say voicemenu disguise fov_desired viewmodel_fov cl_flipviewmodels r_drawviewmodel tf_use_min_viewmodels cl_showpos cl_showfps sv_gravity host_timescale tf_weapon_criticals particle_test_start/stop tf_particles_list. Cheats need sv_cheats 1.
+  Probe: /console?open=1|0&cmd=...&type=...&step=±1.
+- IL2CPP gotchas hit: GetWorldCorners into a managed Vector3[] returns zeros (use Il2CppStructArray<Vector3>); (RectTransform)transform cast throws (use Graphic.rectTransform).
+- Untested by hand: physical key presses (~, typing, Tab, arrows) and mouse drag/resize/click; all exercised through the probe only.
+- 2026-11-12 later: console drawn at canvas.scaleFactor = screen height / 720 (2x at 1440p). Added thirdperson/firstperson (cheat; cam_idealdist/right/up, wall-stopped, shows the Hidden In First Person layer), addcond/removecond/tf_list_conds (5 uber+invuln, 11 crits, 32 speed +40% cap 520, 74 giant 1.75x, 91 tiny 0.5x — size is local only), getpos/setpos/setang, cl_drawhud, fps_max, voice_menu_1/2/3, tf_respawn. Self-view: 2.4 m, aim -0.24, side 0.14.
+- 2026-11-12 eyes: tools/costumes/eyes_tf2.py bakes EyeRefract's iris projection into the eyeball UVs (scale = 1/iris_scale + zoffset from mstudioeyeball_t; axes derived from the two fitted eye spheres because the meshes are stored on their side), eyeball materials -> $Iris png, iris textures clamp. Run after build_tf2.py. Pupils verified on Scout, Heavy, Spy (Soldier's are under the helmet).
+- Fixed: class change while playing (console wrote MyClass directly; now Costumes.Wear + a guard restarting Tf2Player when MyClass != Tf2Player.Class). Fixed: per-class view height (65/68/75/75). Fixed: body anim set from the weapon script's WeaponType (Spy revolver = SECONDARY; he lay in bind pose before). Third person hides RR's own head (it's on Hidden In First Person too).
+- Next (asked): TF2 class select / team menu / loadout 1:1. Extracted resource/ui/{teammenu,classselection,classmenu,classloadoutpanel,charinfo*,itemselectionpanel,econ/itemmodelpanel*}.res into private/costumes/src. Team menu = 3D scene models/vgui/UI_team01*.mdl with door animations; class select uses class model panels. Sticky Jumper needs the Demoman (not ported).
+- 2026-11-12 pupils v2: Source's R_StudioEyeballPosition inverts again (scale = 1/(1/iris_scale + r_eyesize)) -> projection scale = stored iris_scale (1.667); zoffset not added. Eye spheres fitted with the model's radius (Heavy's shallow mesh fitted r 0.48 freely). Bake: restore <class>.json from scratchpad *.json.bak then run eyes_tf2.py.
+- Console completion menu now VGUI Menu/MenuItem 1:1: width = widest item + 6 inset + 8 (Label::Content), item 22 tall, text White / armed Black on TFOrangeBright (MenuItem reads Menu.TextColor/ArmedTextColor -> SourceSchemeBase), RaisedBorder inset 0 0 1 1.
+- Probe shot files land async: wait ~3-4 s before reading them (I misread a stale shot once).
+- Class menu port (in progress): classselection.res read (base values; _hidef/_lodef are console-only and ignored on PC). Only scout/soldier/heavyweapons/spy (+ random over those 4) per lunar. Selection anims merged into the class jsons (selectionMenu_StartPose/Anim01|Anim0l/Idle; Spy's capitalised "SelectionMenu_"): class_select.vcd plays Anim01 then Idle. Background = models/vgui/UI_class01.mdl (materials models/vgui/class_wall, class_objects, class_select...), CModelPanel fov 16, origin (365,0,-40) angles (0,180,0); TFPlayerModel fov 25, origin (320,10,-49). Still to do: extract UI_class01 + vgui class_sel_sm_* images + loadout_bottom_gradient, render model panels to RT, buttons/labels/tips, then team menu (UI_team01 + door anims) and loadout (charinfoloadoutsubpanel/classloadoutpanel/itemselectionpanel) with Rocket Jumper (Sticky Jumper needs Demoman: asked lunar).
+- 2026-11-12 pupils v3: eye_refract samples the iris at vSphereUv = corneaUv*0.5+0.25 (iris drawn 2x the projection); baked that. Lunar said v2 was way too small.
+- Taunts (Tf2Taunt.cs, tools/costumes/taunts_tf2.py + vcd.py): TLK_PLAYER_TAUNT rules (talker/tf.txt + response_rules WeaponIs*) per class/stock weapon -> scenes; VCDs parsed with Valve's binary format (choreoscene/choreoevent RestoreFromBuffer): sequence, gesture, speak, expression (+ expression classes from expressions/*.txt, AddFlexSetting blend), flexanimation. Taunt sequences are delta + layer_tauntNN autolayers: the merge must keep the layers. Kill taunts per DoTauntAttack (Heavy Showdown, Spy fencing). Taunt cam per TurnOnTauntCam (150 HU at 300/s, 9 hull, mouse orbits). G or "taunt". Net kind 38. Spy sapper -> taunt02.vcd missing from scenes.image (no taunt, as TF2). TODO check: Soldier rocket-launcher taunt didn't show the launcher in a screenshot.
+- Team/class menus (Tf2Menus.cs): built from teammenu.res / classselection.res / classtips*.res; CModelPanel ported (camera at origin looking +x, ScaleFOVByWidthRatio); UI_team01* + UI_class01 converted to private/costumes/menus (mdl2bp_tf2), drawn with the new Tf2Unlit shader (UnlitGeneric) on layer 31; the class model is an URP overlay camera in the menu camera's stack, its panel viewport done with an off-centre projection (URP overlays share the base viewport; base cameras can't composite). Class model layer 3. Keys "," / "." and changeclass/changeteam. KV parser fixed for conditions between key and block ("Footer" [$X360] {...}). Edit Loadout -> loadout not built yet.
+- 2026-11-12 class menu model: CBaseModelPanel renders via CPotteryWheelPanel (ComputeProjectionMatrix -> MatrixBuildPerspectiveX): fov is horizontal over the panel aspect, no 4:3 scaling (the classes were 1.33x too big).
+- Eyes v4: exact eyeball centres from the MDL (eyeball org through its bone's poseToBone, mstudiobone_t +96), matched to meshes by nearest centre (eyeball names are empty). Per-eye UVs come out mirror-symmetric. Not yet ported: EyeRefract's cornea glint/envmap/lightwarp and eyes following the view target (UVs are baked looking straight ahead).
+
+## TF2 backlog (2026-11-12, lunar's list)
+Done this pass (compiled, not yet tested in game): footsteps 1:1 (UpdateStepSound + CTFPlayer overrides), own body hidden while dead,
+viewmodel overlay camera (depth cleared, no wall clip, not in mirrors), Costumes page (4 columns, ScrollRect, card "Settings" button
+toggles options), Mario hides/stops TF2 class, minigun state sounds (WeaponSoundUpdate).
+Hair physics: RR 20230616 has NO hair physics of its own (only Unity Cloth on a few scene props + a quality toggle);
+HairPhysics.cs is ours. Needs per-style rules: only ponytail/pigtail/braid parts simulate, bun/braided bun = short,
+cornrows/wrap styles must not "blow out" at rest, Dutch braid needs it, feathered back not bottom, scientist + ponytail buggy.
+FBA on->off leaves torso ring (still open).
+Pending: rocket Rest/Apply, move_y sign + animstate port, sensitivity, Z/X/C voice + E medic + Y chat, RR radials off, RR 3rd person
+controls off, viewmodel anim transitions, 3rd-person weapon gestures, gib sounds/bounce, ragdolls, Heavy speed/sounds.
+New: all 9 classes (Pyro, Demoman, Engineer w/ sentry/dispenser/teleporter + upgrades + infinite metal, Medic medigun/syringes/uber,
+Sniper headshots/charge), Spy sapper + backstab.
+- TF2: V still toggles Rec Room's third person while in TF2 mode (must be blocked); lunar: 'so much shit is broken' - full re-port pending.
+- 2026-11-12: lunar: TF2 HUD hiding 'breaks everything' -> removed ALL hiding of Rec Room's HUD/canvases (Tf2Player Skate.Controls(false), Tf2Menus canvas disable, Tf2Console canvas reorder). Never hide RR's HUD again.
+
+## Ideas backlog (lunar, 2026-11-12)
+- Realistic ragdoll system (NaturalMotion Euphoria / GTA 4 style active ragdoll: powered joints, balance, stumble, brace, synced).
+- Car explosions: critical damage -> fire + smoke -> explosion (shockwave), charred body, wheels break off as physics pieces, wreck stays.
+- Cinematic mode (room replay director: record, scrub, free cam, keyframed shots, slow-mo, export).
+- Game stockpile: many games as modes in RR (Blueprint arcade menu). Doom cabinet, HL2 gravity gun, GTA wanted stars,
+  weather, destructible rooms, Blueprint garage (maker pen cars), photo mode, stunt scoring, demolition derby, time stop.
+- VVR in RR: Chaz (doing now), then VVR story fully playable with grabbable/Maker Pen spawnable objects.
+- iMessage-style chat: RR chat as iOS bubbles (blue/green customizable), exact look, send/receive animations and sounds.
+- Play as RR enemies (Ghost Beard / Isle of Lost Skulls boss, flying goblins, witch, Jumbotron fireball/laser shooters) usable in any room, shooting at people. (lunar idea 2026-11-12)
+- Watch bottom bar: add a CUSTOMIZE button (dorm mirror's customize icon) opening avatar/clothing customization in any room.
+- Maker Pen: a VVR section spawning Chaz (selection centre = middle of his body) and all VVR props.

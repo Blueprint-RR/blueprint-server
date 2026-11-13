@@ -57,6 +57,7 @@ import { AREAS, MAX_PLAYERS, MAX_SECONDS, startStress, stopStress, stressStatus 
 import { stressAccounts } from '../stressids.js'
 import { addXp, cheerCategoryOf, cheerCounts, giveCheer, setCheerCounts } from '../recnet/progression.js'
 import { banLength, parseDuration } from '../duration.js'
+import { BADGE_ROLES, badgeBase, badgeBases, createBadge, deleteBadge, grantBadge, listBadges, setBadgePicture, updateBadge } from '../badges.js'
 import { allIpBans, banIp, ipsOf, unbanIp } from '../ipbans.js'
 import { subscriberCounts } from '../recnet/clubs.js'
 import { signOutNow } from '../cases.js'
@@ -1359,6 +1360,49 @@ adminApi.get('/skins/templates/:guid/:slot', need('skins'), (req, res) => {
 // ---- custom clothing looks (src/looks.js): the recolour builder and the custom clothing builder ----
 
 const looksView = () => ({ looks: listLooks(), slots: LOOK_SLOTS, colours: LOOK_COLOURS })
+
+// Custom cheer badges (src/badges.js): the Badges tab. A picture arrives as the raw PNG with the name and who may wear it
+// in the query (?name=...&everyone=1).
+const badgesView = () => ({ roles: BADGE_ROLES, bases: badgeBases(), badges: listBadges().map((b) => ({ ...b, granted: b.granted.map((id) => ({ id, username: getAccount(id)?.username ?? '?' })) })) })
+adminApi.get('/badges/bases/:name', need('skins'), (req, res) => {
+	const png = badgeBase(String(req.params.name))
+	if (!png) return fail(res, 404, 'No such base badge.')
+	res.setHeader('Content-Type', 'image/png')
+	res.send(png)
+})
+adminApi.get('/badges', need('skins'), (_req, res) => res.json(badgesView()))
+adminApi.post('/badges', need('skins'), (req, res) => {
+	const made = createBadge({ name: req.query.name, png: req.body, everyone: req.query.everyone === '1', roles: String(req.query.roles ?? '').split(',').filter(Boolean), colored: req.query.colored !== '0' })
+	if (made.error) return fail(res, 400, made.error)
+	audit('admin', 'made the cheer badge "' + made.badge.name + '" (number ' + made.badge.category + ')', { actor: req.login.username })
+	res.json({ ...badgesView(), made: made.badge.category })
+})
+adminApi.patch('/badges/:category(\\d+)', need('skins'), (req, res) => {
+	const done = updateBadge(Number(req.params.category), { name: req.body?.name, everyone: req.body?.everyone, roles: req.body?.roles, colored: req.body?.colored })
+	if (done.error) return fail(res, done.error === 'No such badge.' ? 404 : 400, done.error)
+	audit('admin', 'changed the cheer badge "' + done.badge.name + '"', { actor: req.login.username })
+	res.json(badgesView())
+})
+adminApi.post('/badges/:category(\\d+)/picture', need('skins'), (req, res) => {
+	const done = setBadgePicture(Number(req.params.category), req.body)
+	if (done.error) return fail(res, done.error === 'No such badge.' ? 404 : 400, done.error)
+	audit('admin', 'changed the picture of the cheer badge "' + done.badge.name + '"', { actor: req.login.username })
+	res.json(badgesView())
+})
+adminApi.post('/badges/:category(\\d+)/grant', need('skins'), (req, res) => {
+	const who = Number.isSafeInteger(req.body?.accountId) ? getAccount(req.body.accountId) : typeof req.body?.username === 'string' ? getAccountByUsername(req.body.username.replace(/^@/, '').trim()) : null
+	if (!who) return fail(res, 404, 'No player with that username.')
+	const done = grantBadge(Number(req.params.category), who.id, req.body?.granted !== false)
+	if (done.error) return fail(res, 404, done.error)
+	audit('admin', (req.body?.granted !== false ? 'gave' : 'took') + ' the cheer badge "' + done.badge.name + '" ' + (req.body?.granted !== false ? 'to' : 'from') + ' @' + who.username, { actor: req.login.username })
+	res.json(badgesView())
+})
+adminApi.delete('/badges/:category(\\d+)', need('skins'), (req, res) => {
+	const done = deleteBadge(Number(req.params.category))
+	if (done.error) return fail(res, 404, done.error)
+	audit('admin', 'deleted the cheer badge number ' + req.params.category, { actor: req.login.username })
+	res.json(badgesView())
+})
 
 adminApi.get('/looks', need('skins'), (_req, res) => res.json(looksView()))
 

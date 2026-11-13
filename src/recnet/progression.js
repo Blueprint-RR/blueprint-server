@@ -6,6 +6,7 @@
 // cost; crossing one pays a level-up gift (a consumable or a piece of clothing of that level's
 // rarity). The level and XP live on the account row, which the panel's player editor also sets.
 import { Router } from 'express'
+import { mayWear } from '../badges.js'
 import { getAccount, onAccountChanged } from '../accounts.js'
 import { staticJson } from '../config.js'
 import { db, now } from '../db.js'
@@ -250,6 +251,8 @@ export function badgeRefusal(accountId, category) {
 		const r = db.prepare(`SELECT ${CHEER_COLUMN[category]} AS n FROM reputation WHERE account_id = ?`).get(accountId)
 		return (r?.n ?? 0) > 0 ? null : "You haven't been given that cheer yet"
 	}
+	const custom = mayWear(accountId, category)
+	if (custom !== null) return custom ? null : "You haven't been given that badge"
 	if (category !== DEV_BADGE) return 'There is no such badge'
 	const account = getAccount(accountId)
 	return (GAME_ROLES[account?.role] ?? []).includes('developer') ? null : 'That badge is for developers'

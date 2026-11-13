@@ -298,6 +298,7 @@ const ui = {
   roomImport: null, roomImported: null, roomImportOpen: false,   // importing rooms
   items: null, itemsKind: "avatar", itemsSearch: "", itemsOffset: 0,   // the items database page
   lookView: null, lookNew: false,   // the look that is open, and whether the "new look" steps are showing
+  badges: null,
   looks: null, lookKind: "recolor", lookSearch: "", lookBases: null, lookSwatches: null, lookPick: "", lookDraft: {},   // the clothing builders
 };
 
@@ -312,9 +313,10 @@ const pages = {
   cases: { title: "Cases", render: casesPage, needs: "cases", count: () => state.openCases || null },
   board: { title: "Board", render: boardPage, needs: "content" },
   store: { title: "Store", render: storePage, needs: "store" },
-  skins: { title: "Skins", render: skinsPage, needs: "skins" },
-  clothing: { title: "Clothing", render: clothingPage, needs: "skins" },
-  giftboxes: { title: "Gift boxes", render: giftBoxesPage, needs: "skins" },
+  skins: { title: "Custom Skins", render: skinsPage, needs: "skins" },
+  clothing: { title: "Custom Clothing", render: clothingPage, needs: "skins" },
+  badges: { title: "Custom Badges", render: badgesPage, needs: "skins" },
+  giftboxes: { title: "Custom Gift Boxes", render: giftBoxesPage, needs: "skins" },
   items: { title: "Items", render: itemsPage, needs: "skins" },
   launcher: { title: "Launcher", render: launcherPage, needs: "launcher" },
   testcases: { title: "Test cases", render: testCasesPage, needs: "testcases" },
@@ -386,6 +388,9 @@ async function loadRoute() {
   if (key === "items" && can("skins")) await loadItems();
   if (key === "giftboxes" && can("skins")) {
     try { ui.giftBoxes = await call("GET", "/giftboxes"); } catch (err) { toast(err.message); }
+  }
+  if (key === "badges" && can("skins")) {
+    try { ui.badges = await call("GET", "/badges"); } catch (err) { toast(err.message); }
   }
   if (key === "clothing" && can("skins")) {
     try { ui.looks = await call("GET", "/looks"); } catch (err) { toast(err.message); }
@@ -1187,7 +1192,7 @@ function skinsPage() {
     <header class="band">
       ${markPattern}
       ${bandArt}
-      <h1>Skins</h1>
+      <h1>Custom Skins</h1>
       <p class="lede">The skin builder. Pick an item, give it textures, and add your own models to it. Players with the Blueprint patch see the skin; gift it like any other.</p>
     </header>`;
   if (!v) return head + '<section class="section"><p class="hint">Loading...</p></section>';
@@ -1203,7 +1208,7 @@ function skinsPage() {
         <label class="sb-field">Skin
           <select class="select" data-action-select="skin-pick" aria-label="Which skin to work on">${v.skins.map((x) => `<option value="${x.guid}"${x === s ? " selected" : ""}>${esc(x.name)} (${esc(toolLabel(x.prefabName))})</option>`).join("")}</select></label>
         <button class="btn btn-quiet" type="button" data-action="skin-new">New skin</button>
-        <label class="sb-field sb-grow">Name <input class="input" name="name" value="${esc(s.name)}" maxlength="60"></label>
+        <label class="sb-field sb-grow">Name <input class="input" name="name" data-skin-name="${s.guid}" value="${esc(skinNameDrafts[s.guid] ?? s.name)}" maxlength="60"></label>
         <label class="sb-field">Item
           <select class="select" name="tool" data-action-select="skin-item" aria-label="The item this skin is for">${v.tools.map((t) => `<option value="${esc(t.prefabName)}"${t === tool ? " selected" : ""}>${esc(toolLabel(t.prefabName))}</option>`).join("")}</select></label>
         <label class="sb-field">Base skin
@@ -2205,7 +2210,7 @@ function clothingPage() {
     <header class="band">
       ${markPattern}
       ${bandArt}
-      <h1>Clothing</h1>
+      <h1>Custom Clothing</h1>
       <p class="lede">New looks for Rec Room's own clothing. A look is a new swatch on an item: the same shape, with colours (and, for custom looks, textures) of your own. Players with the Blueprint patch see them; gift one to a player the same way as any other clothing.</p>
     </header>`;
   if (!v) return head + '<section class="section"><p class="hint">Loading...</p></section>';
@@ -2592,7 +2597,7 @@ function giftBoxesPage() {
     <header class="band">
       ${markPattern}
       ${bandArt}
-      <h1>Gift boxes</h1>
+      <h1>Custom Gift Boxes</h1>
       <p class="lede">Your own kinds of gift box: a wrap you paint, a line of text, or one of the game's chests. Send a gift in one by choosing it under "Gift box" wherever the panel sends gifts. Players with the Blueprint patch see it; everyone else sees a plain box.</p>
     </header>`;
   if (!v) return head + '<section class="section"><p class="hint">Loading...</p></section>';
@@ -3975,7 +3980,7 @@ document.addEventListener("submit", async (event) => {
   if (kind === "skin-edit") {
     // the one Save: the skin's name and settings, and whatever was moved, added or switched in its scene
     return call("PATCH", "/skins/" + form.dataset.guid, { name: form.name.value, enabled: form.enabled.checked, baseGuid: form.baseGuid.value })
-      .then((v) => { ui.skins = v; return saveSkinScene(form.dataset.guid); })
+      .then((v) => { delete skinNameDrafts[form.dataset.guid]; ui.skins = v; return saveSkinScene(form.dataset.guid); })
       .then(() => { render(); toast("Saved. Players see it within a minute."); }).catch((err) => toast(err.message));
   }
 
@@ -5268,4 +5273,146 @@ document.addEventListener("keydown", (event) => {
   const tool = { q: "look", w: "move", e: "rotate", r: "scale" }[key];
   if (tool) { event.preventDefault(); return document.querySelector(`[data-action="scene-tool"][data-tool="${tool}"]`)?.click(); }
   if (key === "f" && picked) { event.preventDefault(); skinView.centre = [...picked.position]; drawSkinView(); }
+});
+
+
+// ---- Badges: custom cheer badges (src/badges.js). Each has a name, a square picture and a number of its own; players
+// who may wear one see it in "Choose Your Profile Badge", and it shows on their name tag and profile for everyone with
+// the Blueprint patch. ----
+function badgesPage() {
+  const v = ui.badges;
+  const head = `
+    <header class="band">
+      ${markPattern}
+      ${bandArt}
+      <h1>Custom Badges</h1>
+      <p class="lede">Cheer badges of your own, beside Rec Room's (General, Helpful, Sportsmanship, Great Host, Creative, Developer). A player who may wear one finds it in Choose Your Profile Badge; once pinned it shows on their name tag and profile for everyone with the Blueprint patch.</p>
+    </header>`;
+  if (!v) return head + '<section class="section"><p class="hint">Loading...</p></section>';
+  const roleChecks = (chosen, attr) => v.roles.map((r) => `<label class="check"><input type="checkbox" ${attr}="${esc(r)}"${chosen.includes(r) ? " checked" : ""}> ${esc(r)}s</label>`).join("");
+  const bases = `
+    <section class="section">
+      <div class="section-head"><div><h2>Rec Room's badges</h2><p>The game's own six, to start from: download one, paint over it, and upload it as a new badge.</p></div></div>
+      <div class="skin-slots">
+        ${v.bases.map((n) => `
+        <div class="skin-slot">
+          <div class="skin-thumb"><img src="api/badges/bases/${encodeURIComponent(n)}" alt="${esc(n)} badge" loading="lazy"></div>
+          <strong>${esc(n.replace(/([a-z])([A-Z])/g, "$1 $2"))}</strong>
+          <a class="btn btn-quiet" href="api/badges/bases/${encodeURIComponent(n)}" download="${esc(n)}.png">Download</a>
+        </div>`).join("")}
+      </div>
+    </section>`;
+  const make = `
+    <form class="section" data-form="badge-new" novalidate>
+      <div class="section-head"><div><h2>New badge</h2><p>It gets its own number. Any picture: it's cropped to a square and made at most 512 pixels.</p></div></div>
+      <div class="field"><label for="badge-new-name">Name</label><input class="input" id="badge-new-name" name="name" maxlength="40" placeholder="Beta tester" autocomplete="off"></div>
+      <div class="field"><label>Who can wear it</label>
+        <div class="skin-head">
+          <label class="check"><input type="checkbox" name="everyone"> Everyone</label>
+          ${roleChecks([], "data-badge-new-role")}
+        </div>
+        <div class="skin-head"><input class="input" name="players" placeholder="Specific players: @lunar, @coach" autocomplete="off"></div>
+        <p class="hint">Specific players get it whatever else is ticked. Nothing ticked and no players: only the players you give it to later, on its card.</p></div>
+      <div class="field"><label class="check"><input type="checkbox" name="colored" checked> Keep its own colours</label>
+        <p class="hint">On: shown exactly as painted on name tags. Off: name tags tint it like Rec Room's own badges (the Rec Room Plus and party colours), for badges painted in the game's style.</p></div>
+      <label class="btn btn-primary file-btn">Choose a picture and create<input type="file" accept="image/*" data-badge-file="new" hidden></label>
+    </form>`;
+  const cards = v.badges.map((b) => `
+    <article class="section skin-card" data-badge-card="${b.category}">
+      <div class="skin-head">
+        <img class="pfp" src="../blueprint/badges/v1/${b.category}/image?v=${esc(b.version)}" alt="" width="56" height="56">
+        <input class="input badge-name" data-badge="${b.category}" value="${esc(b.name)}" maxlength="40" aria-label="Badge name">
+        <span class="chip">Number ${b.category}</span>
+        <label class="btn btn-quiet file-btn">Change the picture<input type="file" accept="image/*" data-badge-file="${b.category}" hidden></label>
+        <label class="check"><input type="checkbox" data-badge-colored="${b.category}"${b.colored ? " checked" : ""}> Keep its own colours</label>
+        <button class="btn btn-quiet" type="button" data-badge-delete="${b.category}">Delete</button>
+      </div>
+      <div class="field"><label>Who can wear it</label>
+        <div class="skin-head">
+          <label class="check"><input type="checkbox" data-badge-everyone="${b.category}"${b.everyone ? " checked" : ""}> Everyone</label>
+          ${b.everyone ? "" : roleChecks(b.roles, `data-badge-card-role="${b.category}" data-role`)}
+        </div></div>
+      ${b.everyone ? "" : `
+      <div class="field"><label for="badge-give-${b.category}">Also given to</label>
+        <div class="skin-head">
+          ${b.granted.length ? b.granted.map((a) => `<span class="chip">@${esc(a.username)} <button class="link" type="button" data-badge-take="${b.category}" data-user="${a.id}" aria-label="Take it from @${esc(a.username)}">remove</button></span>`).join(" ") : '<span class="hint">Nobody one by one.</span>'}
+        </div>
+        <div class="skin-head">
+          <input class="input" id="badge-give-${b.category}" placeholder="@username" data-badge-give-name="${b.category}" autocomplete="off">
+          <button class="btn" type="button" data-badge-give="${b.category}">Give</button>
+        </div></div>`}
+    </article>`).join("");
+  return head + bases + make + (cards || '<section class="section"><p class="hint">No badges yet.</p></section>');
+}
+
+// a picture made square (centre crop) and at most 512 pixels, as a PNG
+function squarePng(file) {
+  return createImageBitmap(file).then((bitmap) => {
+    const side = Math.min(bitmap.width, bitmap.height), size = Math.min(side, 512);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    canvas.getContext("2d").drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size);
+    return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  });
+}
+
+function badgeDone(promise, done) {
+  ui.busy = true;
+  return promise.then((v) => { ui.badges = v; render(); if (done) toast(done); }).catch((err) => toast(err.message)).finally(() => { ui.busy = false; });
+}
+
+document.addEventListener("change", (event) => {
+  const el = event.target;
+  if (el.dataset?.badgeFile && el.files?.[0]) {
+    const which = el.dataset.badgeFile;
+    if (which === "new") {
+      const name = document.getElementById("badge-new-name")?.value.trim() ?? "";
+      if (!name) { toast("Give the badge a name first."); el.value = ""; return; }
+      const form = el.closest("form");
+      const everyone = form?.everyone?.checked ? 1 : 0;
+      const roles = [...(form?.querySelectorAll("[data-badge-new-role]:checked") ?? [])].map((x) => x.dataset.badgeNewRole).join(",");
+      const colored = form?.colored?.checked === false ? 0 : 1;
+      const players = (form?.players?.value ?? "").split(/[\s,]+/).map((x) => x.replace(/^@/, "").trim()).filter(Boolean);
+      badgeDone(squarePng(el.files[0]).then((blob) => panelUpload(`api/badges?name=${encodeURIComponent(name)}&everyone=${everyone}&roles=${encodeURIComponent(roles)}&colored=${colored}`, blob))
+        .then(async (v) => { for (const username of players) v = await call("POST", `/badges/${v.made}/grant`, { username, granted: true }); return v; }), "Badge made");
+    } else badgeDone(squarePng(el.files[0]).then((blob) => panelUpload(`api/badges/${which}/picture`, blob)), "Picture changed");
+    return;
+  }
+  if (el.dataset?.badgeCardRole) {
+    const category = el.dataset.badgeCardRole;
+    const roles = [...document.querySelectorAll(`[data-badge-card-role="${category}"]:checked`)].map((x) => x.dataset.role);
+    badgeDone(call("PATCH", "/badges/" + category, { roles }), roles.length ? "Worn by " + roles.join(", ") + "s" : "Only the players it's given to");
+    return;
+  }
+  if (el.dataset?.badgeColored) { badgeDone(call("PATCH", "/badges/" + el.dataset.badgeColored, { colored: el.checked }), el.checked ? "Keeps its own colours" : "Tinted like the game's badges"); return; }
+  if (el.dataset?.badgeEveryone) badgeDone(call("PATCH", "/badges/" + el.dataset.badgeEveryone, { everyone: el.checked }), el.checked ? "Anyone can wear it" : "Only the players it's given to");
+  if (el.classList?.contains("badge-name")) badgeDone(call("PATCH", "/badges/" + el.dataset.badge, { name: el.value }), "Renamed");
+});
+
+document.addEventListener("click", (event) => {
+  const del = event.target.closest?.("[data-badge-delete]");
+  if (del) {
+    if (!confirm("Delete this badge? Anyone wearing it takes it off.")) return;
+    badgeDone(call("DELETE", "/badges/" + del.dataset.badgeDelete), "Badge deleted");
+    return;
+  }
+  const give = event.target.closest?.("[data-badge-give]");
+  if (give) {
+    const input = document.querySelector(`[data-badge-give-name="${give.dataset.badgeGive}"]`);
+    const username = input?.value.trim();
+    if (!username) { toast("Type a username first."); return; }
+    badgeDone(call("POST", `/badges/${give.dataset.badgeGive}/grant`, { username, granted: true }), "Given to " + username);
+    return;
+  }
+  const take = event.target.closest?.("[data-badge-take]");
+  if (take) badgeDone(call("POST", `/badges/${take.dataset.badgeTake}/grant`, { accountId: Number(take.dataset.user), granted: false }), "Taken away");
+});
+
+
+// A skin's name as typed and not saved yet: the builder redraws after every texture, model or base change, and its name
+// box used to be filled from the last saved name each time, so Save then saved the old name over the new one.
+var skinNameDrafts = {};   // (var: the builder can draw before this line runs)
+document.addEventListener("input", (event) => {
+  const el = event.target;
+  if (el.dataset?.skinName) skinNameDrafts[el.dataset.skinName] = el.value;
 });

@@ -42,8 +42,11 @@ import { skinsFeed } from './skins.js'
 import { looksFeed } from './looks.js'
 import { giftBoxesFeed } from './giftboxes.js'
 import { watchStyleFeed } from './watchstyle.js'
+import { costumesFeed } from './costumes.js'
 import { attachMario } from './mario.js'
 import { redlineFeed } from './redline.js'
+import { badgesFeed } from './badges.js'
+import { holotarsFeed } from './holotars.js'
 import { rooms } from './recnet/rooms.js'
 import { social } from './recnet/social.js'
 import { nameServer } from './recnet/ns.js'
@@ -94,7 +97,10 @@ app.use('/blueprint/skins', skinsFeed)
 app.use('/blueprint/looks', looksFeed)
 app.use('/blueprint/giftboxes', giftBoxesFeed)
 app.use('/blueprint/watchstyle', watchStyleFeed)
+app.use('/blueprint/costumes', costumesFeed)
 app.use('/blueprint/redline', redlineFeed)
+app.use('/blueprint/badges', badgesFeed)
+app.use('/blueprint/holotars', holotarsFeed)
 app.use('/admin', express.static(join(ROOT, 'admin'), { etag: false, lastModified: false, setHeaders: (res) => res.setHeader('Cache-Control', 'no-store') }))
 
 // ---- RecNet ----

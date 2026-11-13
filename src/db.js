@@ -843,6 +843,51 @@ const MIGRATIONS = [
 		PRIMARY KEY (kind, key)
 	);
 	`,
+	`
+	-- Custom cheer badges (src/badges.js): category is the badge's number (from 9100), png its square picture, everyone
+	-- 1 if anyone may wear it (else only the players in badge_grants).
+	CREATE TABLE custom_badges (
+		category   INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL,
+		png        BLOB NOT NULL,
+		everyone   INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL
+	);
+	CREATE TABLE badge_grants (
+		category   INTEGER NOT NULL,
+		account_id INTEGER NOT NULL,
+		PRIMARY KEY (category, account_id)
+	);
+	`,
+	`
+	-- Custom cheer badges: the account roles (Player, Moderator, Developer) whose players may all wear it, as a JSON list.
+	ALTER TABLE custom_badges ADD COLUMN roles TEXT NOT NULL DEFAULT '[]';
+	`,
+	`
+	-- Custom cheer badges: colored 1 keeps the badge's own colours on name tags (no Rec Room Plus or party tint); 0 lets
+	-- the name tag tint it like the game's own badges.
+	ALTER TABLE custom_badges ADD COLUMN colored INTEGER NOT NULL DEFAULT 1;
+	`,
+	`
+	-- Rec Room's own cheer badges kept in their own colours on name tags (no Rec Room Plus or party tint), by number
+	-- (0 General, 10 Helpful, 20 Sportsmanship, 30 Great Host, 40 Creative, 9000 Developer). No row: tinted as usual.
+	CREATE TABLE builtin_badge_colors (
+		category INTEGER PRIMARY KEY,
+		colored  INTEGER NOT NULL
+	);
+	`,
+	`
+	-- Costumes (src/costumes.js): the costume each player wears, a clothing type of its own. game is the costume's
+	-- game ("tf2"), costume its character ("soldier", "scout", "heavy", "spy"), options its per-costume settings as
+	-- JSON (team colour, ubercharge). No row: their own Rec Room player.
+	CREATE TABLE costumes (
+		account_id INTEGER PRIMARY KEY,
+		game       TEXT NOT NULL,
+		costume    TEXT NOT NULL,
+		options    TEXT NOT NULL DEFAULT '{}',
+		updated_at TEXT NOT NULL
+	);
+	`,
 ]
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)')
