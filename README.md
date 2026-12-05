@@ -88,7 +88,7 @@ Everything else the game asks for is answered with a 404 and listed on the panel
 
 ## Credits
 
-Blueprint's RecNet services are written against two reference servers:
+Blueprint's RecNet services are written against one reference server:
 
 - **[RecFlare](https://github.com/djdevin/recflare)** by djdevin (MIT). Route tables, response shapes, the Steam
   ticket check and the static catalogs in `static/` come from it. Its licence is in `static/RECFLARE-LICENSE.txt`.
