@@ -92,6 +92,5 @@ Blueprint's RecNet services are written against two reference servers:
 
 - **[RecFlare](https://github.com/djdevin/recflare)** by djdevin (MIT). Route tables, response shapes, the Steam
   ticket check and the static catalogs in `static/` come from it. Its licence is in `static/RECFLARE-LICENSE.txt`.
-- **Deluxe 2023**, for 2023-era response shapes.
 
 Not affiliated with Rec Room Inc.
